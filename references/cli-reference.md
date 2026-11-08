@@ -79,8 +79,8 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--user-agent` | `<string>` | Default browser UA | Custom `User-Agent` HTTP header and navigator string. |
 | `--color-scheme` | `light \| dark` | System default | Emulates `prefers-color-scheme` CSS media feature. |
 | `--reduced-motion` | `reduce \| no-preference` | System default | Emulates `prefers-reduced-motion` CSS media feature. |
-| `--timezone` | `<IANA_ID>` | System default | Overrides timezone emulation (e.g., `America/New_York`, `Asia/Tehran`). |
-| `--locale` | `<bcp47>` | System default | Overrides the host ICU locale for locale-sensitive formatting via `Emulation.setLocaleOverride` (e.g. `en-US`, `fa-IR`). Does not change browser UI language, HTTP `Accept-Language`, or document RTL direction. |
+| `--timezone` | `<IANA_ID>` | System default | Overrides timezone emulation (e.g., `America/New_York`, `Asia/Tehran`). Requires isolated `--private` or `--cdp` mode; skipped with a warning in shared personal/managed modes. |
+| `--locale` | `<bcp47>` | System default | Overrides the host ICU locale for locale-sensitive formatting via `Emulation.setLocaleOverride` (e.g. `en-US`, `fa-IR`). Requires isolated `--private` or `--cdp` mode; skipped with a warning in shared personal/managed modes. Does not change browser UI language, HTTP `Accept-Language`, or document RTL direction. |
 
 ### C. Network & Authentication
 

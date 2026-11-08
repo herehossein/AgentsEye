@@ -209,7 +209,7 @@ IDs such as `e1` come from the latest list of controls. Use the same scope when 
 | **Try Expandable Controls** | `node agentsEye.mjs <url> --explore --temp` | Tries supported menus, tabs, and expandable sections—not every button or a full user workflow. |
 | **Wait for Initial Content** | `node agentsEye.mjs <url> --wait-for "#results" --temp` | Waits before actions for a matching element to exist in the main document. It may still be hidden; a timeout produces a warning. |
 | **Dark Mode & Contrast** | `node agentsEye.mjs <url> --color-scheme dark --focus issues --temp` | Tests a dark-mode preference and flags possible text-contrast issues on solid backgrounds. |
-| **Locale & Time Zone** | `node agentsEye.mjs <url> --locale fa-IR --timezone Asia/Tehran --temp` | Changes locale-based formatting and the time zone, not the app's language or right-to-left layout. |
+| **Locale & Time Zone** | `node agentsEye.mjs <url> --locale fa-IR --timezone Asia/Tehran --private` | Requires isolated `--private` or `--cdp` mode (skipped in shared personal/managed modes). Changes locale-based formatting and the time zone, not the app's language or right-to-left layout. |
 | **Use a Running Browser** | `node agentsEye.mjs <url> --cdp http://127.0.0.1:9222 --temp` | Uses a running browser but opens a new private session. It does not reuse your signed-in tabs. |
 | **Search Saved Console Logs** | `node agentsEye.mjs show <run-id> console --console-filter "/\[AUTH\].*error/i"` | Finds captured authentication errors without opening the browser again. |
 | **Mobile Overflow Check** | `node agentsEye.mjs <url> --focus issues --temp` | Reports examples of elements extending past the edge of the default 375x667 mobile-sized page. |

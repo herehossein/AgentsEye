@@ -26,6 +26,7 @@ export function sanitizeOptionsForReport(options: any, finalUrl: string): any {
     headers: (options.headers || []).map((header: any) => header.name),
     timeoutMs: options.timeoutMs,
     waitFor: options.waitFor,
+    waitAfter: options.waitAfter,
     waitMs: options.waitMs,
     idleMs: options.idleMs,
     networkIdle: options.networkIdle,
