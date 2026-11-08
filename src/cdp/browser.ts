@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import { createHash } from 'node:crypto';
 import { spawn, spawnSync, ChildProcess } from 'node:child_process';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { TOOL_NAME, BROWSER_ENV_KEYS, DEFAULTS } from '../config/constants.js';
@@ -11,10 +12,12 @@ import { sleep } from '../utils/helpers.js';
 import {
   normalizeHost,
   validateCdpEndpoint,
+  validateBrowserArg,
   validateResolvedHostname,
   validateResolvedTargetUrl,
 } from '../security/url-guard.js';
 import { loadWebSocketCtor, connectCdp, CdpClient } from './client.js';
+import { dataRoot, assertDataPath } from '../storage/runs.js';
 
 export function browserCandidates(): string[] {
   const candidates: string[] = [];
@@ -138,7 +141,11 @@ export async function getFreePort(): Promise<number> {
 
 export async function httpJson(
   url: string,
-  { method = 'GET', timeoutMs = 5_000 } = {},
+  {
+    method = 'GET',
+    timeoutMs = 5_000,
+    signal,
+  }: { method?: string; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<any> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -146,7 +153,7 @@ export async function httpJson(
     const response = await fetch(url, {
       method,
       redirect: 'error',
-      signal: controller.signal,
+      signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
       headers: { accept: 'application/json' },
     });
     const text = await response.text();
@@ -172,6 +179,7 @@ export interface AttachedCdpResult {
   endpoint: string;
   browserContextId?: string;
   targetId?: string;
+  sharedProfile?: boolean;
 }
 
 export interface AttachToCdpOptions {
@@ -180,6 +188,8 @@ export interface AttachToCdpOptions {
   lookup?: (hostname: string, options?: any) => Promise<any>;
   connect?: (wsUrl: string, options?: any) => Promise<any>;
   getJson?: (url: string, options?: any) => Promise<any>;
+  sharedProfile?: boolean;
+  signal?: AbortSignal;
 }
 
 export async function attachToCdp(
@@ -190,14 +200,19 @@ export async function attachToCdp(
     lookup = dnsLookup as any,
     connect = connectCdp,
     getJson = httpJson,
+    sharedProfile = false,
+    signal,
   }: AttachToCdpOptions = {},
 ): Promise<AttachedCdpResult> {
+  signal?.throwIfAborted();
   const endpoint = validateCdpEndpoint(raw, allowRemoteCdp);
   await validateResolvedHostname(endpoint.hostname, {
     lookup,
     timeoutMs,
     loopbackOnly: !allowRemoteCdp,
+    signal,
   });
+  signal?.throwIfAborted();
   let version = null;
   let wsEndpoint: URL;
   if (endpoint.protocol === 'ws:' || endpoint.protocol === 'wss:') {
@@ -207,7 +222,7 @@ export async function attachToCdp(
     wsEndpoint = endpoint;
   } else {
     const versionUrl = new URL('/json/version', endpoint);
-    version = await getJson(versionUrl.toString(), { timeoutMs });
+    version = await getJson(versionUrl.toString(), { timeoutMs, signal });
     if (!version?.webSocketDebuggerUrl) {
       throw new InspectorError(
         'CDP browser endpoint is unavailable',
@@ -229,66 +244,147 @@ export async function attachToCdp(
       );
     }
   }
-  const browserCdp = await connect(wsEndpoint.toString(), { commandTimeoutMs: timeoutMs });
+  const browserCdp = await connect(wsEndpoint.toString(), { commandTimeoutMs: timeoutMs, signal });
+  const request = (
+    method: string,
+    params: Record<string, unknown> = {},
+    commandOptions: any = {},
+  ) => browserCdp.send(method, params, { ...commandOptions, signal });
   let browserContextId: string | undefined;
   let targetId: string | undefined;
   let sessionId: string | undefined;
   let cleanupPromise: Promise<void> | undefined;
   const subscriptions = new Set<() => void>();
+  const ownedTargets = new Set<string>();
+  const liveOwnedTargets = new Set<string>();
+  const failedTargets = new Map<string, string>();
+  const popupClosures: Promise<void>[] = [];
+  const cleanupOptions = { timeoutMs: Math.min(timeoutMs, 3_000) };
+  const closeOwnedTarget = async (id: string) => {
+    try {
+      const result = await browserCdp.send('Target.closeTarget', { targetId: id }, cleanupOptions);
+      if (result.success === false) throw new Error('Browser refused target closure');
+      liveOwnedTargets.delete(id);
+      failedTargets.delete(id);
+    } catch (error: any) {
+      if (liveOwnedTargets.has(id))
+        failedTargets.set(id, `Could not close owned target ${id}: ${error.message}`);
+    }
+  };
   const cleanup = () => {
     cleanupPromise ??= (async () => {
-      for (const off of subscriptions) off();
-      subscriptions.clear();
-      const cleanupOptions = { timeoutMs: Math.min(timeoutMs, 3_000) };
+      const failures: string[] = [];
       try {
-        if (targetId)
-          await browserCdp.send('Target.closeTarget', { targetId }, cleanupOptions).catch(() => {});
-        if (browserContextId)
-          await browserCdp
-            .send('Target.disposeBrowserContext', { browserContextId }, cleanupOptions)
-            .catch(() => {});
+        if (targetId && (liveOwnedTargets.has(targetId) || !ownedTargets.has(targetId))) {
+          liveOwnedTargets.add(targetId);
+          await closeOwnedTarget(targetId);
+        }
+        for (let i = 0; i < popupClosures.length; i += 1) await popupClosures[i];
+        for (const id of liveOwnedTargets) {
+          if (id !== targetId) await closeOwnedTarget(id);
+        }
+        if (browserContextId && !sharedProfile) {
+          try {
+            await browserCdp.send(
+              'Target.disposeBrowserContext',
+              { browserContextId },
+              cleanupOptions,
+            );
+            failedTargets.clear();
+          } catch (error: any) {
+            failures.push(
+              `Could not dispose owned browser context ${browserContextId}: ${error.message}`,
+            );
+          }
+        }
+        failures.push(...failedTargets.values());
       } finally {
+        for (const off of subscriptions) off();
+        subscriptions.clear();
         browserCdp.close();
+      }
+      if (failures.length) {
+        const error: any = new InspectorError(failures.join('; '), 'BROWSER_CLEANUP_FAILED');
+        error.cleanupIncomplete = true;
+        throw error;
       }
     })();
     return cleanupPromise;
   };
   try {
-    ({ browserContextId } = await browserCdp.send('Target.createBrowserContext', {
-      disposeOnDetach: true,
-    }));
-    if (!browserContextId)
-      throw new InspectorError('Could not create isolated browser context', 'CDP_ISOLATION_FAILED');
-    // Security: Block all downloads in this browser context
-    await browserCdp
-      .send('Browser.setDownloadBehavior', {
-        behavior: 'deny',
+    signal?.throwIfAborted();
+    if (!version) {
+      const info = await request('Browser.getVersion');
+      version = { Browser: info.product, 'Protocol-Version': info.protocolVersion };
+    }
+    if (sharedProfile) {
+      ({ defaultBrowserContextId: browserContextId } = await request('Target.getBrowserContexts'));
+    } else {
+      ({ browserContextId } = await request(
+        'Target.createBrowserContext',
+        {
+          disposeOnDetach: true,
+        },
+        {
+          onLateResult: (result: any) => {
+            browserContextId = result.browserContextId;
+          },
+        },
+      ));
+      signal?.throwIfAborted();
+      if (!browserContextId)
+        throw new InspectorError(
+          'Could not create isolated browser context',
+          'CDP_ISOLATION_FAILED',
+        );
+      await request('Browser.setDownloadBehavior', { behavior: 'deny', browserContextId }).catch(
+        () => {},
+      );
+      await request('Browser.grantPermissions', { permissions: [], browserContextId }).catch(
+        () => {},
+      );
+    }
+    signal?.throwIfAborted();
+    const closeOwnedPopup = ({ targetInfo }: any) => {
+      const id = targetInfo?.targetId;
+      if (!id || targetInfo.type !== 'page' || ownedTargets.has(id)) return;
+      const owned = sharedProfile
+        ? ownedTargets.has(targetInfo.openerId)
+        : targetInfo.browserContextId === browserContextId;
+      if (!owned) return;
+      ownedTargets.add(id);
+      liveOwnedTargets.add(id);
+      popupClosures.push(closeOwnedTarget(id));
+    };
+    ({ targetId } = await request(
+      'Target.createTarget',
+      {
+        url: 'about:blank',
         browserContextId,
-      })
-      .catch(() => {});
-    // Security: Reset/deny all permissions in this browser context
-    await browserCdp
-      .send('Browser.grantPermissions', {
-        permissions: [],
-        browserContextId,
-      })
-      .catch(() => {});
-    ({ targetId } = await browserCdp.send('Target.createTarget', {
-      url: 'about:blank',
-      browserContextId,
-    }));
+        background: true,
+      },
+      {
+        onLateResult: (result: any) => {
+          targetId = result.targetId;
+        },
+      },
+    ));
+    signal?.throwIfAborted();
     if (!targetId)
       throw new InspectorError('Could not create isolated target', 'CDP_ISOLATION_FAILED');
-    // Security: Intercept and auto-close unmanaged child windows / popups
-    const offTargetCreated = browserCdp.on('Target.targetCreated', async ({ targetInfo }: any) => {
-      if (targetInfo.targetId !== targetId && targetInfo.browserContextId === browserContextId) {
-        await browserCdp
-          .send('Target.closeTarget', { targetId: targetInfo.targetId })
-          .catch(() => {});
-      }
-    });
-    subscriptions.add(offTargetCreated as any);
-    ({ sessionId } = await browserCdp.send('Target.attachToTarget', { targetId, flatten: true }));
+    ownedTargets.add(targetId);
+    liveOwnedTargets.add(targetId);
+    subscriptions.add(browserCdp.on('Target.targetCreated', closeOwnedPopup));
+    subscriptions.add(browserCdp.on('Target.targetInfoChanged', closeOwnedPopup));
+    subscriptions.add(
+      browserCdp.on('Target.targetDestroyed', ({ targetId: id }: any) => {
+        liveOwnedTargets.delete(id);
+        failedTargets.delete(id);
+      }),
+    );
+    await request('Target.setDiscoverTargets', { discover: true });
+    ({ sessionId } = await request('Target.attachToTarget', { targetId, flatten: true }));
+    signal?.throwIfAborted();
     if (!sessionId)
       throw new InspectorError('Could not attach isolated target', 'CDP_ISOLATION_FAILED');
     const cdp: CdpClient = {
@@ -305,13 +401,31 @@ export async function attachToCdp(
         };
       },
       close: () => {
-        void cleanup();
+        void cleanup().catch(() => {});
       },
       socket: browserCdp.socket,
     };
-    return { cdp, cleanup, version, endpoint: wsEndpoint.toString(), browserContextId, targetId };
-  } catch (error) {
+    return {
+      cdp,
+      cleanup,
+      version,
+      endpoint: wsEndpoint.toString(),
+      browserContextId,
+      targetId,
+      sharedProfile,
+    };
+  } catch (error: any) {
     await cleanup();
+    if (error.cdpReplyMissing && (sharedProfile || !browserContextId)) {
+      const allocation =
+        error.cdpReplyMissing === 'Target.createTarget' ? 'target' : 'browser context';
+      const failure: any = new InspectorError(
+        `Could not confirm owned ${allocation} allocation: no reply received; cleanup may be incomplete. ${error.message}`,
+        'BROWSER_CLEANUP_FAILED',
+      );
+      failure.cleanupIncomplete = true;
+      throw failure;
+    }
     throw error;
   }
 }
@@ -333,23 +447,58 @@ export async function launchBrowser(
   log: (msg: string) => void = () => {},
 ): Promise<LaunchedBrowserResult> {
   // Keep this check before process/profile allocation for direct API callers.
-  await validateResolvedTargetUrl(options.url, { timeoutMs: options.timeoutMs });
+  await validateResolvedTargetUrl(options.url, {
+    timeoutMs: options.timeoutMs,
+    signal: options.signal,
+  });
+  options.signal?.throwIfAborted();
   await loadWebSocketCtor();
+  const extraBrowserArgs = options.extraBrowserArgs ?? [];
+  if (!Array.isArray(extraBrowserArgs)) throw new UsageError('Browser arguments must be an array');
+  extraBrowserArgs.forEach(validateBrowserArg);
+  const executable = findBrowser(options.browser);
+  const tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), `${TOOL_NAME}-`));
+  try {
+    options.signal?.throwIfAborted();
+    return await launchProfile({ ...options, browser: executable }, tempDir, false, log);
+  } catch (error) {
+    await removeTempDir(tempDir);
+    throw error;
+  }
+}
+
+async function launchProfile(
+  options: any,
+  directory: string,
+  persistent: boolean,
+  log: (msg: string) => void,
+): Promise<LaunchedBrowserResult> {
+  options.signal?.throwIfAborted();
   const executable = findBrowser(options.browser);
   const port = await getFreePort();
-  const tempDir = await fsp.mkdtemp(path.join(os.tmpdir(), `${TOOL_NAME}-`));
+  const tempDir = directory;
   let child: ChildProcess | undefined;
   let attached: AttachedCdpResult | undefined;
   let cleanupPromise: Promise<void> | undefined;
   const cleanup = () => {
     cleanupPromise ??= (async () => {
+      const mustStop = !persistent || !options.headed || !attached;
+      let attachmentError: any;
       try {
-        await attached?.cleanup();
+        if (mustStop) {
+          await attached?.cdp.send('Browser.close', {}, { timeoutMs: 3_000 }).catch(() => {});
+        }
+        try {
+          await attached?.cleanup();
+        } catch (error) {
+          attachmentError = error;
+        }
       } finally {
         try {
-          await stopBrowser(child);
+          if (mustStop) await stopBrowser(child);
+          else if (attachmentError) throw attachmentError;
         } finally {
-          await removeTempDir(tempDir);
+          if (!persistent) await removeTempDir(tempDir);
         }
       }
     })();
@@ -357,29 +506,33 @@ export async function launchBrowser(
   };
   let stderr = '';
   try {
+    options.signal?.throwIfAborted();
     const args = [
       `--remote-debugging-port=${port}`,
       '--remote-debugging-address=127.0.0.1',
       `--user-data-dir=${tempDir}`,
       '--no-first-run',
       '--no-default-browser-check',
-      '--disable-background-networking',
-      '--disable-component-update',
-      '--disable-sync',
-      '--disable-extensions',
-      '--disable-default-apps',
       '--disable-background-timer-throttling',
       '--disable-backgrounding-occluded-windows',
       '--disable-renderer-backgrounding',
-      '--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions,CalculateNativeWinOcclusion,DownloadBubble,DownloadBubbleV2',
-      '--deny-permission-prompts',
-      '--metrics-recording-only',
       '--mute-audio',
-      '--password-store=basic',
-      '--use-mock-keychain',
-      '--disable-gpu',
       `--window-size=${options.viewport.width},${options.viewport.height}`,
     ];
+    if (!persistent)
+      args.push(
+        '--disable-background-networking',
+        '--disable-component-update',
+        '--disable-sync',
+        '--disable-extensions',
+        '--disable-default-apps',
+        '--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions,CalculateNativeWinOcclusion,DownloadBubble,DownloadBubbleV2',
+        '--deny-permission-prompts',
+        '--metrics-recording-only',
+        '--password-store=basic',
+        '--use-mock-keychain',
+        '--disable-gpu',
+      );
     if (!options.headed) args.unshift('--headless=new');
     if (options.noSandbox) args.unshift('--no-sandbox');
     if (options.ignoreCertificateErrors) args.unshift('--ignore-certificate-errors');
@@ -408,6 +561,7 @@ export async function launchBrowser(
     const deadline = Date.now() + startTimeout;
     let version: any;
     while (Date.now() < deadline) {
+      options.signal?.throwIfAborted();
       if (spawnError || child.exitCode !== null || child.signalCode !== null) {
         throw new InspectorError(
           `Browser exited during startup (${spawnError?.code || child.signalCode || child.exitCode}).\n${stderr.slice(-2_000)}`,
@@ -417,10 +571,12 @@ export async function launchBrowser(
       try {
         version = await httpJson(`http://127.0.0.1:${port}/json/version`, {
           timeoutMs: Math.min(1_000, Math.max(1, deadline - Date.now())),
+          signal: options.signal,
         });
         break;
       } catch {
-        await sleep(150);
+        options.signal?.throwIfAborted();
+        await sleep(150, options.signal);
       }
     }
     if (!version) {
@@ -429,7 +585,16 @@ export async function launchBrowser(
         'BROWSER_START_TIMEOUT',
       );
     }
-    attached = await attachToCdp(`http://127.0.0.1:${port}`, { timeoutMs: startTimeout });
+    attached = await attachToCdp(`http://127.0.0.1:${port}`, {
+      timeoutMs: startTimeout,
+      sharedProfile: persistent,
+      signal: options.signal,
+    });
+    if (persistent && options.headed) {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
+    }
     return {
       child,
       port,
@@ -441,6 +606,167 @@ export async function launchBrowser(
       cleanup,
       getStderr: () => stderr,
     };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}
+
+async function readDevToolsEndpoint(directory: string): Promise<string | null> {
+  const file = path.join(directory, 'DevToolsActivePort');
+  const stat = await fsp.lstat(file).catch(() => null);
+  if (!stat?.isFile() || stat.isSymbolicLink() || stat.size > 1_024) return null;
+  const text = await fsp.readFile(file, 'utf8').catch(() => '');
+  const match = /^(\d{1,5})\r?\n(\/devtools\/browser\/[a-zA-Z0-9_-]+)\r?\n?$/.exec(text);
+  if (!match || Number(match[1]) < 1 || Number(match[1]) > 65_535) return null;
+  return `ws://127.0.0.1:${match[1]}${match[2]}`;
+}
+
+function personalProfiles(): Array<{ kind: string; directory: string }> {
+  const home = os.homedir();
+  const base =
+    process.platform === 'win32'
+      ? process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')
+      : process.platform === 'darwin'
+        ? path.join(home, 'Library', 'Application Support')
+        : process.env.XDG_CONFIG_HOME || path.join(home, '.config');
+  const folders =
+    process.platform === 'win32'
+      ? [
+          ['chrome', 'Google/Chrome/User Data'],
+          ['edge', 'Microsoft/Edge/User Data'],
+          ['chromium', 'Chromium/User Data'],
+          ['brave', 'BraveSoftware/Brave-Browser/User Data'],
+        ]
+      : process.platform === 'darwin'
+        ? [
+            ['chrome', 'Google/Chrome'],
+            ['edge', 'Microsoft Edge'],
+            ['chromium', 'Chromium'],
+            ['brave', 'BraveSoftware/Brave-Browser'],
+          ]
+        : [
+            ['chrome', 'google-chrome'],
+            ['edge', 'microsoft-edge'],
+            ['chromium', 'chromium'],
+            ['brave', 'BraveSoftware/Brave-Browser'],
+          ];
+  return folders.map(([kind, folder]) => ({ kind, directory: path.join(base, folder) }));
+}
+
+function browserKind(executable: string): string {
+  return /edge|msedge/i.test(executable)
+    ? 'edge'
+    : /brave/i.test(executable)
+      ? 'brave'
+      : /chromium/i.test(executable)
+        ? 'chromium'
+        : 'chrome';
+}
+
+export async function acquireBrowser(options: any, log: (msg: string) => void): Promise<any> {
+  options.signal?.throwIfAborted();
+  if (options.cdp) {
+    const attached = await attachToCdp(options.cdp, options);
+    const id = createHash('sha256').update(attached.endpoint).digest('hex').slice(0, 12);
+    return {
+      ...attached,
+      profileId: `cdp-${id}`,
+      browserMode: options.private ? 'private' : 'isolated-cdp',
+    };
+  }
+  if (options.private) {
+    return { ...(await launchBrowser(options, log)), browserMode: 'private' };
+  }
+  const executable = findBrowser(options.browser);
+  if (!options.managed) {
+    for (const { kind, directory } of personalProfiles()) {
+      options.signal?.throwIfAborted();
+      if (options.browser && kind !== browserKind(executable)) continue;
+      const endpoint = await readDevToolsEndpoint(directory);
+      if (!endpoint) continue;
+      log(`Requesting authorized ${kind} access; approve the browser's native prompt if shown`);
+      try {
+        const realDirectory = await fsp.realpath(directory);
+        const lease = await attachToCdp(endpoint, {
+          timeoutMs: options.timeoutMs,
+          sharedProfile: true,
+          signal: options.signal,
+        });
+        const id = createHash('sha256')
+          .update(`${realDirectory}\0${lease.browserContextId ?? 'default'}`)
+          .digest('hex')
+          .slice(0, 12);
+        log(
+          'Using the browser-selected personal profile in a new background tab; existing tabs are not inspected',
+        );
+        return {
+          ...lease,
+          profileId: `personal-${kind}-${id}`,
+          browserMode: 'personal',
+          profileDirectory: realDirectory,
+        };
+      } catch (error: any) {
+        if (error.cleanupIncomplete) throw error;
+        options.signal?.throwIfAborted();
+        log(
+          `Personal ${kind} endpoint unavailable or access not approved; trying the next authorized endpoint or dedicated profile`,
+        );
+      }
+    }
+  }
+  const kind = browserKind(executable);
+  const hash = createHash('sha256')
+    .update(process.platform === 'win32' ? executable.toLowerCase() : executable)
+    .digest('hex')
+    .slice(0, 12);
+  const profileId = `managed-${kind}-${hash}`;
+  const base = dataRoot();
+  const profileDirectory = path.join(base, 'profiles', profileId, 'browser');
+  await assertDataPath(base, profileDirectory);
+  await fsp.mkdir(profileDirectory, { recursive: true, mode: 0o700 });
+  const lockPath = path.join(base, 'profiles', profileId, 'inspection.lock');
+  const lock = await fsp.open(lockPath, 'wx', 0o600).catch((error) => {
+    if (error.code === 'EEXIST') {
+      throw new InspectorError(
+        `Managed profile is in use. Retry; after a forced exit, check and remove only ${lockPath}`,
+        'BROWSER_PROFILE_BUSY',
+      );
+    }
+    throw error;
+  });
+  let lease: any;
+  let cleanupPromise: Promise<void> | undefined;
+  const cleanup = () =>
+    (cleanupPromise ??= (async () => {
+      try {
+        await lease?.cleanup();
+      } finally {
+        await lock.close();
+        await fsp.unlink(lockPath);
+      }
+    })());
+  try {
+    options.signal?.throwIfAborted();
+    await lock.writeFile(String(process.pid));
+    const endpoint = await readDevToolsEndpoint(profileDirectory);
+    if (endpoint) {
+      lease = await attachToCdp(endpoint, {
+        ...options,
+        sharedProfile: true,
+        timeoutMs: Math.min(options.timeoutMs, 1_500),
+      }).catch((error: any) => {
+        if (error.cleanupIncomplete) throw error;
+        options.signal?.throwIfAborted();
+        return null;
+      });
+    }
+    log(
+      `${lease ? 'Reusing' : 'Using'} dedicated managed profile ${profileId}; logins are independent of your personal browser`,
+    );
+    if (!lease)
+      lease = await launchProfile({ ...options, browser: executable }, profileDirectory, true, log);
+    return { ...lease, cleanup, executable, profileDirectory, profileId, browserMode: 'managed' };
   } catch (error) {
     await cleanup();
     throw error;
@@ -465,13 +791,21 @@ export async function stopBrowser(child?: ChildProcess): Promise<void> {
       child.once('exit', done);
     });
   const kill = (signal: NodeJS.Signals) => {
+    if (exited()) return;
     try {
       if (process.platform === 'win32') {
-        spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
-          stdio: 'ignore',
+        const result = spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+          encoding: 'utf8',
           windowsHide: true,
           timeout: 10_000,
         });
+        if (result.error || result.status !== 0) {
+          return (
+            result.error?.message ||
+            String(result.stderr || result.stdout).trim() ||
+            `taskkill exited ${result.status}`
+          );
+        }
       } else {
         try {
           process.kill(-child.pid!, signal);
@@ -479,31 +813,46 @@ export async function stopBrowser(child?: ChildProcess): Promise<void> {
           child.kill(signal);
         }
       }
-    } catch {
+    } catch (error: any) {
       try {
-        child.kill(signal);
-      } catch {
-        /* already exited */
+        if (!exited() && !child.kill(signal)) return error.message;
+      } catch (fallbackError: any) {
+        return fallbackError.message;
       }
     }
   };
+  await waitForExit(500);
+  let failure: string | undefined;
   if (!exited()) {
-    kill('SIGTERM');
+    failure = kill('SIGTERM');
     await waitForExit(2_000);
   }
-  // Ensure all orphaned children in the process tree are eliminated
-  kill('SIGKILL');
-  await waitForExit(1_000);
+  if (!exited()) {
+    failure = kill('SIGKILL');
+    await waitForExit(1_000);
+  }
+  if (!exited()) {
+    throw new InspectorError(
+      `Could not stop owned browser PID ${child.pid}: ${failure || 'process did not exit'}`,
+      'BROWSER_CLEANUP_FAILED',
+    );
+  }
 }
 
 export async function removeTempDir(dir?: string): Promise<void> {
   if (!dir) return;
+  let failure: any;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
       await fsp.rm(dir, { recursive: true, force: true, maxRetries: 2, retryDelay: 200 });
       return;
-    } catch {
-      await sleep(250 * (attempt + 1));
+    } catch (error) {
+      failure = error;
+      if (attempt < 3) await sleep(250 * (attempt + 1));
     }
   }
+  throw new InspectorError(
+    `Could not remove owned temporary directory ${dir}: ${failure.message}`,
+    'BROWSER_CLEANUP_FAILED',
+  );
 }

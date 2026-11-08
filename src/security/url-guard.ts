@@ -148,6 +148,7 @@ export interface ValidateResolvedHostnameOptions {
   timeoutMs?: number;
   loopbackOnly?: boolean;
   allowPrivate?: boolean;
+  signal?: AbortSignal;
 }
 
 export async function validateResolvedHostname(
@@ -157,8 +158,10 @@ export async function validateResolvedHostname(
     timeoutMs = DEFAULTS.timeoutMs,
     loopbackOnly = false,
     allowPrivate = true,
+    signal,
   }: ValidateResolvedHostnameOptions = {},
 ): Promise<void> {
+  signal?.throwIfAborted();
   const host = normalizeHost(hostname);
   if (isMetadataHost(host)) throw new UsageError('Cloud metadata endpoints are blocked');
   if (!allowPrivate && isPrivateHost(host)) {
@@ -169,17 +172,29 @@ export async function validateResolvedHostname(
     addresses = [{ address: host }];
   } else {
     let timer: NodeJS.Timeout | undefined;
+    let onAbort: (() => void) | undefined;
     try {
+      const lookupPromise = Promise.resolve().then(() =>
+        lookup(host, { all: true, verbatim: true }),
+      );
+      lookupPromise.catch(() => {});
       addresses = await Promise.race([
-        Promise.resolve().then(() => lookup(host, { all: true, verbatim: true })),
+        lookupPromise,
         new Promise<never>((_, reject) => {
           timer = setTimeout(
             () => reject(new InspectorError('DNS validation timed out', 'DNS_TIMEOUT')),
             timeoutMs,
           );
+          if (signal) {
+            onAbort = () =>
+              reject(signal.reason ?? new InspectorError('DNS validation aborted', 'INTERRUPTED'));
+            signal.addEventListener('abort', onAbort, { once: true });
+          }
         }),
       ]);
     } catch (error: any) {
+      if (signal?.aborted && (error === signal.reason || error?.code === 'INTERRUPTED'))
+        throw error;
       if (error instanceof InspectorError) throw error;
       throw new InspectorError(
         `DNS validation failed (${error?.code || 'lookup error'})`,
@@ -187,6 +202,7 @@ export async function validateResolvedHostname(
       );
     } finally {
       if (timer) clearTimeout(timer);
+      if (onAbort && signal) signal.removeEventListener('abort', onAbort);
     }
   }
   if (
@@ -241,8 +257,11 @@ export function validateCdpEndpoint(raw: unknown, allowRemote?: boolean): URL {
 }
 
 export function validateBrowserArg(arg: unknown): void {
-  const lower = String(arg).toLowerCase().split('=')[0].trim();
-  if (DANGEROUS_BROWSER_FLAGS.some((bad) => lower === bad || lower.startsWith(`${bad}=`))) {
+  if (typeof arg !== 'string' || !/^--[a-z0-9][a-z0-9-]*(?:=[^\0\r\n]*)?$/i.test(arg)) {
+    throw new UsageError('Browser arguments must be single --switch or --switch=value strings');
+  }
+  const lower = arg.toLowerCase().split('=')[0];
+  if (DANGEROUS_BROWSER_FLAGS.includes(lower)) {
     throw new UsageError(`Dangerous or disallowed browser argument: ${arg}`);
   }
 }

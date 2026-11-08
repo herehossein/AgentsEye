@@ -18,19 +18,19 @@ flowchart TD
     subgraph Security Gateways
         B --> G1["1. DNS Preflight & SSRF Filter"]
         G1 -->|Blocked IP / Metadata| X1["Abort: UsageError / Exit Code 2"]
-        G1 -->|Valid Target| G2["2. Process Isolation & Flag Sanitizer"]
+        G1 -->|Valid Target| G2["2. Browser Consent & Flag Sanitizer"]
         G2 --> G3["3. Document Guard / Opt-in All-Request Scoping"]
     end
 
     subgraph Browser Execution Boundary
-        G3 --> C["Headless Chromium Context<br/>(Disposable Profile / Incognito)"]
+        G3 --> C["Owned Chromium Tab<br/>(Shared Personal/Managed or Isolated)"]
         C -->|Passive DOM / Network Probes| D["In-Memory Telemetry Collector"]
     end
 
     subgraph Sanitization Pipeline
         D --> E["4. Multi-Tier Redaction Engine<br/>(JWT, Keys, Luhn Cards, PII)"]
         E --> F["Stdout: Compact minimalSummary"]
-        E --> G["Disk: Redacted report.json & artifacts"]
+        E --> G["Retained: Redacted report.json & artifacts<br/>(Private: no saved JSON/DOM/screenshots)"]
     end
 ```
 
@@ -39,6 +39,9 @@ flowchart TD
 2. **Pre-Spawn Metadata Validation**: The initial target and its resolved addresses are checked for known metadata endpoints, IPv4 link-local addresses, and IPv4-mapped forms of blocked addresses before Chromium launch. Private development targets remain allowed.
 3. **Passive Inspection by Default**: No clicks, key presses, or form submissions are dispatched by default. Requested interactions undergo structural and text-policy screening; `--allow-destructive` disables only the keyword filter.
 4. **Credential Sanitization**: Redaction masks recognized credential patterns in JSON payloads, terminal output, and disk artifacts according to `--redact`. It does not establish that every secret has been removed.
+5. **Browser Consent & Ownership**: Default CLI discovery reads only supported `DevToolsActivePort` files in known personal Chromium roots and attaches directly to strict loopback browser WebSockets. Chrome 144+ requires native opt-in/approval; current Edge offers native opt-in without a promised minimum version. No permission bypass, preference editing, profile copying or forced personal startup/restart is attempted. Without a usable authorized endpoint, a persistent managed profile with independent logins is used; `--managed` skips personal discovery.
+
+Personal/managed modes use a new background tab, not existing/active tabs. Cookies/localStorage are shared, not existing tab sessionStorage/in-memory state; the browser-selected default context need not be the foreground GUI profile. A page visit can indirectly mutate shared auth/storage. Shared contexts never receive global permission/download overrides. Use `--private` / `--incognito` for empty disposable browser state, not `--temp` or `--ephemeral`. See [browser profiles, consent and retention](browser-profiles-and-retention.md).
 
 ---
 
@@ -78,7 +81,7 @@ If a target or any resolved address is rejected by the preflight SSRF policy, ex
 
 ## 3. Credential Redaction Architecture
 
-All data collected by `agentsEye` passes through a regex and entropy sanitizer before being emitted to stdout or written to `.agentsEye/runs/<id>/report.json` (and OS temp when `--temp` is used).
+Collected JSON telemetry passes through a regex and entropy sanitizer before stdout or retained `profiles/<profileId>/sessions/<id>/report.json` artifacts in fixed user storage (OS temp with `--temp`). Private mode retains no JSON/DOM or automatic screenshots. Redaction does not purge shared browser cookies/storage, and screenshots are not text-redacted. Storage locations are documented in the [retention guide](browser-profiles-and-retention.md).
 
 ```
 Raw Telemetry -> [REDACTION PIPELINE] -> Sanitized stdout & report.json
@@ -122,7 +125,7 @@ Browser-wide extra headers can expose authentication values to third-party reque
 
 ### How Origin Scoping Is Applied:
 1. **CDP Fetch Request-Stage Interception**:
-   `agentsEye` clears inherited browser-wide extra headers and bypasses service workers when custom headers are supplied. Custom values are applied through CDP `Fetch.enable` request interception:
+   `agentsEye` clears extra headers in the owned target and bypasses service workers when custom headers are supplied. Custom values are applied through CDP `Fetch.enable` request interception:
    ```javascript
    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
    ```
@@ -247,8 +250,16 @@ Every JSON summary and slice report includes a top-level `security` section posi
 
 ## 7. Browser Guardrails, Download Denial & Process Lifecycle
 
-1. **CDP Download Denial**: Requests download denial via CDP (`Browser.setDownloadBehavior: { behavior: 'deny', browserContextId }` for isolated attached contexts), with `DownloadBubble` and `DownloadBubbleV2` disabled for newly launched browsers. This is not a general malware sandbox.
+1. **Context-Scoped Download/Permission Guards**: Requests download denial and empty permission grants for isolated contexts only. Disposable launches also use restrictive startup guards. Shared personal/managed contexts never receive global permission/download overrides and retain their normal settings. This is not a general malware sandbox.
 2. **Document Redirect SSRF Guard**: `Fetch.enable` intercepts document navigations by default, including redirect hops, and validates them against the metadata and IPv4 link-local policy. Custom headers or URL blocking expand interception to all request types. The guard also rejects URL hostnames classified as private by `isPrivateHost` when the initial target hostname is not; it does not reject every hostname resolving to a private IP. Private development targets remain allowed, and DNS results are not pinned.
-3. **Browser Argument Denylist**: `--browser-arg` strictly denylists dangerous switches (`--renderer-cmd-prefix`, `--gpu-launcher`, `--utility-cmd-prefix`, `--no-sandbox`, `--disable-web-security`).
-4. **Process Tree Termination**: `stopBrowser` attempts process-tree termination (`taskkill /pid ... /T /F` on Windows), including a final kill attempt after the root process exits. OS permissions and process/file locks can still interfere with cleanup.
-5. **Windows Reserved Device & Symlink Confinement**: `resolveSafePath` blocks Windows DOS devices (`CON`, `PRN`, `AUX`, `NUL`, `COM1-9`) and validates `realpathSync` across ancestor paths.
+3. **Browser Argument Denylist**: Repeatable `--browser-arg` affects newly launched browsers only, not `--cdp` or reused browsers. Dangerous switches (`--renderer-cmd-prefix`, `--gpu-launcher`, `--utility-cmd-prefix`, `--no-sandbox`, `--disable-web-security`) and switches overriding debugger/profile/process ownership are denied.
+4. **Ownership-Scoped Lifecycle**: Close only the owned shared tab and opener-proven popups. Existing attached personal/managed browsers stay running; newly launched headless managed browsers close gracefully and keep their profile, while newly launched `--managed --headed` stays running for manual login. Process-tree termination is limited to owned launches requiring teardown, never personal/attached processes; persistent profiles are never deleted. Managed `profiles/<profileId>/inspection.lock` prevents concurrent leases: retry busy errors; after forced termination check the owner PID and remove only a stale lock, not browser state.
+5. **Path Confinement**: `resolveSafePath` blocks Windows DOS devices (`CON`, `PRN`, `AUX`, `NUL`, `COM1-9`) and checks real ancestor paths. New profile/session data must stay outside Git; symlink/junction redirects are rejected. `AGENTSEYE_DATA_DIR` must be absolute and non-empty.
+
+## 8. Report Retention & Private Cleanup Limits
+
+`clean` removes matching report directories, never browser profiles; concurrent cleanups may overcount. Bare `clean` deletes nothing and exits `2`; broad modes can include native user storage, shared OS temp and current-workspace legacy reports from other projects. Clean only task IDs. Legacy reports remain in place; no migration or retrospective deletion is performed.
+
+`--temp` relocates retained report artifacts only. `--ephemeral` writes owned report artifacts before best-effort exit deletion; explicit exports remain. Neither guarantees private browser/profile state. `--private` (alias `--incognito`) uses empty disposable state and in-memory output under an owned temporary namespace, with no saved JSON/DOM or automatic screenshots. `--out`/`--screenshot` exports are rejected even with `--allow-outside-cwd`; reports cannot be queried after exit.
+
+Success, error and catchable-signal paths attempt best-effort cleanup of owned temporary artifacts/browser state. Forced exits, crashes, power loss or locked files can leave data. Deletion is not secure erasure; stdout, agent transcripts and backups cannot be retracted. Explicit `--cdp` still creates a fresh isolated incognito context; `--private --cdp` additionally discards tool reports, leaving the external browser/profile intact. Public `launchBrowser()` remains disposable and `attachToCdp()` isolated by default.

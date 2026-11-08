@@ -5,7 +5,12 @@ export interface CdpClient {
   send: (
     method: string,
     params?: Record<string, unknown>,
-    options?: { timeoutMs?: number; sessionId?: string },
+    options?: {
+      timeoutMs?: number;
+      sessionId?: string;
+      signal?: AbortSignal;
+      onLateResult?: (result: any) => void;
+    },
   ) => Promise<any>;
   on: (method: string, handler: (params: any, sessionId?: string) => void) => () => boolean;
   close: () => void;
@@ -51,9 +56,14 @@ export function extractSocketData(eventOrData: any): string | null {
 
 export async function connectCdp(
   wsUrl: string,
-  { commandTimeoutMs = DEFAULTS.timeoutMs } = {},
+  {
+    commandTimeoutMs = DEFAULTS.timeoutMs,
+    signal,
+  }: { commandTimeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<CdpClient> {
+  signal?.throwIfAborted();
   const WebSocketCtor = await loadWebSocketCtor();
+  signal?.throwIfAborted();
   const socket = new WebSocketCtor(wsUrl);
 
   await new Promise<void>((resolve, reject) => {
@@ -90,7 +100,17 @@ export async function connectCdp(
         finish(new InspectorError('CDP connection closed before opening', 'CDP_CONNECT_FAILED'));
       }),
     );
+    if (signal) {
+      const onAbort = () => finish(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+      removers.push(() => signal.removeEventListener('abort', onAbort));
+      if (signal.aborted) onAbort();
+    }
   });
+  if (signal?.aborted) {
+    socket.close();
+    signal.throwIfAborted();
+  }
 
   let nextId = 1;
   const pending = new Map<
@@ -100,10 +120,21 @@ export async function connectCdp(
       reject: (err: any) => void;
       timer: NodeJS.Timeout;
       method: string;
+      failure?: any;
+      onLateResult?: (result: any) => void;
+      offAbort: () => void;
     }
   >();
   const listeners = new Map<string, Set<(params: any, sessionId?: string) => void>>();
   let closed = false;
+  const missingReply = (method: string, failure: any) => {
+    const error: any = new InspectorError(
+      failure?.message ?? String(failure),
+      failure?.code || 'CDP_CLOSED',
+    );
+    error.cdpReplyMissing = method;
+    return error;
+  };
 
   const dispatch = (method: string, params: any, sessionId?: string) => {
     const handlers = listeners.get(method);
@@ -130,6 +161,17 @@ export async function connectCdp(
       const entry = pending.get(message.id)!;
       pending.delete(message.id);
       clearTimeout(entry.timer);
+      entry.offAbort();
+      if (entry.failure) {
+        try {
+          if (!message.error) entry.onLateResult?.(message.result ?? {});
+        } catch (error) {
+          entry.reject(error);
+          return;
+        }
+        entry.reject(entry.failure);
+        return;
+      }
       if (message.error) {
         const error = new InspectorError(
           `CDP ${entry.method}: ${message.error.message} (code ${message.error.code})`,
@@ -152,7 +194,9 @@ export async function connectCdp(
     closed = true;
     for (const entry of pending.values()) {
       clearTimeout(entry.timer);
-      entry.reject(new InspectorError('CDP connection closed', 'CDP_CLOSED'));
+      entry.offAbort();
+      const failure = entry.failure ?? new InspectorError('CDP connection closed', 'CDP_CLOSED');
+      entry.reject(entry.onLateResult ? missingReply(entry.method, failure) : failure);
     }
     pending.clear();
   };
@@ -166,24 +210,59 @@ export async function connectCdp(
   const send = (
     method: string,
     params: Record<string, unknown> = {},
-    { timeoutMs = commandTimeoutMs, sessionId }: { timeoutMs?: number; sessionId?: string } = {},
+    {
+      timeoutMs = commandTimeoutMs,
+      sessionId,
+      signal,
+      onLateResult,
+    }: {
+      timeoutMs?: number;
+      sessionId?: string;
+      signal?: AbortSignal;
+      onLateResult?: (result: any) => void;
+    } = {},
   ) =>
     new Promise<any>((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(signal.reason);
+        return;
+      }
       if (closed || socket.readyState !== 1) {
         reject(new InspectorError(`CDP is not connected (${method})`, 'CDP_CLOSED'));
         return;
       }
       const id = nextId++;
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        reject(
-          new InspectorError(
-            `CDP command timed out after ${timeoutMs}ms: ${method}`,
-            'CDP_TIMEOUT',
+      const fail = (error: any) => {
+        const entry = pending.get(id);
+        if (!entry || entry.failure) return;
+        clearTimeout(entry.timer);
+        entry.offAbort();
+        if (onLateResult) {
+          // Allocation replies may arrive late; retain their IDs briefly for owned cleanup.
+          entry.failure = error;
+          entry.timer = setTimeout(() => {
+            pending.delete(id);
+            reject(missingReply(method, error));
+          }, 3_000);
+        } else {
+          pending.delete(id);
+          reject(error);
+        }
+      };
+      const onAbort = () => fail(signal!.reason);
+      const offAbort = () => signal?.removeEventListener('abort', onAbort);
+      const timer = setTimeout(
+        () =>
+          fail(
+            new InspectorError(
+              `CDP command timed out after ${timeoutMs}ms: ${method}`,
+              'CDP_TIMEOUT',
+            ),
           ),
-        );
-      }, timeoutMs);
-      pending.set(id, { resolve, reject, timer, method });
+        timeoutMs,
+      );
+      pending.set(id, { resolve, reject, timer, method, onLateResult, offAbort });
+      signal?.addEventListener('abort', onAbort, { once: true });
       const payload: any = { id, method, params };
       if (sessionId) payload.sessionId = sessionId;
       try {
@@ -191,6 +270,7 @@ export async function connectCdp(
       } catch (error: any) {
         clearTimeout(timer);
         pending.delete(id);
+        offAbort();
         reject(
           new InspectorError(`Failed to send CDP ${method}: ${error.message}`, 'CDP_SEND_FAILED'),
         );

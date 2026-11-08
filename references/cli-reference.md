@@ -14,6 +14,9 @@ This reference documentation details all command-line interface commands, argume
 # Direct execution via Node.js
 node agentsEye.mjs <url> [options]
 
+# List storage/profile folders and exact retained run IDs (no browser)
+node agentsEye.mjs runs [--format text]
+
 # Offline run inspection (zero browser launch)
 node agentsEye.mjs show <run-id> [slice|property.path]
 
@@ -28,10 +31,11 @@ node agentsEye.mjs --diff <before-run-id> <after-run-id>
 
 | Command | Syntax | Description |
 | :--- | :--- | :--- |
-| **`inspect` (default)** | `node agentsEye.mjs <url> [options]` | Launches headless Chromium, performs passive inspection, saves telemetry to `.agentsEye/runs/<id>/` (or OS temp when `--temp` is used), and outputs a compact `minimalSummary` JSON to stdout. |
+| **`inspect` (default)** | `node agentsEye.mjs <url> [options]` | Uses an authorized personal browser or a persistent managed fallback in a new background tab. Retains per-profile session reports in fixed user storage (OS temp with `--temp`) and emits compact `minimalSummary` JSON; `--private` uses disposable state/in-memory output instead. |
+| **`runs`** | `node agentsEye.mjs runs [--format text]` | Lists the storage location, exact run IDs and profile folders across projects, plus discoverable OS-temp/current-workspace legacy reports. JSON by default; never launches a browser. |
 | **`show`** | `node agentsEye.mjs show <run-id> [slice\|dotted.path]` | Reads a saved run from disk **without launching Chromium**. Outputs the minimal summary, a focused slice (`issues`, `forms`, `dom`, `network`, `perf`, `console`, `storage`, `interactive`), or queries a deep nested JSON path (e.g. `page.metrics.overflowElements`). |
 | **`diff`** | `node agentsEye.mjs diff <run-1> <run-2>` | Compares two saved runs offline. Produces a structural delta report showing added/removed DOM nodes, bounding box shifts, computed style alterations, and newly introduced console/layout errors. |
-| **`clean`** | `node agentsEye.mjs clean <run-id>...` \| `clean --older-than <dur>` \| `clean --all` | Removes specified runs, runs older than a duration, or all saved runs. |
+| **`clean`** | `node agentsEye.mjs clean <run-id>...` \| `clean --older-than <dur>` \| `clean --all` | Removes matching report directories, never browser profiles; concurrent operations may overcount. Broad modes can include other projects' native/OS-temp/legacy reports. Prefer task IDs; bare `clean` deletes nothing and exits `2`. In text mode, failure paths and reasons are printed and exit `1` is set. |
 | **`help`** | `node agentsEye.mjs --help`, `-h` | Prints the complete built-in command help and flag options. |
 | **`version`** | `node agentsEye.mjs --version`, `-V` | Displays CLI and schema versions. |
 
@@ -44,15 +48,22 @@ node agentsEye.mjs --diff <before-run-id> <after-run-id>
 | Flag | Argument | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `<url>` | string (Required) | *None* | Target `http://` or `https://` URL. Subjected to DNS preflight checks before browser launch. |
-| `--cdp` | `<http-or-ws-url>` | `null` | Attaches to an existing Chromium DevTools Protocol endpoint (e.g. `http://127.0.0.1:9222`) into an isolated incognito target without touching user cookies. |
+| `--cdp` | `<http-or-ws-url>` | `null` | Explicit attachment keeps the isolated default: a fresh incognito context/tab, not existing logged-in tabs or their cookies/storage. Browser-level HTTP or WebSocket endpoints only; page endpoints are rejected. `--private --cdp` also discards tool reports, leaving the external browser/profile intact. |
 | `--allow-remote-cdp`| boolean | `false` | Permits non-loopback endpoints for `--cdp`. *(Unsafe: transmits unencrypted CDP over network).* |
 | `--browser` | `<path\|command>` | Auto-detected | Explicit path or command for Chromium, Google Chrome, Microsoft Edge, or Brave. |
-| `--browser-arg` | `<arg>` | `[]` | Repeatable: pass one additional startup argument per occurrence to newly launched Chromium (also `--browser-arg=<arg>`). No effect with `--cdp`. Denylisted dangerous switches are rejected; see the [security model](security-model.md). |
-| `--headed` | boolean | `false` | Launches Chromium with a visible graphical window instead of headless mode. |
+| `--managed` | boolean | `false` | Bypasses personal discovery and uses a dedicated persistent agentsEye profile with independent logins; --managed is incompatible with --private, --incognito, and --cdp. The managed inspection lock prevents concurrent leases. |
+| `--browser-arg` | `<arg>` | `[]` | Repeatable: pass one additional startup argument per occurrence to newly launched Chromium (also `--browser-arg=<arg>`). No effect with `--cdp` or reused browsers. Dangerous and ownership-switch overrides are rejected; see the [security model](security-model.md). |
+| `--headed` | boolean | `false` | Makes a newly launched browser visible. Newly launched `--managed --headed` windows are left running for ordinary manual login; newly launched headless managed browsers close gracefully, keeping their profile. Does not restart an attached browser. |
 | `--no-sandbox` | boolean | `false` | Passes `--no-sandbox` to Chromium. Useful in root Docker environments. *(Unsafe).* |
 | `--ignore-certificate-errors` | boolean | `false` | Accepts invalid or self-signed TLS/SSL certificates. *(Unsafe).* |
 | `--no-proxy` | boolean | `false` | Disables system proxy configurations for direct loopback connections. |
 | `--disable-cache` | boolean | `false` | Bypasses Chromium HTTP network cache on all requests. |
+
+Browser mode switches (--managed, --private, --incognito) are inspection-only; runs, show, diff, and clean reject them.
+
+Default discovery reads only supported `DevToolsActivePort` files in known personal Chromium roots and connects directly to their strict loopback browser WebSockets. In Chrome 144+, enable `chrome://inspect/#remote-debugging` and approve the native prompt; current Edge has native opt-in without a promised minimum version. Closed/unconfigured personal browsers are not forcibly launched. No preference changes, permission bypass, profile copying or forced restart is attempted; unavailable/unauthorized endpoints fall back to the dedicated managed profile.
+
+Both shared modes create an owned new background tab, not an existing/active tab; the default context is not necessarily the foreground GUI profile. Cookies/localStorage are shared, but existing tab sessionStorage/in-memory state is not. Visiting can indirectly mutate shared auth/storage. Shared contexts never receive global permission/download overrides, and existing attached browsers stay running. See [browser profiles and retention](browser-profiles-and-retention.md) for storage paths, consent, tab ownership and stale-lock recovery.
 
 ### B. Viewports & Responsive Emulation
 
@@ -134,8 +145,8 @@ node agentsEye.mjs --diff <before-run-id> <after-run-id>
 
 | Flag | Argument | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--temp` | boolean | `false` | Stores run artifacts in OS temporary directory (`%TEMP%/.agentsEye/runs/`) instead of workspace `.agentsEye/runs/`. |
-| `--ephemeral` | boolean | `false` | Automatically deletes the run directory immediately after producing stdout. |
+| `--temp` | boolean | `false` | Relocates retained report artifacts to OS-temp `.agentsEye/profiles/<profileId>/sessions/`, not browser state. Does not delete reports on exit or make the browser profile private. |
+| `--ephemeral` | boolean | `false` | Writes owned report artifacts, then attempts deletion on exit (including errors/catchable signals). Explicit export copies remain; does not purge persistent browser profiles. Cleanup is best-effort, not secure erasure. |
 | `--compact`, `-c` | boolean | `false` | Prunes empty non-interactive structural wrappers from interactive element tree representation. |
 | `--depth` | `<n>` | `null` (unset) | Integer from `0` to `100` inclusive. Limits compact interactive tree display (`--focus interactive --compact`), not DOM traversal (`--max-depth`) or collected JSON `interactive.items`. |
 | `--delta` | boolean | `false` | Computes and emits an ultra-compact interactive delta between consecutive snapshots (or offline via `diff` / `show`), returning `{ kind: "unchanged" }` when DOM state is unchanged. |
@@ -149,9 +160,9 @@ node agentsEye.mjs --diff <before-run-id> <after-run-id>
 | `--summary-only` | boolean | `true` (default) | Explicit alias for standard compact `minimalSummary` JSON. |
 | `--format` | `json \| text` | `json` | Formats stdout output as JSON or clean plain human-readable text. |
 | `--pretty` | boolean | `false` | Indents stdout JSON with 2 spaces for human legibility. |
-| `--out` | `<path>` | `null` | Writes full unredacted/redacted JSON report to the specified file path. |
+| `--out` | `<path>` | `null` | Writes the full selected JSON report subject to redaction; refuses overwrite. Rejected with `--private`/`--incognito`. |
 | `--allow-outside-cwd`| boolean | `false` | Permits `--out` or `--screenshot` paths outside the current working directory. |
-| `--screenshot` | `<path>` | `null` | Copies the initial viewport screenshot to the specified file path. |
+| `--screenshot` | `<path>` | `null` | Copies the initial viewport screenshot to the specified file path. Rejected with `--private`/`--incognito`, even with `--allow-outside-cwd`. |
 | `--full-page` | boolean | `false` | Captures complete scrollable document height instead of viewport bounds. |
 | `--screenshot-format`| `png \| jpeg \| webp`| `png` | Image format for screenshot capture. |
 | `--screenshot-quality`| `<0-100>` | `90` | Image compression quality for `jpeg` and `webp`. |
@@ -164,11 +175,14 @@ node agentsEye.mjs --diff <before-run-id> <after-run-id>
 
 | Flag | Argument | Default | Description |
 | :--- | :--- | :--- | :--- |
+| `--private`, `--incognito` | boolean | `false` | New empty disposable browser profile/context and in-memory output. Temporary namespace: OS-temp `.agentsEye/private/<id>/artifacts/`. No saved JSON/DOM or automatic screenshots; rejects `--out`/`--screenshot` even with `--allow-outside-cwd`; reports are not queryable after exit. |
 | `--storage` | boolean | `false` | Opts into `localStorage` and `sessionStorage` values (subject to redaction). Default reports retain keys, counts and lengths with values masked. |
 | `--cookies` | boolean | `false` | Opt-in retention of cookie names and values (subject to redaction). |
 | `--redact` | `sensitive \| all \| none` | `sensitive` | Configures credential and PII sanitization across stdout, reports, and disk artifacts. |
 | `--sanitize-injections` | `neutralize \| warn \| none` | `neutralize` | Indirect Prompt Injection defense mode (`neutralize`: neutralizes LLM control tokens/delimiters and audits injection lures; `warn`: logs findings without neutralizing text; `none`: disables prompt injection sanitization). |
 | `--no-sanitize-injections` | boolean | `false` | Disables prompt injection sanitization (unsafe). |
+
+Private success/error/catchable-signal cleanup removes owned temporary artifacts and disposable browser state on a best-effort basis. Forced exits, crashes, power loss and file locks can leave data. Deletion is not secure erasure; stdout, agent transcripts and backups cannot be retracted. Neither `--temp` nor `--ephemeral` guarantees private browser/profile state.
 
 ---
 
@@ -191,23 +205,26 @@ When you need deeper details on a specific subsystem without context window blow
 
 ## 5. Offline Inspection & Dotted-Path Queries (`show`)
 
-Saved runs in `.agentsEye/runs/<id>/` can be queried instantly with zero overhead:
+Use `runs` to discover the fixed user storage location and exact IDs. New reports live in `profiles/<profileId>/sessions/<id>/`, separate from managed `profiles/<profileId>/browser/`. `show`/`diff` find them by exact ID across projects, including retained per-profile OS-temp sessions. IDs contain time, a host-only label and 12 random hex characters, not page title or URL path/query secrets.
+
+Legacy workspace reports remain in place and are found from their original workspace, alongside legacy OS-temp reports: no migration or retrospective deletion. Duplicate legacy IDs read the first match; targeted `clean` removes matching report leaves in searched roots, never browser profiles. See the [retention guide](browser-profiles-and-retention.md).
 
 ```bash
-# Display standard summary of past run
-node agentsEye.mjs show 2026-10-23T17-45-12-849Z-a9f2
+# Find exact IDs, then display a past run
+node agentsEye.mjs runs --format text
+node agentsEye.mjs show <run-id>
 
 # Inspect specific focus slice
-node agentsEye.mjs show 2026-10-23T17-45-12-849Z-a9f2 issues
-node agentsEye.mjs show 2026-10-23T17-45-12-849Z-a9f2 network
-node agentsEye.mjs show 2026-10-23T17-45-12-849Z-a9f2 console --console-filter '[AGENT_DEBUG_TAG]'
+node agentsEye.mjs show <run-id> issues
+node agentsEye.mjs show <run-id> network
+node agentsEye.mjs show <run-id> console --console-filter '[AGENT_DEBUG_TAG]'
 
 # Query surgical dotted property paths
-node agentsEye.mjs show 2026-10-23T17-45-12-849Z-a9f2 page.metrics.overflowElements
-node agentsEye.mjs show 2026-10-23T17-45-12-849Z-a9f2 page.scrollLock
-node agentsEye.mjs show 2026-10-23T17-45-12-849Z-a9f2 network.failures
-node agentsEye.mjs show 2026-10-23T17-45-12-849Z-a9f2 errors.uncaught
-node agentsEye.mjs show 2026-10-23T17-45-12-849Z-a9f2 performance.page.webVitals
+node agentsEye.mjs show <run-id> page.metrics.overflowElements
+node agentsEye.mjs show <run-id> page.scrollLock
+node agentsEye.mjs show <run-id> network.failures
+node agentsEye.mjs show <run-id> errors.uncaught
+node agentsEye.mjs show <run-id> performance.page.webVitals
 ```
 
 ---
@@ -231,5 +248,5 @@ flowchart TD
 | **`0`** | **Success** | The inspection ran to completion. **Important**: Detected layout issues (`horizontal-document-overflow`), console errors, or network 404s are recorded as structured data inside the JSON output; they do *not* trigger a non-zero exit code. |
 | **`1`** | **Runtime Failure** | `InspectorError`: DNS lookup failure, timeout, or no valid DNS addresses (`DNS_LOOKUP_FAILED` / `DNS_TIMEOUT`), even during preflight before browser launch; unreachable target, navigation timeout, probe failure, or Chromium crash. In JSON mode, diagnostic JSON is written to stdout; stderr contains a plain error message. |
 | **`2`** | **Usage & Preflight Error** | `UsageError`: Invalid flags, malformed or missing target URL, unsupported focus slice, or preflight SSRF policy rejection (including metadata targets or blocked DNS answers). Stderr contains a plain error message; preflight rejection also emits diagnostic JSON on stdout in JSON mode. |
-| **`130`** | **SIGINT** | Process was interrupted by user or orchestrator signal (`Ctrl+C`). Cleanup routines safely terminated Chromium child processes and released file locks. |
-| **`143`** | **SIGTERM** | Process was terminated by operating system or container manager (`SIGTERM`). Disposable browser profiles cleaned up. |
+| **`130`** | **SIGINT** | Interrupted by user/orchestrator (`Ctrl+C`). Attempts ownership-scoped cleanup and managed lock release; personal/attached browsers and persistent profiles remain. |
+| **`143`** | **SIGTERM** | Catchable termination attempts the same best-effort cleanup, including owned private artifacts/profile. Forced termination cannot guarantee cleanup. |

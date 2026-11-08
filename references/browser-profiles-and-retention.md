@@ -1,0 +1,78 @@
+# Browser Profiles, Consent & Report Retention
+
+> **Tool**: `agentsEye` v2.2.1 · **Schema**: `1.0`
+
+Browser state and saved inspection reports have different lifetimes. Choose the browser mode before inspecting an authenticated or sensitive page.
+
+## 1. Personal browser or managed fallback
+
+By default, the CLI looks only for supported `DevToolsActivePort` files in known personal Chrome, Edge, Brave and Chromium data roots. It attaches directly to the strict loopback browser WebSocket recorded there, not a page endpoint. Native approval mode can return `404` for `/json/*`; HTTP discovery is not required. A discovered file does not bypass browser authorization.
+
+- **Chrome 144+**: Start Chrome yourself, open `chrome://inspect/#remote-debugging`, enable incoming debugging connections, and approve the browser's native prompt when agentsEye requests access. See [Chrome's native approval instructions](https://developer.chrome.com/blog/chrome-devtools-mcp-debug-your-browser-session).
+- **Current Edge**: Use the native remote-debugging opt-in at `edge://inspect/#remote-debugging` and approve its prompt. No exact minimum Edge version is promised; availability can depend on the installed build or policy.
+- **No usable authorized endpoint**: The CLI falls back to a dedicated persistent agentsEye browser profile with independent logins. Closed or unconfigured personal browsers are not forcibly launched. This fallback is intentional, not an attempt to obtain your personal login by another route.
+- **`--managed`**: Bypasses personal discovery and always uses that dedicated profile; --managed is incompatible with --private, --incognito, and --cdp. For ordinary manual sign-in/profile management, run `node agentsEye.mjs <url> --managed --headed`; a newly launched window is left running after inspection. Later managed checks can reuse its login.
+- Browser mode switches (--managed, --private, --incognito) are inspection-only; runs, show, diff, and clean reject them.
+
+There is no permission bypass, preference editing, profile copying or forced restart. Since **Chrome 136**, `--remote-debugging-port` and `--remote-debugging-pipe` startup switches are not respected for the default Chrome data root; they require a non-default data directory. See [Chrome's startup restriction](https://developer.chrome.com/blog/remote-debugging-port). agentsEye does not force-launch your personal profile to work around it.
+
+## 2. Shared state, tab ownership & browser lifetime
+
+Personal and managed modes create an owned **new background tab**, not an existing or active tab. The browser selects its default context, not necessarily the foreground GUI profile. New tabs share cookies and `localStorage`, but not existing tabs' `sessionStorage` or in-memory application state. A fresh page load is not a reproduction of an already-open tab's state.
+
+Visiting a site can indirectly mutate shared authentication/storage even without clicks. Shared contexts never receive global permission or download overrides; their normal browser settings remain relevant. Use trusted test applications and independent test accounts when appropriate.
+
+Cleanup closes only the owned tab and popups proven by their opener chain to belong to it, never unrelated tabs. This is a background-tab workflow, not a hidden-target guarantee. Lost or disconnected target allocations can leave background tabs open; Cleanup incomplete warnings identify the unclosed target ID. Unconfirmed cleanup stops reuse and avoids an unsafe fallback relaunch.
+
+- A newly launched **headless** managed browser is gracefully closed at the end; its persistent profile is kept.
+- A newly launched `--managed --headed` browser is left running for independent normal login/manual management.
+- Existing attached managed/personal browsers are left running. Never kill personal/attached processes or delete their profiles as inspection cleanup.
+
+A managed lease holds `profiles/<profileId>/inspection.lock` to prevent concurrent inspections. A busy error asks you to retry. After forced termination, check the lock's owner PID and remove **only that stale lock** if the owner is no longer running; do not delete browser state. No automatic recovery deletes user state.
+
+`--browser-arg` is repeatable and affects only newly launched browsers, not `--cdp` or reused browsers. Dangerous switches and switches overriding browser/profile ownership are denied; see the [security model](security-model.md).
+
+## 3. Fixed user storage & exact run IDs
+
+Retained data defaults to these locations, independent of the current project:
+
+- Windows: `%LOCALAPPDATA%\agentsEye`
+- macOS: `~/Library/Application Support/agentsEye`
+- Linux: `$XDG_DATA_HOME/agentsEye`, or `~/.local/share/agentsEye`
+
+`AGENTSEYE_DATA_DIR` overrides the base with an absolute, non-empty path. New data must stay outside Git repositories; profile/session symlink or junction redirects are rejected. Personal browser state remains in its original browser data root, not copied here.
+
+```text
+<data-root>/
+  profiles/<profileId>/browser/             managed browser state
+  profiles/<profileId>/inspection.lock      managed inspection lease
+  profiles/<profileId>/sessions/
+    <ISO-with-dashes>-<host-only-label>-<12hex>/
+      report.json
+      dom.json
+      viewport-<WxH>.png                    or the selected image format
+```
+
+`profileId` combines browser kind with hashed executable/root/context identity, not the page title. Session IDs use time, a host-only label (possibly including the port), and 12 random hex characters; they contain no URL path/query secrets. Reports themselves can still contain sensitive page data.
+
+```bash
+node agentsEye.mjs runs
+node agentsEye.mjs runs --format text
+node agentsEye.mjs show <exact-run-id> network.failures
+node agentsEye.mjs diff <before-id> <after-id>
+node agentsEye.mjs clean <task-run-id>
+```
+
+`runs` lists the storage location, exact IDs and profile folders across projects (JSON by default). `show`/`diff` find new retained sessions by exact ID across projects, including per-profile OS-temp sessions. Legacy workspace reports remain in place and are found from their original workspace, alongside discoverable legacy OS-temp reports: no migration or retrospective deletion. Duplicate legacy IDs read the first match; targeted `clean` deletes matching leaves in the searched roots.
+
+`clean` removes report directories, never browser profiles; concurrent operations may overcount. Bare `clean` deletes nothing and exits `2`. Broad `--all`/`--older-than` modes may include native user storage, shared OS temp and current-workspace legacy roots, so may remove other projects' reports. Prefer cleaning **only this task's exact IDs**. See the [CLI reference](cli-reference.md) and [additive run metadata](schema-reference.md).
+
+## 4. Privacy is not report relocation or secure erasure
+
+- **`--temp`** relocates retained report artifacts to OS-temp `.agentsEye/profiles/<profileId>/sessions/`. It does not delete reports or make persistent browser state private. Combining --private with --temp or --ephemeral is allowed (disables exports, cleans in-memory/temp state).
+- **`--ephemeral`** writes owned report artifacts, then attempts deletion on exit; explicit `--out`/`--screenshot` export copies remain. It does not purge personal/managed profiles. Do not use it for follow-up `show`/`diff`.
+- **`--private` / `--incognito`** uses a new empty disposable browser profile/context and in-memory output. Its temporary run namespace is OS-temp `.agentsEye/private/<id>/artifacts/`; there is no saved JSON/DOM or automatic screenshot. `--out` and `--screenshot` exports are rejected even with `--allow-outside-cwd`. Private reports are not queryable after exit; public `persistRun()` performs no disk writes for private runs.
+
+Success, errors and catchable signals trigger best-effort cleanup of owned temporary artifacts and the disposable browser profile. Forced exits, crashes, power loss or locked files can leave data. Deletion is **not secure erasure**; stdout, agent transcripts and backups cannot be retracted. Private mode is not a network security sandbox or a guarantee that page scripts cannot send data elsewhere.
+
+Explicit `--cdp` retains the compatibility behavior: a fresh isolated incognito context/tab, not existing logged-in tabs or their cookies/storage. `--private --cdp` additionally discards tool reports and leaves the external browser/profile intact. Browser-level endpoints only; non-loopback still requires `--allow-remote-cdp`. Public `launchBrowser()` remains disposable and `attachToCdp()` remains isolated by default; the new shared-profile selection is CLI behavior.

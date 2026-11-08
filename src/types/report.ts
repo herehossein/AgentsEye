@@ -67,6 +67,22 @@ export interface InteractiveItem {
   [key: string]: unknown;
 }
 
+type BrowserMode = 'personal' | 'managed' | 'isolated-cdp' | 'private';
+
+interface ReportRun {
+  id: string;
+  directory: string;
+  report: string;
+  profileId?: string;
+  sessionId?: string;
+  retention?: 'retained' | 'ephemeral' | 'private';
+  browserMode?: BrowserMode;
+  isTemp?: boolean;
+  temporaryDirectory?: string;
+  dom?: string;
+  createdAt?: string;
+}
+
 export interface MinimalSummary {
   ok: boolean;
   status: string | number;
@@ -78,11 +94,8 @@ export interface MinimalSummary {
     title: string | null;
     httpStatus: number | null;
   };
-  run: {
-    id: string;
-    directory: string;
-    report: string;
-  };
+  run: ReportRun;
+  details?: string;
   viewport: {
     width: number;
     height: number;
@@ -225,6 +238,9 @@ export interface FullReport {
     browser: string | null;
     protocolVersion: string | null;
     executable: string | null;
+    browserMode?: BrowserMode | null;
+    profileId?: string | null;
+    profileDirectory?: string | null;
     viewport: { width: number; height: number; dpr: number; mobile: boolean };
     touch: boolean;
     userAgent: string | null;
@@ -362,11 +378,7 @@ export interface FullReport {
   warnings: string[];
   matrix?: unknown;
   interactions?: unknown;
-  run: {
-    id: string;
-    directory: string;
-    report: string;
-  };
+  run: ReportRun;
   meta?: Record<string, unknown>;
 }
 

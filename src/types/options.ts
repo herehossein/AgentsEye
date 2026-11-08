@@ -24,11 +24,15 @@ export interface HeaderEntry {
 
 export interface InspectorOptions {
   url?: string;
-  command?: 'inspect' | 'show' | 'diff' | 'clean' | 'help' | 'version';
+  command?: 'inspect' | 'show' | 'diff' | 'clean' | 'runs' | 'help' | 'version';
   args?: string[];
   cleanAll?: boolean;
   olderThan?: number;
   cleanTargetIds?: string[];
+  cleanRunIds?: string[] | null;
+  cleanOlderThan?: number | null;
+  runIds?: string[];
+  query?: string | null;
   showTargetId?: string;
   queryPath?: string;
   diffBeforeId?: string;
@@ -53,6 +57,11 @@ export interface InspectorOptions {
   browser?: string;
   executablePath?: string;
   browserArgs: string[];
+  extraBrowserArgs?: string[];
+  private?: boolean;
+  managed?: boolean;
+  profileId?: string;
+  signal?: AbortSignal;
   selector?: string;
   allMatches?: boolean;
   visibleOnly?: boolean;

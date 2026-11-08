@@ -2,7 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULTS } from '../config/constants.js';
 import { redactValueForKey } from '../security/redaction.js';
-import { resolveSafePath, assertFileDoesNotExist } from '../security/path-guard.js';
+import {
+  resolveSafePath,
+  resolveArtifactPath,
+  assertFileDoesNotExist,
+} from '../security/path-guard.js';
 import { writeFileSecure, parsePngSize } from '../utils/helpers.js';
 import { inPagePerformanceObserver } from '../probes/perf-observer-probe.js';
 import { CdpClient, evaluate } from './client.js';
@@ -235,6 +239,7 @@ export async function takeScreenshot(
   options: any,
   warnings: string[],
 ): Promise<any[]> {
+  options.signal?.throwIfAborted();
   if (!options.screenshot) return [];
   const format = options.screenshotFormat;
   const quality =
@@ -281,7 +286,10 @@ export async function takeScreenshot(
   }
 
   const buffer = Buffer.from(result.data, 'base64');
-  let filePath = resolveSafePath(options.screenshot, options, '--screenshot');
+  options.signal?.throwIfAborted();
+  let filePath = options.artifactDirectory
+    ? resolveArtifactPath(options.screenshot, options.artifactDirectory)
+    : resolveSafePath(options.screenshot, options, '--screenshot');
   if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     filePath = path.join(filePath, `screenshot-${stamp}.${format}`);

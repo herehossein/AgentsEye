@@ -44,11 +44,19 @@ export interface MinimalSummary {
     httpStatus: number | null;
   };
 
-  /** Local run artifacts path pointers */
+  /** Artifact pointers; additive fields are optional for legacy/API reports */
   run: {
-    id: string;             // e.g. "2026-10-23T17-45-12-849Z-a9f2"
+    id: string;             // e.g. "2026-11-07T12-00-00-000Z-localhost-3000-012345abcdef"
     directory: string;      // Full filesystem path to run folder
     report: string;         // Full path to report.json
+    dom?: string;           // Full path to dom.json
+    isTemp?: boolean;
+    profileId?: string;     // Browser kind + hashed executable/root/context identity
+    sessionId?: string;     // Equals id
+    createdAt?: string;     // ISO 8601 timestamp
+    retention?: "retained" | "ephemeral" | "private";
+    browserMode?: "personal" | "managed" | "private" | "isolated-cdp";
+    temporaryDirectory?: string; // Private namespace parent, removed best-effort on exit
   };
 
   /** Emulated viewport resolution and DPR */
@@ -229,7 +237,15 @@ export interface MinimalSummary {
       "properties": {
         "id": { "type": "string" },
         "directory": { "type": "string" },
-        "report": { "type": "string" }
+        "report": { "type": "string" },
+        "dom": { "type": "string" },
+        "isTemp": { "type": "boolean" },
+        "profileId": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "retention": { "type": "string", "enum": ["retained", "ephemeral", "private"] },
+        "browserMode": { "type": "string", "enum": ["personal", "managed", "private", "isolated-cdp"] },
+        "temporaryDirectory": { "type": "string" }
       }
     },
     "viewport": {
@@ -296,11 +312,17 @@ export interface MinimalSummary {
 }
 ```
 
+### Additive Profile/Session Metadata
+
+Tool `2.2.1`, schema `1.0` and existing public exports remain unchanged. New CLI run metadata keeps `id`, `directory`, `report`, `dom` and `isTemp`, adding `profileId`, `sessionId` (equal to `id`), `createdAt`, `retention` and `browserMode`. Legacy/API reports may lack these additions; do not reject them solely for that reason. `environment.browserMode` and `environment.profileDirectory` describe the browser mode and actual state directory, when available.
+
+New IDs contain an ISO timestamp with dashes, a host-only label and 12 random hex characters, not page title or URL path/query secrets. The managed browser directory is separate from per-profile report sessions. In private mode, `temporaryDirectory` identifies the owned temporary namespace; `directory`/`report`/`dom` are path metadata, **not evidence that JSON/DOM files exist**. Private reports are not queryable after exit; ephemeral paths can likewise be gone. See [browser profiles and retention](browser-profiles-and-retention.md).
+
 ---
 
 ## 2. Complete Telemetry Schema (`report.json`)
 
-Saved locally to `.agentsEye/runs/<run-id>/report.json`. This document contains unbudgeted, high-fidelity browser inspection telemetry.
+Retained at `<data-root>/profiles/<profileId>/sessions/<run-id>/report.json`, or the equivalent per-profile OS-temp sessions with `--temp`. This document contains unbudgeted browser inspection telemetry within collection limits. `--private` / `--incognito` emits collected in-memory data without saving JSON/DOM or automatic screenshots. Legacy workspace reports stay in place.
 
 ### Interactive Element Contract
 
@@ -356,6 +378,7 @@ export interface FullReport {
   tool: { name: string; version: string };
   generatedAt: string;          // ISO 8601 timestamp
   durationMs: number | null;
+  run?: MinimalSummary["run"];
   security: {
     promptInjectionDetected: boolean;
     threatLevel: "clean" | "medium" | "high" | "critical";
@@ -372,6 +395,8 @@ export interface FullReport {
   };
   environment: {
     browser: string | null;
+    browserMode?: "personal" | "managed" | "private" | "isolated-cdp" | null;
+    profileDirectory?: string | null;
     protocolVersion: string | null;
     executable: string | null;
     viewport: { width: number; height: number; dpr: number; mobile: boolean };
@@ -579,3 +604,26 @@ The `issues` array in `minimalSummary` and `report.json` surfaces the following 
 | `image-missing-alt` | `info` | `<img>` tag without an `alt` attribute or with missing accessibility description. |
 | `duplicate-id` | `warn` | An identical `id` attribute appears on two or more distinct DOM elements in the tree. |
 | `low-text-contrast` | `warn` | Text color against solid background fails WCAG 2.1 AA minimum contrast ratio (4.5:1 for regular text, 3:1 for large text). |
+
+## 5. Offline Run Catalog (`runs`)
+
+`node agentsEye.mjs runs` emits JSON by default (`--format text` is available), without a browser launch:
+
+```typescript
+type RunCatalog = {
+  ok: boolean;
+  schemaVersion: "1.0";
+  tool: { name: string; version: string };
+  directory: string;          // Fixed user data root
+  profilesDirectory: string;  // <data-root>/profiles
+  runs: Array<{
+    id: string;              // Exact ID accepted by show/diff/clean
+    profileId: string | null; // null for legacy reports
+    directory: string;
+    report: string;
+  }>;
+  count: number;
+};
+```
+
+The catalog includes retained native/OS-temp sessions across projects and discoverable current-workspace/OS-temp legacy reports, not completed private runs. `clean` removes report directories, never browser profiles; concurrent cleanup operations may overcount. Follow the [retention guide](browser-profiles-and-retention.md) for lookup and cleanup scope.

@@ -210,7 +210,7 @@ export interface ParsedArgs {
   summaryOnly: boolean;
   full: boolean;
   focus: string | null;
-  command: 'inspect' | 'show' | 'diff' | 'clean';
+  command: 'inspect' | 'show' | 'diff' | 'clean' | 'runs';
   runIds: string[];
   query: string | null;
   matrix: boolean;
@@ -222,6 +222,8 @@ export interface ParsedArgs {
   quiet: boolean;
   temp: boolean;
   ephemeral: boolean;
+  private: boolean;
+  managed: boolean;
   sanitizeInjections: 'neutralize' | 'warn' | 'none';
   extraBrowserArgs: string[];
   cleanRunIds: string[] | null;
@@ -310,6 +312,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
     quiet: false,
     temp: false,
     ephemeral: false,
+    private: false,
+    managed: false,
     sanitizeInjections: 'neutralize',
     extraBrowserArgs: [],
     cleanRunIds: null,
@@ -382,6 +386,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
         break;
       case 'browser':
         options.browser = take();
+        break;
+      case 'managed':
+        options.managed = true;
         break;
       case 'headed':
         options.headed = true;
@@ -624,13 +631,16 @@ export function parseArgs(argv: string[]): ParsedArgs {
         options.pretty = true;
         break;
       case 'out':
-        options.out = take();
+      case 'screenshot': {
+        const value = inline ?? argv[++i];
+        if (typeof value !== 'string' || !value.trim() || value.trim().startsWith('-')) {
+          throw new UsageError(`--${key} expects a non-empty path, not a flag`);
+        }
+        options[key] = value;
         break;
+      }
       case 'allow-outside-cwd':
         options.allowOutsideCwd = true;
-        break;
-      case 'screenshot':
-        options.screenshot = take();
         break;
       case 'full-page':
         options.fullPage = true;
@@ -716,6 +726,11 @@ export function parseArgs(argv: string[]): ParsedArgs {
       case 'ephemeral':
         options.ephemeral = true;
         break;
+      case 'private':
+      case 'incognito':
+        options.private = true;
+        options.ephemeral = true;
+        break;
       case 'quiet':
         options.quiet = true;
         break;
@@ -758,6 +773,14 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
 
   if (options.help || options.version) return options;
+  if (options.private && (options.out || options.screenshot)) {
+    throw new UsageError(
+      '--private/--incognito does not allow persistent --out or --screenshot exports',
+    );
+  }
+  if (options.managed && (options.private || options.cdp)) {
+    throw new UsageError('--managed cannot be combined with --private/--incognito or --cdp');
+  }
 
   for (const section of [...(options.include ?? []), ...(options.exclude ?? [])]) {
     if (!KNOWN_SECTIONS.has(section)) {
@@ -766,7 +789,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
       );
     }
   }
-  if (positionals[0] === 'clean') {
+  if (positionals[0] === 'runs') {
+    if (positionals.length !== 1 || options.command !== 'inspect') {
+      throw new UsageError('Usage: runs');
+    }
+    options.command = 'runs';
+  } else if (positionals[0] === 'clean') {
     if (options.command !== 'inspect') {
       throw new UsageError('Cannot combine clean with another command');
     }
@@ -809,6 +837,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
     if (positionals.length !== 1)
       throw new UsageError('One target URL is required. Run --help for usage.');
     options.url = positionals[0];
+  }
+  if (options.command !== 'inspect' && (options.private || options.managed)) {
+    throw new UsageError('--private/--incognito and --managed are only available for inspection');
   }
   for (const id of options.runIds) validateRunId(id);
   if (options.fullPage && !options.screenshot && options.command !== 'inspect') {

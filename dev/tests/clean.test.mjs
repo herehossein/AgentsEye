@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 
 const SCRIPT_PATH = path.resolve('dist/agentsEye.mjs');
@@ -13,7 +13,13 @@ function createTempWorkspace() {
   const runsDir = path.join(tmpDir, '.agentsEye', 'runs');
   fs.mkdirSync(runsDir, { recursive: true });
   // Cleanup searches OS-temp roots too; changing cwd alone does not isolate the fixture.
-  const cliEnv = { ...process.env, TEMP: tmpDir, TMP: tmpDir, TMPDIR: tmpDir };
+  const cliEnv = {
+    ...process.env,
+    AGENTSEYE_DATA_DIR: path.join(tmpDir, 'data'),
+    TEMP: tmpDir,
+    TMP: tmpDir,
+    TMPDIR: tmpDir,
+  };
   return { tmpDir, runsDir, cliEnv };
 }
 
@@ -133,6 +139,7 @@ test('clean --all removes all runs in workspace', () => {
 
 test('cleanup CLI fixtures preserve saved runs in the parent temp namespace', () => {
   const { tmpDir, runsDir, cliEnv } = createTempWorkspace();
+  const parentEnv = { ...process.env, AGENTSEYE_DATA_DIR: cliEnv.AGENTSEYE_DATA_DIR };
   const parentId = `cleanup-parent-${randomUUID()}`;
   const parentRun = path.join(os.tmpdir(), '.agentsEye', 'runs', parentId);
   const localId = `${parentId}-local`;
@@ -149,6 +156,7 @@ test('cleanup CLI fixtures preserve saved runs in the parent temp namespace', ()
     );
     const before = spawnSync(process.execPath, [SCRIPT_PATH, 'show', parentId, 'target.title'], {
       cwd: os.tmpdir(),
+      env: parentEnv,
       encoding: 'utf8',
     });
     assert.equal(before.status, 0, before.stderr);
@@ -177,6 +185,7 @@ test('cleanup CLI fixtures preserve saved runs in the parent temp namespace', ()
 
     const show = spawnSync(process.execPath, [SCRIPT_PATH, 'show', parentId, 'target.title'], {
       cwd: os.tmpdir(),
+      env: parentEnv,
       encoding: 'utf8',
     });
     assert.equal(show.status, 0, show.stderr);
@@ -212,5 +221,59 @@ test('clean rejects conflicting modes or invalid IDs with exit code 2', () => {
     assert.equal(resInvalidId.status, 2);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('clean in text mode prints failed paths and exits with code 1', async () => {
+  const { tmpDir, runsDir, cliEnv } = createTempWorkspace();
+  const runId = 'run-fail-target';
+  const runPath = path.join(runsDir, runId);
+  fs.mkdirSync(runPath, { recursive: true });
+  const reportPath = path.join(runPath, 'report.json');
+  fs.writeFileSync(reportPath, JSON.stringify({ ok: true, run: { id: runId } }));
+
+  let locker;
+  if (process.platform === 'win32') {
+    locker = spawn('powershell', [
+      '-NoProfile',
+      '-Command',
+      `$s = [System.IO.File]::Open('${reportPath.replace(/'/g, "''")}', [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); Write-Output 'LOCKED'; Start-Sleep -Seconds 10`,
+    ]);
+    await new Promise((resolve) => {
+      locker.stdout.once('data', () => resolve());
+      setTimeout(resolve, 3000);
+    });
+  } else {
+    fs.chmodSync(runPath, 0o500);
+  }
+
+  try {
+    const textRes = spawnSync(process.execPath, [SCRIPT_PATH, 'clean', runId, '--format', 'text'], {
+      cwd: tmpDir,
+      env: cliEnv,
+      encoding: 'utf8',
+    });
+    assert.equal(textRes.status, 1, `Clean failures must exit with code 1, got ${textRes.status}`);
+    assert.match(textRes.stdout, /Failed to clean:/i);
+    assert.ok(textRes.stdout.includes(runPath) || textRes.stdout.includes(runId));
+
+    const jsonRes = spawnSync(process.execPath, [SCRIPT_PATH, 'clean', runId, '--format', 'json'], {
+      cwd: tmpDir,
+      env: cliEnv,
+      encoding: 'utf8',
+    });
+    assert.equal(jsonRes.status, 1);
+    const parsed = JSON.parse(jsonRes.stdout);
+    assert.equal(parsed.ok, false);
+    assert.ok(Array.isArray(parsed.failures) && parsed.failures.length > 0);
+  } finally {
+    if (locker) {
+      locker.kill();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    if (process.platform !== 'win32') {
+      try { fs.chmodSync(runPath, 0o700); } catch {}
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

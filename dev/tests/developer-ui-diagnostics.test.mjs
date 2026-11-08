@@ -44,12 +44,20 @@ async function runInspectWithServer(html, cliArgs) {
       const child = spawn(process.execPath, [
         SCRIPT_PATH,
         testUrl,
+        '--managed',
         '--ephemeral',
         '--timeout',
         '5000',
         ...cliArgs,
       ], {
         cwd: testCwd,
+        env: {
+          ...process.env,
+          AGENTSEYE_DATA_DIR: path.join(testCwd, 'data'),
+          TEMP: testCwd,
+          TMP: testCwd,
+          TMPDIR: testCwd,
+        },
       });
 
       let stdout = '';
@@ -72,7 +80,7 @@ async function runInspectWithServer(html, cliArgs) {
     return { status, stdout, stderr, report };
   } finally {
     server.close();
-    fs.rmSync(testCwd, { recursive: true, force: true });
+    fs.rmSync(testCwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
 

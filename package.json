@@ -17,7 +17,7 @@
     "lint:fix": "eslint src/ --fix",
     "format": "prettier --write src/",
     "format:check": "prettier --check src/",
-    "test": "npm run build && node --test dev/tests/*.test.mjs"
+    "test": "npm run build && node --test --test-concurrency=1 dev/tests/*.test.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.13.0",

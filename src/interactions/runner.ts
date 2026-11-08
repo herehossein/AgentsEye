@@ -276,6 +276,7 @@ export async function performInteractions(
           record.reason = target.reason;
           return;
         }
+        options.signal?.throwIfAborted();
         inputSent = true;
         await cdp.send('Input.dispatchMouseEvent', {
           type: 'mouseMoved',
@@ -295,6 +296,7 @@ export async function performInteractions(
             record.reason = target.reason;
             return;
           }
+          options.signal?.throwIfAborted();
           try {
             await cdp.send('Input.dispatchMouseEvent', {
               type: 'mousePressed',
@@ -305,13 +307,17 @@ export async function performInteractions(
             });
           } finally {
             // Release even if the pressed command fails after delivery.
-            await cdp.send('Input.dispatchMouseEvent', {
-              type: 'mouseReleased',
-              ...target.point,
-              button: 'left',
-              buttons: 0,
-              clickCount: 1,
-            });
+            await cdp.send(
+              'Input.dispatchMouseEvent',
+              {
+                type: 'mouseReleased',
+                ...target.point,
+                button: 'left',
+                buttons: 0,
+                clickCount: 1,
+              },
+              { signal: undefined },
+            );
           }
         }
       } else if (action.type === 'scroll') {
@@ -330,6 +336,7 @@ export async function performInteractions(
             record.reason = 'Scroll requires finite X,Y deltas within 100000 pixels';
             return;
           }
+          options.signal?.throwIfAborted();
           inputSent = true;
           await cdp.send('Input.dispatchMouseEvent', {
             type: 'mouseWheel',
@@ -339,6 +346,7 @@ export async function performInteractions(
             deltaY,
           });
         } else {
+          options.signal?.throwIfAborted();
           const scrollRes = await probe({
             op: 'scrollIntoView',
             selector: valStr,
@@ -372,6 +380,7 @@ export async function performInteractions(
           record.reason = keySafety.reason;
           return;
         }
+        options.signal?.throwIfAborted();
         inputSent = true;
         const { text: _text, unmodifiedText: _unmodifiedText, ...release } = definition;
         try {
@@ -380,19 +389,24 @@ export async function performInteractions(
             ...definition,
           });
         } finally {
-          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...release });
+          await cdp.send(
+            'Input.dispatchKeyEvent',
+            { type: 'keyUp', ...release },
+            { signal: undefined },
+          );
         }
       } else {
         record.reason = 'Unsupported interaction type';
         return;
       }
       record.status = 'performed';
-      await sleep(150);
+      await sleep(150, options.signal);
     } catch (error: any) {
       record.status = 'failed';
       record.reason = error.message;
       // An uncertain dispatch must never be followed by more automatic inputs.
       stop = true;
+      if (options.signal?.aborted) throw error;
     } finally {
       try {
         record.after = await probe({ op: 'snapshot' });
@@ -410,116 +424,122 @@ export async function performInteractions(
       }
     }
   };
-  if (requested.length > 100)
-    telemetry.warnings.push('Explicit actions capped at 100 per inspection.');
-  for (const action of requested.slice(0, 100)) {
-    if (stop) break;
-    await run(action);
-  }
-  if (options.explore && !stop) {
-    const limit = Math.max(
-      0,
-      Math.min(50, Number.isFinite(options.maxExplore) ? Math.floor(options.maxExplore) : 8),
-    );
-    telemetry.exploration.limit = limit;
-    const visited = new Set<string>();
-    for (let i = 0; i < limit && !stop; i += 1) {
-      let scan: any;
-      try {
-        scan = await probe({ op: 'scan' });
-      } catch (error: any) {
-        telemetry.warnings.push(`Exploration scan failed: ${error.message}`);
-        stop = true;
-        break;
-      }
-      if (!sameDocument(scan)) {
-        stop = true;
-        break;
-      }
-      for (const skipped of scan.skipped || []) {
-        if (
-          !telemetry.exploration.skipped.some(
-            (item: any) => item.target.id === skipped.target.id,
-          ) &&
-          telemetry.exploration.skipped.length < 100
-        ) {
-          telemetry.exploration.skipped.push(skipped);
+  try {
+    if (requested.length > 100)
+      telemetry.warnings.push('Explicit actions capped at 100 per inspection.');
+    for (const action of requested.slice(0, 100)) {
+      options.signal?.throwIfAborted();
+      if (stop) break;
+      await run(action);
+    }
+    if (options.explore && !stop) {
+      const limit = Math.max(
+        0,
+        Math.min(50, Number.isFinite(options.maxExplore) ? Math.floor(options.maxExplore) : 8),
+      );
+      telemetry.exploration.limit = limit;
+      const visited = new Set<string>();
+      for (let i = 0; i < limit && !stop; i += 1) {
+        options.signal?.throwIfAborted();
+        let scan: any;
+        try {
+          scan = await probe({ op: 'scan' });
+        } catch (error: any) {
+          telemetry.warnings.push(`Exploration scan failed: ${error.message}`);
+          stop = true;
+          break;
         }
+        if (!sameDocument(scan)) {
+          stop = true;
+          break;
+        }
+        for (const skipped of scan.skipped || []) {
+          if (
+            !telemetry.exploration.skipped.some(
+              (item: any) => item.target.id === skipped.target.id,
+            ) &&
+            telemetry.exploration.skipped.length < 100
+          ) {
+            telemetry.exploration.skipped.push(skipped);
+          }
+        }
+        const candidate = scan.candidates.find((item: any) => !visited.has(item.id));
+        if (!candidate) break;
+        visited.add(candidate.id);
+        telemetry.exploration.attempted += 1;
+        await run({ type: 'click', value: candidate.name || candidate.tag }, true, candidate);
+        if (telemetry.actions.at(-1)?.status === 'performed') telemetry.exploration.performed += 1;
       }
-      const candidate = scan.candidates.find((item: any) => !visited.has(item.id));
-      if (!candidate) break;
-      visited.add(candidate.id);
-      telemetry.exploration.attempted += 1;
-      await run({ type: 'click', value: candidate.name || candidate.tag }, true, candidate);
-      if (telemetry.actions.at(-1)?.status === 'performed') telemetry.exploration.performed += 1;
     }
-  }
-  const lastAction = telemetry.actions.at(-1);
-  if (
-    options.waitAfter &&
-    !stop &&
-    lastAction?.status === 'performed' &&
-    telemetry.actions.some((action: any) => !action.automatic && action.status === 'performed')
-  ) {
-    let waitWarning: string | null = null;
-    try {
-      const found = await waitForSelector(
-        cdp,
-        options.waitAfter,
-        evaluationOptions,
-        async (timeoutMs) => {
-          if (!sameDocument(await probe({ op: 'context' }, timeoutMs)))
-            throw new Error('Document or URL changed');
-        },
-      );
-      if (!found)
-        waitWarning = `--wait-after selector did not appear before timeout: ${options.waitAfter}`;
-    } catch (error: any) {
-      waitWarning = `--wait-after stopped: ${error.message}`;
-    }
-    try {
-      lastAction.after = await probe({ op: 'snapshot' });
-      lastAction.diff = diffInteractionSnapshots(lastAction.before, lastAction.after);
-      telemetry.afterSnapshot = lastAction.after;
-      if (!sameDocument(lastAction.after)) {
-        stop = true;
-        // Navigation can race the final negative selector poll at the deadline.
-        waitWarning = '--wait-after stopped: Document or URL changed';
-        telemetry.warnings.push(
-          'Interaction changed the document or URL; remaining inputs were stopped.',
+    const lastAction = telemetry.actions.at(-1);
+    options.signal?.throwIfAborted();
+    if (
+      options.waitAfter &&
+      !stop &&
+      lastAction?.status === 'performed' &&
+      telemetry.actions.some((action: any) => !action.automatic && action.status === 'performed')
+    ) {
+      let waitWarning: string | null = null;
+      try {
+        const found = await waitForSelector(
+          cdp,
+          options.waitAfter,
+          evaluationOptions,
+          async (timeoutMs) => {
+            if (!sameDocument(await probe({ op: 'context' }, timeoutMs)))
+              throw new Error('Document or URL changed');
+          },
         );
+        if (!found)
+          waitWarning = `--wait-after selector did not appear before timeout: ${options.waitAfter}`;
+      } catch (error: any) {
+        waitWarning = `--wait-after stopped: ${error.message}`;
       }
-    } catch (error: any) {
-      waitWarning = `--wait-after stopped: Post-wait interaction snapshot unavailable: ${error.message}`;
-      stop = true;
-    }
-    if (waitWarning) telemetry.warnings.push(waitWarning);
-  }
-  if (stop)
-    telemetry.exploration.stoppedReason =
-      'Stopped after navigation, document replacement, or an uncertain interaction';
-  telemetry.diff = diffInteractionSnapshots(telemetry.beforeSnapshot, telemetry.afterSnapshot);
-  if (inputSent && beforeProbe) {
-    try {
-      telemetry.finalProbe = await evaluate(
-        cdp,
-        `(${inPageProbe.toString()})(${JSON.stringify(makeProbeConfig(options))})`,
-        evaluationOptions,
-        { timeoutMs: Math.max(evaluationOptions.timeoutMs, 45_000) },
-      );
-      if (telemetry.finalProbe?.interactive) {
-        telemetry.afterSnapshot = {
-          ...telemetry.afterSnapshot,
-          interactive: telemetry.finalProbe.interactive,
-          interactiveTreeText: formatInteractiveTreeText(
-            telemetry.finalProbe.interactive.items || [],
-          ),
-        };
+      try {
+        lastAction.after = await probe({ op: 'snapshot' });
+        lastAction.diff = diffInteractionSnapshots(lastAction.before, lastAction.after);
+        telemetry.afterSnapshot = lastAction.after;
+        if (!sameDocument(lastAction.after)) {
+          stop = true;
+          // Navigation can race the final negative selector poll at the deadline.
+          waitWarning = '--wait-after stopped: Document or URL changed';
+          telemetry.warnings.push(
+            'Interaction changed the document or URL; remaining inputs were stopped.',
+          );
+        }
+      } catch (error: any) {
+        waitWarning = `--wait-after stopped: Post-wait interaction snapshot unavailable: ${error.message}`;
+        stop = true;
       }
-    } catch (error: any) {
-      telemetry.warnings.push(`Final DOM probe unavailable: ${error.message}`);
+      if (waitWarning) telemetry.warnings.push(waitWarning);
     }
+    if (stop)
+      telemetry.exploration.stoppedReason =
+        'Stopped after navigation, document replacement, or an uncertain interaction';
+    telemetry.diff = diffInteractionSnapshots(telemetry.beforeSnapshot, telemetry.afterSnapshot);
+    if (inputSent && beforeProbe) {
+      try {
+        telemetry.finalProbe = await evaluate(
+          cdp,
+          `(${inPageProbe.toString()})(${JSON.stringify(makeProbeConfig(options))})`,
+          evaluationOptions,
+          { timeoutMs: Math.max(evaluationOptions.timeoutMs, 45_000) },
+        );
+        if (telemetry.finalProbe?.interactive) {
+          telemetry.afterSnapshot = {
+            ...telemetry.afterSnapshot,
+            interactive: telemetry.finalProbe.interactive,
+            interactiveTreeText: formatInteractiveTreeText(
+              telemetry.finalProbe.interactive.items || [],
+            ),
+          };
+        }
+      } catch (error: any) {
+        telemetry.warnings.push(`Final DOM probe unavailable: ${error.message}`);
+      }
+    }
+  } finally {
+    await cleanupDomRefs(cdp, { ...evaluationOptions, signal: undefined });
   }
-  await cleanupDomRefs(cdp, evaluationOptions);
   return telemetry;
 }

@@ -3,7 +3,7 @@ import { UsageError } from '../errors/errors.js';
 import { shortText, safeJsonStringify } from '../utils/helpers.js';
 import { redactUrl } from '../security/redaction.js';
 import { diffReports } from './diff.js';
-import { formatInteractiveTreeText } from './formatters.js';
+import { formatInteractiveTreeText, retentionNotice } from './formatters.js';
 
 export function sanitizeOptionsForReport(options: any, finalUrl: string): any {
   return {
@@ -12,6 +12,10 @@ export function sanitizeOptionsForReport(options: any, finalUrl: string): any {
     cdp: options.cdp ? '[external-cdp]' : null,
     browser: options.browser || null,
     headed: options.headed,
+    private: Boolean(options.private),
+    managed: Boolean(options.managed),
+    temp: Boolean(options.temp),
+    ephemeral: Boolean(options.ephemeral),
     viewport: options.viewport,
     touch: options.touch,
     userAgent: options.userAgent ? '[custom]' : null,
@@ -170,6 +174,7 @@ export function compactDom(dom: any, maxNodes = 100): any {
 
 export function minimalSummary(report: any): any {
   report = report ?? {};
+  const notice = retentionNotice(report);
   const issues = report.issues ?? [];
   const issueCounts: Record<string, number> = {};
   for (const issue of issues) issueCounts[issue.code] = (issueCounts[issue.code] ?? 0) + 1;
@@ -222,6 +227,7 @@ export function minimalSummary(report: any): any {
       title: shortText(report.target?.title, 120),
     },
     run: report.run,
+    ...(notice ? { details: notice } : {}),
     viewport: report.environment?.viewport,
     durationMs: report.durationMs,
     performance: vitals ?? {
@@ -351,7 +357,7 @@ export function minimalSummary(report: any): any {
     }
     summary.performance = compactDiagnostic(vitals);
     summary.warnings = summary.warnings.slice(0, 2);
-    summary.details = 'Additional telemetry is in run.report; use show or --focus';
+    summary.details ??= 'Additional telemetry is in run.report; use show or --focus';
   }
   return summary;
 }

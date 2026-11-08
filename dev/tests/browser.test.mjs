@@ -23,6 +23,13 @@ test('browser inspection against local test page', async (t) => {
   }
 
   const testCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-browser-test-'));
+  const cliEnv = {
+    ...process.env,
+    AGENTSEYE_DATA_DIR: path.join(testCwd, 'data'),
+    TEMP: testCwd,
+    TMP: testCwd,
+    TMPDIR: testCwd,
+  };
 
   // Start a local HTTP server
   const server = http.createServer((req, res) => {
@@ -51,12 +58,14 @@ test('browser inspection against local test page', async (t) => {
       const child = spawn(process.execPath, [
         SCRIPT_PATH,
         testUrl,
+        '--managed',
         '--ephemeral',
         '--timeout',
         '5000',
         '--no-network-idle',
       ], {
         cwd: testCwd,
+        env: cliEnv,
       });
       let stdout = '';
       let stderr = '';
@@ -73,7 +82,7 @@ test('browser inspection against local test page', async (t) => {
     assert.equal(output.target.httpStatus, 200);
   } finally {
     server.close();
-    fs.rmSync(testCwd, { recursive: true, force: true });
+    fs.rmSync(testCwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -91,6 +100,13 @@ test('action execution output: clean JSON stdout by default and text summary in 
   }
 
   const testCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-action-test-'));
+  const cliEnv = {
+    ...process.env,
+    AGENTSEYE_DATA_DIR: path.join(testCwd, 'data'),
+    TEMP: testCwd,
+    TMP: testCwd,
+    TMPDIR: testCwd,
+  };
 
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -113,13 +129,14 @@ test('action execution output: clean JSON stdout by default and text summary in 
       const child = spawn(process.execPath, [
         SCRIPT_PATH,
         testUrl,
+        '--managed',
         '--click',
         '#test-btn',
         '--ephemeral',
         '--timeout',
         '5000',
         '--no-network-idle',
-      ], { cwd: testCwd });
+      ], { cwd: testCwd, env: cliEnv });
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (d) => { stdout += d; });
@@ -138,6 +155,7 @@ test('action execution output: clean JSON stdout by default and text summary in 
       const child = spawn(process.execPath, [
         SCRIPT_PATH,
         testUrl,
+        '--managed',
         '--click',
         '#test-btn',
         '--format',
@@ -146,7 +164,7 @@ test('action execution output: clean JSON stdout by default and text summary in 
         '--timeout',
         '5000',
         '--no-network-idle',
-      ], { cwd: testCwd });
+      ], { cwd: testCwd, env: cliEnv });
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (d) => { stdout += d; });
@@ -160,7 +178,7 @@ test('action execution output: clean JSON stdout by default and text summary in 
     assert.match(textRes.stdout, /agentsEye v\d+\.\d+\.\d+/, 'Text mode should print the report summary');
   } finally {
     server.close();
-    fs.rmSync(testCwd, { recursive: true, force: true });
+    fs.rmSync(testCwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -178,6 +196,13 @@ test('matrix mode handles duplicate viewport dimensions without file collision e
   }
 
   const testCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-matrix-test-'));
+  const cliEnv = {
+    ...process.env,
+    AGENTSEYE_DATA_DIR: path.join(testCwd, 'data'),
+    TEMP: testCwd,
+    TMP: testCwd,
+    TMPDIR: testCwd,
+  };
 
   const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -193,14 +218,16 @@ test('matrix mode handles duplicate viewport dimensions without file collision e
       const child = spawn(process.execPath, [
         SCRIPT_PATH,
         testUrl,
+        '--managed',
         '--viewports',
         'xl,desktop',
         '--screenshot',
+        'matrix.png',
         '--ephemeral',
         '--timeout',
         '5000',
         '--no-network-idle',
-      ], { cwd: testCwd });
+      ], { cwd: testCwd, env: cliEnv });
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (d) => { stdout += d; });
@@ -215,6 +242,6 @@ test('matrix mode handles duplicate viewport dimensions without file collision e
     assert.ok(output.matrix);
   } finally {
     server.close();
-    fs.rmSync(testCwd, { recursive: true, force: true });
+    fs.rmSync(testCwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

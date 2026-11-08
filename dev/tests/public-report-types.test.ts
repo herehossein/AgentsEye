@@ -5,6 +5,7 @@ import type {
   MinimalSummary,
   NetworkEntry,
 } from '../../src/types/report.js';
+import type { InspectorOptions } from '../../src/types/options.js';
 
 // Compile-only consumers of the declared developer interface, not automatic emitter verification.
 export const page: FullReport['page'] = {
@@ -205,3 +206,123 @@ export const webVitals: MinimalSummary['performance'] = {
   inp: null,
 };
 export const lcp: number | null = webVitals.lcp;
+
+export const legacyRun: FullReport['run'] = {
+  id: 'legacy-run',
+  directory: '/fixture/legacy-run',
+  report: '/fixture/legacy-run/report.json',
+};
+export const legacySummaryRun: MinimalSummary['run'] = legacyRun;
+export const legacyRunId: string = legacySummaryRun.id;
+export const profileRun: FullReport['run'] = {
+  ...legacyRun,
+  profileId: 'managed-fixture',
+  sessionId: 'profile-session',
+  retention: 'retained',
+  browserMode: 'managed',
+  isTemp: true,
+  dom: '/fixture/legacy-run/dom.json',
+  createdAt: '2026-11-07T00:00:00.000Z',
+};
+export const profileSummaryRun: MinimalSummary['run'] = profileRun;
+export const privateRun: MinimalSummary['run'] = {
+  ...profileRun,
+  retention: 'private',
+  browserMode: 'private',
+  temporaryDirectory: '/fixture/temporary-session',
+};
+export const ephemeralRun: FullReport['run'] = { ...profileRun, retention: 'ephemeral' };
+export const retainedRun: FullReport['run'] = { ...profileRun, retention: 'retained', isTemp: false };
+export const profileId: string | undefined = profileRun.profileId;
+export const sessionId: string | undefined = profileSummaryRun.sessionId;
+export const retention: 'retained' | 'ephemeral' | 'private' | undefined =
+  profileSummaryRun.retention;
+export const summaryDetails = (summary: MinimalSummary): string | undefined => summary.details;
+export const browserMode: 'personal' | 'managed' | 'isolated-cdp' | 'private' | undefined =
+  profileRun.browserMode;
+export const runIsTemp: boolean | undefined = profileRun.isTemp;
+export const temporaryDirectory: string | undefined = privateRun.temporaryDirectory;
+export const runDom: string | undefined = profileRun.dom;
+export const runCreatedAt: string | undefined = profileRun.createdAt;
+
+export const legacyEnvironment: FullReport['environment'] = {
+  browser: null,
+  protocolVersion: null,
+  executable: null,
+  viewport: { width: 390, height: 844, dpr: 1, mobile: true },
+  touch: true,
+  userAgent: null,
+  colorScheme: null,
+  reducedMotion: null,
+  timezone: null,
+  locale: null,
+  headers: [],
+};
+export const profileEnvironment: FullReport['environment'] = {
+  ...legacyEnvironment,
+  browserMode: 'managed',
+  profileId: 'managed-fixture',
+  profileDirectory: '/fixture/browser-profile',
+};
+export const unavailableProfileEnvironment: FullReport['environment'] = {
+  ...legacyEnvironment,
+  browserMode: null,
+  profileId: null,
+  profileDirectory: null,
+};
+export const environmentBrowserMode:
+  | 'personal'
+  | 'managed'
+  | 'isolated-cdp'
+  | 'private'
+  | null
+  | undefined = profileEnvironment.browserMode;
+export const environmentProfileId: string | null | undefined = profileEnvironment.profileId;
+export const environmentProfileDirectory: string | null | undefined = profileEnvironment.profileDirectory;
+
+export const legacyOptions: InspectorOptions = {
+  command: 'show',
+  viewport: legacyEnvironment.viewport,
+  timeoutMs: 10000,
+  waitMs: 0,
+  idleMs: 0,
+  networkIdle: true,
+  headers: [],
+  browserArgs: [],
+  styleProps: [],
+  maxNodes: 100,
+  maxDepth: 10,
+  textLimit: 100,
+  attributeLimit: 10,
+  redact: 'sensitive',
+  sanitizeInjections: 'neutralize',
+  blockedUrlPatterns: [],
+  actions: [],
+  olderThan: 1000,
+  cleanTargetIds: ['legacy-run'],
+  showTargetId: 'legacy-run',
+  queryPath: 'target.title',
+  diffBeforeId: 'legacy-run',
+  diffAfterId: 'profile-session',
+};
+export const managedOptions: InspectorOptions = {
+  ...legacyOptions,
+  command: 'inspect',
+  managed: true,
+  private: false,
+  profileId: 'managed-fixture',
+  extraBrowserArgs: ['--disable-gpu'],
+  signal: new AbortController().signal,
+};
+export const privateOptions: InspectorOptions = { ...managedOptions, managed: false, private: true };
+export const savedOptions: InspectorOptions = {
+  ...legacyOptions,
+  command: 'runs',
+  cleanRunIds: ['profile-session'],
+  cleanOlderThan: null,
+  runIds: ['profile-session'],
+  query: null,
+};
+export const savedIds: string[] | undefined = savedOptions.runIds;
+export const savedQuery: string | null | undefined = savedOptions.query;
+export const privateSignal: AbortSignal | undefined = privateOptions.signal;

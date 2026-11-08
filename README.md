@@ -83,9 +83,9 @@ flowchart LR
 | **Agent-focused output** | JSON or plain text, targeted `--focus` slices, compact interactive catalogs, and interactive `--delta` output. | Keeps inspection focused instead of repeatedly sending full DOM dumps to the agent. |
 | **Scoped semantic interactions** | Click, hover, scroll, and keyboard actions using CSS selectors or catalog refs such as `e1`; `--interactive-scope` narrows discovery. | Targets controls by their names and roles. Refs are snapshot-specific and can become stale after DOM changes. |
 | **Offline regression review** | `show` queries saved JSON; `diff` uses heuristic DOM matching to compare bounds, styles, and newly observed errors/issues. | Reuses captured evidence without launching a browser; differences still need review. |
-| **Responsive snapshots** | `--matrix` samples mobile and Tailwind breakpoints; `--viewports` selects a custom series. Captures a screenshot per viewport. | Supports cross-breakpoint review in Chromium, not testing every physical device or browser. |
+| **Responsive snapshots** | `--matrix` samples mobile and Tailwind breakpoints; `--viewports` selects a custom series. Retained checks capture a screenshot per viewport; private mode does not. | Supports cross-breakpoint review in Chromium, not testing every physical device or browser. |
 | **Layout, form & accessibility signals** | Bounds, visibility reasons, scroll-lock risks, touch-target/input-font warnings, sampled text contrast, and opt-in Chromium AX data (`--a11y`). | Provides CSS paths and usability signals—not a complete accessibility audit. |
-| **Attached Chromium & scoped headers** | `--cdp` uses a fresh incognito context/tab; `--header` values apply only to the exact initial origin. | Reuses a running browser process without reusing its signed-in tabs; supports header-authenticated routes. |
+| **Shared login & isolated CDP** | Default checks use an authorized personal browser or a persistent managed profile; explicit `--cdp` still creates a fresh incognito context/tab. | Reuses shared cookies where authorized, or supports isolated/header-authenticated checks. `--header` values apply only to the exact initial origin. |
 | **Best-effort safeguards** | Recognized credential masking, prompt-injection heuristics, and interaction policy checks. | Reduces known risks; page data remains untrusted. See the [security model](references/security-model.md). |
 
 ## 5. How to Use as an AI Agent Skill
@@ -133,7 +133,7 @@ Ask your assistant:
 
    > _"Reproduce this 401/500 response and identify the failing endpoint."_
 
-   → Use `--focus network --compact` and origin-scoped `--header` values. Optional `--cdp` creates a fresh isolated context, not a signed-in tab.
+   → Use an authorized personal login or independent managed login, `--focus network --compact`, and origin-scoped `--header` values when needed. Explicit `--cdp` creates a fresh isolated context, not a signed-in tab.
 
 3. **State and lifecycle races:**
 
@@ -165,6 +165,15 @@ Use interactions only on trusted applications; the [interaction safety gates](re
 
 Start your app's development server, or use the URL of an existing site. With the skill installed, describe the problem and ask your assistant to use agentsEye. **The commands below are optional; you can let your assistant run them.**
 
+### Browser and Sign-in Choice
+
+Default checks try an already-running, authorized personal browser first, using only supported `DevToolsActivePort` files in known Chromium data roots. In **Chrome 144+**, open `chrome://inspect/#remote-debugging`, enable incoming debugging connections, and approve the native prompt. Current Edge offers native opt-in at `edge://inspect/#remote-debugging`; no exact minimum Edge version is promised. Closed or unconfigured personal browsers are not forcibly launched, restarted or copied. Without a usable authorized endpoint, agentsEye uses its dedicated persistent profile with **independent logins**.
+
+- **`--managed`** skips personal discovery. To sign in normally, use `node agentsEye.mjs <url> --managed --headed`; a newly launched managed window stays open after inspection. Newly launched headless managed browsers close gracefully, keeping their profile; already-attached browsers stay running.
+- **`--private` / `--incognito`** uses empty disposable browser state and in-memory output, with no saved JSON/DOM or automatic screenshots. It rejects `--out`/`--screenshot` exports and cannot support later `show`/`diff`. See the privacy limits below.
+
+Personal and managed checks open a **new background tab**, not an existing or active tab. It shares cookies and `localStorage`, not an existing tab's `sessionStorage` or in-memory state; the browser-selected default context is not guaranteed to be your foreground GUI profile. Visiting a page can change shared authentication/storage indirectly. Cleanup closes only the owned tab and opener-proven popups, never unrelated tabs or personal/attached processes. See [browser profiles, consent and retention](references/browser-profiles-and-retention.md) for setup and stale-lock recovery.
+
 ### Run It Yourself (Optional)
 
 Run this from the installed skill folder containing `agentsEye.mjs`. Replace `http://localhost:3000` with your page URL:
@@ -173,7 +182,7 @@ Run this from the installed skill folder containing `agentsEye.mjs`. Replace `ht
 node agentsEye.mjs http://localhost:3000 --format text --temp
 ```
 
-`--format text` makes the report easier to read in the terminal. `--temp` saves it outside your project so you or your assistant can review it later.
+`--format text` makes the report easier to read in the terminal. Reports already default to user storage outside your project; `--temp` keeps retained reports in OS temporary storage for later review, not private browser state.
 
 <details>
 <summary><strong>More Commands for Advanced Users</strong></summary>
@@ -249,9 +258,18 @@ See the [CLI reference](references/cli-reference.md) for all exit codes and the 
 
 ## 7. Keeping and Deleting Saved Reports
 
-A saved inspection, called a **run** in the tool, contains a report and screenshots. Keeping it lets your assistant review findings or compare two checks without opening the site again.
+A retained inspection, called a **run** in the tool, contains a report, DOM JSON and viewport screenshots. Keeping it lets your assistant review findings or compare two checks without opening the site again.
 
-Reports go in `.agentsEye/runs/` by default. With `--temp`, they go in the system's temporary folder instead. `show` and `diff` find them there automatically. **Using `--temp` by itself does not delete reports when the command finishes.**
+Default storage is `%LOCALAPPDATA%\agentsEye` on Windows, `~/Library/Application Support/agentsEye` on macOS, and `$XDG_DATA_HOME/agentsEye` or `~/.local/share/agentsEye` on Linux. An absolute, non-empty `AGENTSEYE_DATA_DIR` can override it; new data must stay outside Git, without profile/session symlink or junction redirects. Managed browser state lives in `profiles/<profileId>/browser/`, separately from `profiles/<profileId>/sessions/<session-id>/` reports. IDs use time, host-only labels and random suffixes, not page titles or URL path/query secrets.
+
+Find the storage location, profile folders and exact IDs across projects:
+
+```bash
+node agentsEye.mjs runs
+node agentsEye.mjs runs --format text
+```
+
+`runs` defaults to JSON. `show` and `diff` find new runs by exact ID across projects, including retained OS-temp sessions. Legacy `.agentsEye/runs/` reports remain where they were and are found from their original workspace; there is no migration or retrospective deletion. **Using `--temp` by itself does not delete reports when the command finishes.** It only relocates report artifacts, not browser profiles.
 
 Keep reports until you finish reviewing the fix, then ask your assistant to delete only the inspections created for that task. To delete one yourself, copy the ID beside `Run:` in text output or `run.id` in JSON, and use it in place of `<run-id>`:
 
@@ -259,13 +277,16 @@ Keep reports until you finish reviewing the fix, then ask your assistant to dele
 node agentsEye.mjs clean <run-id>
 ```
 
-Deleting an inspection also deletes its saved screenshots. `clean` without an ID or a cleanup option deletes nothing.
+Deleting an inspection also deletes its saved screenshots, never its browser profile or login; concurrent cleanups may overcount. `clean` without an ID or a cleanup option deletes nothing and exits `2`.
+Browser mode switches (--managed, --private, --incognito) are inspection-only; runs, show, diff, and clean reject them.
+
+For a sensitive one-time check, use `--private` (alias `--incognito`), not just `--temp` or `--ephemeral`. Private output remains available in memory/stdout, but saved reports are not queryable after exit and explicit exports are rejected even with `--allow-outside-cwd`. Success, errors and catchable signals trigger best-effort cleanup of owned temporary artifacts and browser state. Forced exits, crashes, power loss or locked files can leave data; deletion is **not secure erasure**, and stdout, agent transcripts and backups cannot be retracted. See the [retention guide](references/browser-profiles-and-retention.md).
 
 <details>
 <summary><strong>Other Cleanup Options (Advanced)</strong></summary>
 
 > [!WARNING]
-> `--older-than` and `--all` also search shared temporary and older storage locations. They may delete reports from other projects, not just the current task. Use them only when you intend that broader cleanup.
+> `--older-than` and `--all` also search native user storage, shared temporary and current-workspace legacy locations. They may delete reports from other projects, not just the current task. Use them only when you intend that broader cleanup.
 
 - **Delete reports older than one hour:**
 
@@ -285,7 +306,7 @@ Deleting an inspection also deletes its saved screenshots. `clean` without an ID
    node agentsEye.mjs <url> --ephemeral
    ```
 
-   `--ephemeral` attempts to delete the saved inspection on exit. Files are still written first, then deletion is attempted. Do not use it when you need later `show` or `diff`. Files explicitly exported with `--out` or `--screenshot` are kept. Permissions or file locks can prevent cleanup.
+   `--ephemeral` attempts to delete owned report artifacts on exit, not persistent browser state. Files are still written first, then deletion is attempted. Do not use it when you need later `show` or `diff`. Files explicitly exported with `--out` or `--screenshot` are kept. Permissions or file locks can prevent cleanup. Neither `--temp` nor `--ephemeral` guarantees private browser/profile state.
 
 </details>
 
@@ -354,7 +375,7 @@ Use agentsEye on applications you own or trust, preferably a development or test
 
 ### What It Does to Reduce Risk
 
-- **Uses a separate browser session.** It opens the page separately from your existing signed-in tabs.
+- **Uses an owned new tab.** Personal/managed modes share browser cookies and local storage; they do not inspect existing tabs. Use `--private` for disposable browser state. Explicit `--cdp` still uses an isolated incognito context.
 
 - **Does not click or press keys by default.** Opening the page still runs its code. Requested interactions may change data or send network requests.
 
@@ -380,7 +401,9 @@ Browser inspection does not read framework component state, closed shadow roots,
 
 `--allow-destructive` only disables the English/Persian action-name filter; navigation, submit/reset, file/editable, disabled, and obstructed controls remain blocked. Connecting to a nonlocal browser debugger requires `--allow-remote-cdp`. Network checks do not pin DNS addresses, so they cannot guarantee protection against DNS rebinding.
 
-See the [security model](references/security-model.md) for exact rules on IP addresses, header scope, browser ports, download denial, and cleanup, and the [interaction guide](references/interactive-refs-guide.md) for skipped actions.
+Shared browser contexts never receive global permission/download overrides. `--private --cdp` discards tool reports but leaves the external browser/profile intact. `--browser-arg` affects newly launched browsers only, not reused browsers or `--cdp`; dangerous/ownership switches are denied.
+
+See the [security model](references/security-model.md) for exact rules on IP addresses, header scope, browser ports, scoped download denial, and cleanup, and the [interaction guide](references/interactive-refs-guide.md) for skipped actions.
 
 </details>
 

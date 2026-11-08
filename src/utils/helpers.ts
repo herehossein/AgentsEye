@@ -1,9 +1,10 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { TOOL_NAME } from '../config/constants.js';
 
-export const sleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms));
+export const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  delay(ms, undefined, { signal });
 
 export function logInfo(options: { quiet?: boolean }, message: string): void {
   if (!options.quiet) process.stderr.write(`[${TOOL_NAME}] ${message}\n`);

@@ -317,6 +317,91 @@ test('storage entry points distinguish default metadata from opt-in values', () 
   }
 });
 
+test('profile/privacy workflow docs let users choose shared login, retained evidence or a private check', () => {
+  const guideName = 'browser-profiles-and-retention.md';
+  const entryFiles = ['SKILL.md', 'README.md', 'README.fa.md', 'AGENTS.md', 'references/cli-reference.md', 'references/security-model.md'];
+  for (const file of entryFiles) {
+    const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+    for (const flag of ['--managed', '--private', '--incognito']) {
+      assert.ok(content.includes(flag), `${file} must expose the ${flag} workflow`);
+    }
+    assert.ok(content.includes(guideName), `${file} must link the packaged browser/profile retention guide`);
+    assert.doesNotMatch(content, /(?:by default[^\r\n]*|default[^\r\n]*to )`\.agentsEye\/runs\//i, `${file} must not advertise workspace-default storage`);
+  }
+  for (const file of ['SKILL.md', 'README.md', 'README.fa.md', 'references/cli-reference.md']) {
+    const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+    assert.ok(content.includes('node agentsEye.mjs runs'), `${file} must make exact retained run IDs discoverable`);
+  }
+
+  const guide = fs.readFileSync(path.join(REPO_ROOT, 'references', guideName), 'utf8');
+  for (const [behavior, pattern] of [
+    ['native consent rather than forced personal startup', /closed[^\r\n]*personal browsers[^\r\n]*not forcibly launched/i],
+    ['Chrome native opt-in', /Chrome[^\r\n]*144/],
+    ['native approval', /native[^\r\n]*approv/i],
+    ['loopback browser WebSocket discovery', /loopback[^\r\n]*browser WebSocket/i],
+    ['new, not reused, tab', /new background tab[^\r\n]*not[^\r\n]*existing/i],
+    ['default context is not a foreground-profile promise', /default context[^\r\n]*not[^\r\n]*foreground/i],
+    ['shared login is not existing tab state', /cookies[^\r\n]*localStorage[^\r\n]*not[^\r\n]*sessionStorage/i],
+    ['managed headless closes but retains its profile', /headless[^\r\n]*gracefully closed[^\r\n]*profile[^\r\n]*kept/i],
+    ['headed managed login remains available', /--managed --headed[^\r\n]*left running/i],
+    ['cleanup never deletes browser state', /clean[^\r\n]*never[^\r\n]*browser profiles/i],
+    ['private exports are rejected', /--out[^\r\n]*--screenshot[^\r\n]*rejected[^\r\n]*--allow-outside-cwd/i],
+    ['private reports cannot be queried later', /private[^\r\n]*not queryable after exit/i],
+    ['cleanup covers catchable signals', /catchable signals[^\r\n]*best-effort cleanup/i],
+    ['deletion is not secure erasure', /not secure erasure/i],
+    ['forced exits can leave data', /forced exits[^\r\n]*can leave/i],
+    ['legacy data is not migrated or retrospectively deleted', /no migration[^\r\n]*retrospective deletion/i],
+  ]) assert.match(guide, pattern, `Guide must explain ${behavior}`);
+  for (const term of [
+    'DevToolsActivePort', 'chrome://inspect/#remote-debugging', 'Chrome 136',
+    '%LOCALAPPDATA%\\agentsEye', '~/Library/Application Support/agentsEye',
+    '$XDG_DATA_HOME/agentsEye', '~/.local/share/agentsEye', 'AGENTSEYE_DATA_DIR',
+    'profiles/<profileId>/browser', 'profiles/<profileId>/sessions/', 'inspection.lock',
+    '--private --cdp', 'sessionStorage', 'stdout', 'transcripts',
+  ]) assert.ok(guide.includes(term), `Guide must explain ${term}`);
+  assert.deepEqual(checkLinks(path.join(REPO_ROOT, 'references', guideName)), []);
+
+  const schema = fs.readFileSync(path.join(REPO_ROOT, 'references/schema-reference.md'), 'utf8');
+  for (const field of ['profileId', 'sessionId', 'createdAt', 'retention', 'browserMode', 'profileDirectory', 'temporaryDirectory']) {
+    assert.ok(schema.includes(field), `Schema must document additive ${field} metadata`);
+  }
+});
+
+test('profile policy docs reject mode mixing and disclose incomplete cleanup', () => {
+  const guideName = 'references/browser-profiles-and-retention.md';
+  for (const file of ['SKILL.md', 'README.md', 'README.fa.md', 'AGENTS.md', 'references/cli-reference.md', guideName]) {
+    const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+    const policy = content.split(/\r?\n/).find(line => /inspection-only|فقط برای بررسی/.test(line));
+    assert.ok(policy, `${file} must mark browser mode flags as inspection-only`);
+    for (const term of ['--managed', '--private', '--incognito', 'runs', 'show', 'diff', 'clean']) {
+      assert.ok(policy.includes(term), `${file} must explain saved-command rejection for ${term}`);
+    }
+    assert.match(policy, /reject|رد می‌شوند/, `${file} must reject mode flags on saved-report commands`);
+  }
+
+  const guide = fs.readFileSync(path.join(REPO_ROOT, guideName), 'utf8');
+  const cli = fs.readFileSync(path.join(REPO_ROOT, 'references/cli-reference.md'), 'utf8');
+  for (const [name, content] of [['Retention guide', guide], ['CLI reference', cli]]) {
+    assert.match(content, /--managed[^\r\n]*incompatible with[^\r\n]*--private[^\r\n]*--incognito[^\r\n]*--cdp/i,
+      `${name} must disclose incompatible browser modes`);
+  }
+  assert.match(guide, /--private[^\r\n]*--temp[^\r\n]*--ephemeral[^\r\n]*allowed/i);
+  assert.match(guide, /unconfirmed cleanup[^\r\n]*stops[^\r\n]*fallback[^\r\n]*relaunch/i);
+  assert.match(guide, /(?:lost|disconnected)[^\r\n]*allocations[^\r\n]*can leave[^\r\n]*tabs/i);
+  assert.match(guide, /Cleanup incomplete[^\r\n]*target ID/i);
+  assert.match(cli, /failure paths[^\r\n]*reasons[^\r\n]*exit[^\r\n]*`1`/i);
+
+  for (const file of ['SKILL.md', 'README.md', 'AGENTS.md', guideName, 'references/cli-reference.md', 'references/security-model.md', 'references/schema-reference.md']) {
+    const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+    assert.doesNotMatch(content, /\bcomplete (?:best-effort )?cleanup\b|\bcounts? actual (?:deletions|removed report directories)\b/i,
+      `${file} must not promise complete cleanup or exact deletion counts`);
+    assert.match(content, /concurrent[^\r\n]*overcount/i, `${file} must qualify cleanup counts under concurrency`);
+  }
+  const persian = fs.readFileSync(path.join(REPO_ROOT, 'README.fa.md'), 'utf8');
+  assert.doesNotMatch(persian, /شمارنده[^\r\n]*واقعاً حذف‌شده/);
+  assert.match(persian, /پاکسازی هم‌زمان[^\r\n]*بیشتر/);
+});
+
 test('output entry points explain preview caps and JSON recovery', () => {
   const help = spawnSync(process.execPath, [path.join(REPO_ROOT, 'dist/agentsEye.mjs'), '--help'], {
     cwd: REPO_ROOT,

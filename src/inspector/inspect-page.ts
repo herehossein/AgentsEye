@@ -37,12 +37,22 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
 
   let disposeGuard: (() => Promise<void>) | null = null;
   try {
-    disposeGuard = await preparePage(cdp, options, warnings);
+    options.signal?.throwIfAborted();
+    const isShared = Boolean(
+      options.sharedProfile ||
+      options.browserMode === 'personal' ||
+      options.browserMode === 'managed' ||
+      browserInfo?.sharedProfile ||
+      browserInfo?.browserMode === 'personal' ||
+      browserInfo?.browserMode === 'managed',
+    );
+    disposeGuard = await preparePage(cdp, { ...options, sharedProfile: isShared }, warnings);
     await installPerformanceObservers(cdp, warnings);
     const initialFrame = await cdp.send('Page.getFrameTree');
     state.mainFrameId = initialFrame.frameTree?.frame?.id ?? null;
     const targetUrl = await validateResolvedTargetUrl(options.url, {
       timeoutMs: options.timeoutMs,
+      signal: options.signal,
     });
     logInfo(options, `Navigating to ${redactUrl(targetUrl.toString())}`);
     const navigation = await cdp.send('Page.navigate', { url: targetUrl.toString() });
@@ -63,7 +73,8 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
     if (!(await waitForNetworkIdle(state, options))) {
       warnings.push('Network-idle deadline reached; pending requests remain in the report');
     }
-    if (options.waitMs > 0) await sleep(options.waitMs);
+    if (options.waitMs > 0) await sleep(options.waitMs, options.signal);
+    options.signal?.throwIfAborted();
 
     const finalUrlRaw = await evaluate(cdp, 'location.href', options).catch(() =>
       targetUrl.toString(),
@@ -97,7 +108,7 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
       } catch (error: any) {
         lastProbeError = error;
         if (!/context|destroyed|navigat/i.test(error.message)) break;
-        await sleep(500);
+        await sleep(500, options.signal);
       }
     }
     if (!probe) {
@@ -120,7 +131,9 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
       : await collectCookies(cdp, finalUrl, { ...options, showCookies: false });
     const a11y = await collectA11y(cdp, options, warnings);
     const frames = await collectFrameTree(cdp, warnings);
+    options.signal?.throwIfAborted();
     const screenshots = await takeScreenshot(cdp, options, warnings);
+    options.signal?.throwIfAborted();
 
     const networkEntries = state.network.entries.map((entry: any) => ({
       requestId: entry.requestId,
@@ -196,6 +209,9 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
         browser: browserInfo?.version?.Browser ?? null,
         protocolVersion: browserInfo?.version?.['Protocol-Version'] ?? null,
         executable: browserInfo?.executable ?? null,
+        browserMode: browserInfo?.browserMode ?? null,
+        profileId: browserInfo?.profileId ?? null,
+        profileDirectory: browserInfo?.profileDirectory ?? browserInfo?.tempDir ?? null,
         viewport: { ...options.viewport },
         touch: options.touch || Boolean(options.viewport.mobile),
         userAgent: probe.page?.navigator?.userAgent ?? null,

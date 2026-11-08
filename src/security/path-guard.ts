@@ -70,6 +70,20 @@ export function assertFileDoesNotExist(filePath: string): void {
   }
 }
 
+export function resolveArtifactPath(value: unknown, directory: string): string {
+  const absolute = resolveSafePath(value, { allowOutsideCwd: true }, 'Internal screenshot');
+  const realDirectory = fs.realpathSync(directory);
+  if (
+    path.relative(directory, realDirectory) !== '' ||
+    path.relative(realDirectory, path.dirname(absolute)) !== ''
+  ) {
+    throw new UsageError(
+      'Internal screenshots must stay directly inside their allocated run directory',
+    );
+  }
+  return absolute;
+}
+
 export function validateRunId(id: unknown): string {
   if (id == null || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(String(id))) {
     throw new UsageError('Run IDs may only contain letters, digits, underscores and hyphens');

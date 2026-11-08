@@ -14,6 +14,7 @@ export function printHelp(): void {
 Usage:
   ${TOOL_NAME}.mjs <url> [options]
   node ${TOOL_NAME}.mjs <url> [options]
+  node ${TOOL_NAME}.mjs runs
   node ${TOOL_NAME}.mjs show <run-id> [slice|property.path]
   node ${TOOL_NAME}.mjs diff <run-id-1> <run-id-2>
   node ${TOOL_NAME}.mjs --diff <run-id-1> <run-id-2>
@@ -21,14 +22,28 @@ Usage:
   node ${TOOL_NAME}.mjs clean --older-than <duration>
   node ${TOOL_NAME}.mjs clean --all
 
+Browser / profiles (inspection only):
+  Default: discover supported authorized personal loopback browser WebSockets;
+    otherwise use a persistent managed profile with independent logins.
+    Both shared modes use a new background tab; existing/active tabs are untouched.
+    Shared cookies/localStorage, not existing tabs' sessionStorage/in-memory state.
+    Closed/unconfigured personal browsers are not launched; the discovered context
+    is not necessarily the foreground GUI profile.
+  --managed                     Skip personal discovery; cannot combine with --private/--incognito or --cdp
+  --private, --incognito         Empty owned profile or isolated --cdp context; in-memory reports;
+                                 no saved JSON/DOM, no auto screenshots, no --out/--screenshot;
+                                 no later show/diff
+
 Target:
   <url>                         http(s) URL to inspect (required)
-  --cdp <http-url|ws-url>       Attach to an existing Chromium CDP endpoint
+  --cdp <http-url|ws-url>       Connect in an isolated incognito context/tab;
+                                 not existing authenticated tabs; rejects page WebSockets
   --allow-remote-cdp            Allow a non-loopback --cdp endpoint (unsafe)
   --browser <path|command>      Chromium browser executable
   --browser-arg <arg>           Repeatable startup argument for newly launched Chromium only;
-                                not used with --cdp; denylisted dangerous switches are rejected
-  --headed                      Run with a visible browser window
+                                not used with --cdp or reused browsers; denylisted dangerous switches are rejected
+  --headed                      Show a newly launched browser; --managed --headed leaves
+                                 a newly launched managed browser running for login
   --no-sandbox                  Pass --no-sandbox to Chromium (unsafe)
   --ignore-certificate-errors   Accept invalid TLS certificates (unsafe)
   --no-proxy                    Do not use the system proxy
@@ -122,8 +137,9 @@ Output:
   --full                       Emit the comprehensive report to stdout
   --format <json|text>          JSON (compact by default) or clean human-readable plain text
                                 Truncated JSON is not parseable; use narrow --no-max-output queries or saved JSON
-  --temp                        Save artifacts to the OS temporary directory instead of .agentsEye/runs/
-  --ephemeral                   Automatically purge run directory immediately after output completes
+  --temp                        Keep retained reports in the OS temporary directory, not browser state
+  --ephemeral                   Attempt owned report deletion after output, not browser-state cleanup;
+                                 no later show/diff
   --pretty                      Pretty-print JSON
   --out <path>                  Also write comprehensive report to a new file
   --allow-outside-cwd           Allow --out/--screenshot outside current directory
@@ -144,14 +160,15 @@ Sections: ${Array.from(KNOWN_SECTIONS).join(', ')}
 Output schema (v${SCHEMA_VERSION}): a single JSON object with
   ok, schemaVersion, tool, generatedAt, durationMs,
   target { requestedUrl, finalUrl, title, httpStatus },
-  environment { browser, protocolVersion, viewport, userAgent, ... },
+  environment { browser, protocolVersion, browserMode, profileId, profileDirectory, viewport, userAgent, ... },
   page { url, title, metrics, scrollLock, navigator, media, ... },
   dom { selector, selectorMatched, stats, tree, truncated },
   landmarks, headings, forms, interactive, images, frames,
   network { requests, summary, failures, slowest },
   console { entries, counts }, errors, dialogs,
   a11y (opt-in), performance, storage, cookies, cssVars,
-  screenshots, issues, warnings, meta.
+  screenshots, issues, warnings, meta,
+  run { id, directory, report, profileId, sessionId, retention, browserMode, ... }.
 
 Security notes:
   - Passive/read-only by default; JavaScript dialogs are dismissed.
@@ -160,10 +177,15 @@ Security notes:
     but is not DNS pinning. Use network isolation for hostile pages or SSRF-sensitive testing.
   - Document interception is on by default; --header/--block extend it to all request types.
   - --header custom values are exact-origin scoped to the initial target.
-  - --cdp creates an isolated incognito target and rejects page WebSockets.
-  - Artifacts default to .agentsEye/runs/; --temp uses the OS temp directory,
-    and --ephemeral purges the run directory after output. JSON redaction
-    follows --redact. Screenshots are unredacted page pixels.
+  - Startup browser flags affect newly launched Chromium only, never reused browsers or --cdp.
+  - --private --cdp discards tool reports too, leaving the external browser/profile intact.
+  - Reports default to fixed user storage outside Git; runs lists folders and exact IDs across projects.
+    --temp relocates retained reports; --ephemeral attempts report deletion only.
+    Neither makes shared browser state private. clean removes report directories, never browser profiles;
+    prefer exact task IDs. Bare clean deletes nothing and exits 2.
+  - Private cleanup is best-effort on success/error/catchable signals, not secure erasure.
+    Forced exits/locks may leave data; stdout/transcripts remain.
+  - JSON redaction follows --redact. Screenshots are unredacted page pixels.
     Cross-origin frames are not expanded.
 `,
   );

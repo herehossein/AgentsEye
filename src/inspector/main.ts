@@ -4,7 +4,7 @@ import path from 'node:path';
 import { TOOL_NAME, TOOL_VERSION, SCHEMA_VERSION, MATRIX_VIEWPORTS } from '../config/constants.js';
 import { parseArgs } from '../cli/parser.js';
 import { printHelp } from '../cli/help.js';
-import { cleanRuns, readRun, createRun, persistRun } from '../storage/runs.js';
+import { cleanRuns, readRun, createRun, persistRun, listRuns } from '../storage/runs.js';
 import { selectSections, queryReport, outputView } from '../reporting/views.js';
 import { diffReports, diffInteractiveSnapshots } from '../reporting/diff.js';
 import { serializeOutput } from '../reporting/formatters.js';
@@ -12,8 +12,9 @@ import { validateResolvedTargetUrl, validateCdpEndpoint } from '../security/url-
 import { resolveSafePath, assertFileDoesNotExist } from '../security/path-guard.js';
 import { redactString } from '../security/redaction.js';
 import { logInfo, logWarn, writeFileSecure } from '../utils/helpers.js';
-import { attachToCdp, launchBrowser } from '../cdp/browser.js';
+import { acquireBrowser } from '../cdp/browser.js';
 import { inspectPage } from './inspect-page.js';
+import { InspectorError } from '../errors/errors.js';
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
   let options: any;
@@ -34,42 +35,68 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   }
 
   let browserInfo: any = null;
-  let attachment: any = null;
   let activeRun: any = null;
+  let inspectionStarted = false;
   let cleaning: Promise<void> | null = null;
+  const controller = new AbortController();
+  options.signal = controller.signal;
+  let signalExitCode: number | undefined;
+  const cleanupErrors: any[] = [];
   const cleanup = () => {
     if (!cleaning) {
       cleaning = (async () => {
-        if (attachment) await attachment.cleanup();
         if (browserInfo) await browserInfo.cleanup();
-      })();
+      })().catch((error) => {
+        cleanupErrors.push(error);
+      });
     }
     return cleaning;
   };
-  const onInterrupt = () => {
-    cleanup().finally(() => process.exit(130));
+  const interrupt = (exitCode: number) => {
+    if (controller.signal.aborted) return;
+    signalExitCode = exitCode;
+    controller.abort(new InspectorError('Inspection interrupted', 'INTERRUPTED'));
+    // Acquisition cleans its own partial resources; do not memoize cleanup before it returns.
+    if (browserInfo) void cleanup();
   };
-  const onTerminate = () => {
-    cleanup().finally(() => process.exit(143));
-  };
-  const onBreak = () => {
-    cleanup().finally(() => process.exit(130));
-  };
-  const onHangup = () => {
-    cleanup().finally(() => process.exit(129));
-  };
-  process.once('SIGINT', onInterrupt);
-  process.once('SIGTERM', onTerminate);
-  process.once('SIGBREAK', onBreak);
-  process.once('SIGHUP', onHangup);
+  const onInterrupt = () => interrupt(130);
+  const onTerminate = () => interrupt(143);
+  const onBreak = () => interrupt(130);
+  const onHangup = () => interrupt(129);
+  process.on('SIGINT', onInterrupt);
+  process.on('SIGTERM', onTerminate);
+  process.on('SIGBREAK', onBreak);
+  process.on('SIGHUP', onHangup);
   try {
+    if (options.command === 'runs') {
+      const catalog = await listRuns(options);
+      process.stdout.write(
+        options.format === 'text'
+          ? `Storage: ${catalog.directory}\n${
+              catalog.runs.length
+                ? catalog.runs
+                    .map(
+                      (run: any) => `${run.profileId ?? 'legacy'}  ${run.id}\n  ${run.directory}`,
+                    )
+                    .join('\n')
+                : 'No saved runs.'
+            }\n`
+          : serializeOutput(catalog, options),
+      );
+      return;
+    }
     if (options.command === 'clean') {
       const result = await cleanRuns(options);
       if (options.format === 'text') {
-        process.stdout.write(`${result.message}\nCleaned ${result.count} run directories.\n`);
+        let text = `${result.message}\nCleaned ${result.count} run directories.\n`;
+        if (result.failures?.length) {
+          text += `Failed to clean:\n${result.failures.map((f: string) => `  ${f}`).join('\n')}\n`;
+        }
+        process.stdout.write(text);
       } else {
         process.stdout.write(`${JSON.stringify(result, null, options.pretty ? 2 : 0)}\n`);
       }
+      if (!result.ok) process.exitCode = 1;
       return;
     }
     if (options.command === 'show') {
@@ -114,7 +141,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     }
 
     // Resolve before launching: malformed/metadata targets must never open a browser.
-    await validateResolvedTargetUrl(options.url, { timeoutMs: options.timeoutMs });
+    await validateResolvedTargetUrl(options.url, {
+      timeoutMs: options.timeoutMs,
+      signal: controller.signal,
+    });
     if (options.cdp) validateCdpEndpoint(options.cdp, options.allowRemoteCdp);
     if (options.redact === 'none')
       logWarn(options, 'redaction is disabled; saved reports may contain secrets');
@@ -135,24 +165,23 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
         assertFileDoesNotExist(screenshotPath);
       }
     }
-    activeRun = await createRun(options);
-    let cdp: any;
-    if (options.cdp) {
-      attachment = await attachToCdp(options.cdp, {
-        allowRemoteCdp: options.allowRemoteCdp,
-        timeoutMs: options.timeoutMs,
-      });
-      cdp = attachment.cdp;
-    } else {
-      browserInfo = await launchBrowser(options, (message: string) => logInfo(options, message));
-      cdp = browserInfo.cdp;
-    }
+    inspectionStarted = true;
+    controller.signal.throwIfAborted();
+    if (options.private) activeRun = await createRun(options);
+    controller.signal.throwIfAborted();
+    browserInfo = await acquireBrowser(options, (message: string) => logInfo(options, message));
+    controller.signal.throwIfAborted();
+    if (!activeRun) activeRun = await createRun({ ...options, profileId: browserInfo.profileId });
+    controller.signal.throwIfAborted();
+    activeRun.browserMode = browserInfo.browserMode;
+    const cdp = browserInfo.cdp;
     const viewports = options.matrix
       ? (options.customViewports ?? MATRIX_VIEWPORTS)
       : [options.viewport];
     const snapshots: any[] = [];
     const seenViewportFilenames = new Set<string>();
     for (const [index, viewport] of viewports.entries()) {
+      controller.signal.throwIfAborted();
       const baseFilename = `viewport-${viewport.width}x${viewport.height}`;
       const filename = seenViewportFilenames.has(baseFilename)
         ? `${baseFilename}-${index}.${options.screenshotFormat}`
@@ -164,7 +193,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
         viewport: { ...viewport, dpr: options.viewport.dpr ?? viewport.dpr ?? 1 },
         // Each matrix entry owns one screenshot; user-specified output is copied
         // afterwards to avoid overwriting it on the second viewport.
-        screenshot: path.join(activeRun.directory, filename),
+        screenshot: options.private ? null : path.join(activeRun.directory, filename),
+        artifactDirectory: activeRun.directory,
       };
       if (options.matrix) {
         logInfo(
@@ -172,7 +202,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
           `Inspecting viewport ${viewport.width}x${viewport.height} (${index + 1}/${viewports.length})`,
         );
       }
-      snapshots.push(await inspectPage(cdp, runOptions, browserInfo ?? attachment));
+      snapshots.push(await inspectPage(cdp, runOptions, browserInfo));
     }
     const report = snapshots[0];
     if (options.matrix) {
@@ -183,6 +213,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       report.screenshots = snapshots.flatMap((snapshot) => snapshot.screenshots ?? []);
     }
     if (options.screenshot && report.screenshots.length) {
+      controller.signal.throwIfAborted();
       let destination = resolveSafePath(options.screenshot, options, '--screenshot');
       if (fs.existsSync(destination) && fs.statSync(destination).isDirectory()) {
         destination = path.join(destination, `${activeRun.id}.${options.screenshotFormat}`);
@@ -194,9 +225,16 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       (total: number, snapshot: any) => total + snapshot.durationMs,
       0,
     );
-    await persistRun(report, activeRun);
-    logInfo(options, `Saved run ${activeRun.id}: ${activeRun.report}`);
+    controller.signal.throwIfAborted();
+    if (options.private) {
+      report.run = activeRun;
+      logInfo(options, `Private run ${activeRun.id}: temporary data will be removed on exit`);
+    } else {
+      await persistRun(report, activeRun);
+      logInfo(options, `Saved run ${activeRun.id}: ${activeRun.report}`);
+    }
     if (outPath) {
+      controller.signal.throwIfAborted();
       // --out is the comprehensive report; stdout remains an agent view.
       await writeFileSecure(
         outPath,
@@ -262,6 +300,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     process.stdout.write(serializeOutput(outputView(report, options), options));
     if (!report.ok) process.exitCode = 1;
   } catch (error: any) {
+    if (controller.signal.aborted) {
+      if (error.cleanupIncomplete || error.code === 'BROWSER_CLEANUP_FAILED')
+        cleanupErrors.push(error);
+      return;
+    }
+    if (inspectionStarted && !activeRun) activeRun = await createRun(options).catch(() => null);
     const payload = {
       ok: false,
       schemaVersion: SCHEMA_VERSION,
@@ -273,7 +317,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
         message: redactString(error.message, options?.redact ?? 'sensitive'),
       },
     };
-    if (activeRun && !fs.existsSync(activeRun.report)) {
+    if (!options.private && activeRun && !fs.existsSync(activeRun.report)) {
       await persistRun(payload, activeRun).catch(() => {});
     }
     process.stdout.write(`${JSON.stringify(payload, null, options?.pretty ? 2 : 0)}\n`);
@@ -282,20 +326,21 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     );
     process.exitCode = error.exitCode || 1;
   } finally {
+    await cleanup();
     if (options?.ephemeral && activeRun?.directory) {
-      await fsp.rm(activeRun.directory, { recursive: true, force: true }).catch(() => {});
-      const runsDir = path.dirname(activeRun.directory);
-      const remainingRuns = await fsp.readdir(runsDir).catch(() => ['non-empty']);
-      if (remainingRuns.length === 0) {
-        await fsp.rm(runsDir, { recursive: true, force: true }).catch(() => {});
-        const parent = path.dirname(runsDir);
-        const remainingParent = await fsp.readdir(parent).catch(() => ['non-empty']);
-        if (remainingParent.length === 0) {
-          await fsp.rm(parent, { recursive: true, force: true }).catch(() => {});
-        }
+      const directory = activeRun.temporaryDirectory ?? activeRun.directory;
+      try {
+        await fsp.rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+        await fsp.rmdir(path.dirname(directory)).catch(() => {});
+      } catch (error: any) {
+        cleanupErrors.push(error);
       }
     }
-    await cleanup();
+    for (const error of cleanupErrors) {
+      logWarn({ ...options, quiet: false }, `Cleanup incomplete: ${redactString(error.message)}`);
+      process.exitCode = process.exitCode || 1;
+    }
+    if (signalExitCode) process.exitCode = signalExitCode;
     process.removeListener('SIGINT', onInterrupt);
     process.removeListener('SIGTERM', onTerminate);
     process.removeListener('SIGBREAK', onBreak);

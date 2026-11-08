@@ -2,6 +2,21 @@ import { TOOL_NAME, TOOL_VERSION } from '../config/constants.js';
 import { safeJsonStringify } from '../utils/helpers.js';
 import { normalizeControlTokens, wrapContentBoundaries } from '../security/prompt-injection.js';
 
+export function retentionNotice(report: any): string | undefined {
+  if (
+    report.run?.retention === 'private' ||
+    report.run?.browserMode === 'private' ||
+    report.environment?.browserMode === 'private' ||
+    report.meta?.options?.private
+  ) {
+    return 'Private report NOT saved; no later show or diff. Re-run with --focus for details.';
+  }
+  if (report.run?.retention === 'ephemeral' || report.meta?.options?.ephemeral) {
+    return 'Ephemeral report scheduled for deletion; no later show or diff. Re-run with --focus for details.';
+  }
+  return undefined;
+}
+
 export function formatDiffText(report: any): string {
   const lines: string[] = [];
   const push = (line = '') => lines.push(line);
@@ -76,6 +91,8 @@ export function formatQueryText(report: any): string {
   const push = (line = '') => lines.push(line);
   push(`Query: ${report.query}`);
   if (report.run?.id) push(`Run: ${report.run.id}`);
+  const notice = retentionNotice(report);
+  if (notice) push(notice);
   push('Result:');
   push(formatQueryValue(report.data));
   return `${lines.join('\n')}\n`;
@@ -89,6 +106,7 @@ export function formatSummaryText(report: any): string {
   const vp = report.viewport || {};
   const perf = report.performance || {};
   const layout = report.layout || {};
+  const notice = retentionNotice(report);
 
   push(`${TOOL_NAME} v${TOOL_VERSION}`);
   if (report.security?.promptInjectionDetected) {
@@ -102,7 +120,8 @@ export function formatSummaryText(report: any): string {
     }`,
   );
   if (target.title) push(`Title: ${target.title}`);
-  if (run.id) push(`Run: ${run.id} (${run.directory || ''})`);
+  if (run.id) push(`Run: ${run.id}${notice ? '' : ` (${run.directory || ''})`}`);
+  if (notice) push(notice);
   if (vp.width) push(`Viewport: ${vp.width}x${vp.height} @${vp.dpr}x${vp.mobile ? ' mobile' : ''}`);
   if (report.durationMs != null) push(`Duration: ${report.durationMs}ms`);
 
@@ -188,7 +207,9 @@ export function formatSummaryText(report: any): string {
     }
     if (inter.total > inter.showing) {
       push(
-        `  Use '--focus interactive' or 'show ${run.id || '<id>'} interactive.items' to view all ${inter.total} elements.`,
+        notice
+          ? `  Re-run with '--focus interactive' to view all ${inter.total} elements.`
+          : `  Use '--focus interactive' or 'show ${run.id || '<id>'} interactive.items' to view all ${inter.total} elements.`,
       );
     }
   }
@@ -223,6 +244,7 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
   const push = (line = '') => lines.push(line);
   const target = report.target || {};
   const run = report.run || {};
+  const notice = retentionNotice(report);
   push(`${TOOL_NAME} v${TOOL_VERSION} (Focus View)`);
   if (report.security?.promptInjectionDetected) {
     push(
@@ -231,6 +253,7 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
   }
   push(`Target: ${target.finalUrl || target.requestedUrl || '(unknown)'}`);
   if (run.id) push(`Run: ${run.id}`);
+  if (notice) push(notice);
 
   if (report.issues !== undefined) {
     push('Issues:');
@@ -337,11 +360,11 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
     const inter = report.interactive || {};
     const items = inter.items || [];
     if (options?.compact) {
-      return formatInteractiveTreeText(items, {
+      return `${notice ? `${notice}\n` : ''}${formatInteractiveTreeText(items, {
         compact: true,
         depth: options?.depth ?? undefined,
         urls: options?.urls ?? false,
-      });
+      })}`;
     }
     push(`Interactive Elements: count=${inter.count ?? items.length}`);
     push('  Ref    Tag/Role     Name');
@@ -436,6 +459,8 @@ export function formatText(report: any, options: any = {}): string {
   push(`Target: ${target.finalUrl || target.requestedUrl || options?.url || '(unknown)'}`);
   if (target.httpStatus != null) push(`HTTP status: ${target.httpStatus}`);
   push(`Title: ${target.title ?? page.title ?? '(none)'}`);
+  const notice = retentionNotice(report);
+  if (notice) push(notice);
   if (env.browser) push(`Browser: ${env.browser}`);
   if (env.viewport) {
     push(

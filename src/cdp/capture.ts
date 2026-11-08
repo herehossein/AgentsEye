@@ -283,7 +283,10 @@ export async function installRequestGuard(
     const originKey = targetUrl.origin;
     let promise = validatedOrigins.get(originKey);
     if (!promise) {
-      promise = validateResolvedTargetUrl(targetUrl.toString(), { timeoutMs: options.timeoutMs })
+      promise = validateResolvedTargetUrl(targetUrl.toString(), {
+        timeoutMs: options.timeoutMs,
+        signal: options.signal,
+      })
         .then(() => {})
         .catch((err) => {
           validatedOrigins.delete(originKey);
@@ -404,16 +407,20 @@ export async function preparePage(
   options: any,
   warnings: string[],
 ): Promise<() => Promise<void>> {
-  await validateResolvedTargetUrl(options.url, { timeoutMs: options.timeoutMs });
+  await validateResolvedTargetUrl(options.url, {
+    timeoutMs: options.timeoutMs,
+    signal: options.signal,
+  });
   await cdp.send('Page.enable');
-  try {
-    await cdp.send('Page.setDownloadBehavior', { behavior: 'deny' });
-  } catch {
-    try {
-      await cdp.send('Browser.setDownloadBehavior', { behavior: 'deny' });
-    } catch {}
-  }
   await cdp.send('Runtime.enable');
+  if (options.actions?.length || options.explore) {
+    try {
+      // Native inputs need page focus, not activation of a user's browser tab.
+      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    } catch {
+      warnings.push('Background-tab focus emulation unavailable; native inputs may fail');
+    }
+  }
   // Network.enable is observational and needed for idle/status even when the
   // user disables retaining network telemetry.
   await cdp.send('Network.enable', {
@@ -476,18 +483,31 @@ export async function preparePage(
       warnings.push('Media emulation unavailable');
     }
   }
+  const isShared = Boolean(
+    options.sharedProfile ||
+    options.browserMode === 'personal' ||
+    options.browserMode === 'managed',
+  );
   if (options.timezone) {
-    try {
-      await cdp.send('Emulation.setTimezoneOverride', { timezoneId: options.timezone });
-    } catch {
-      warnings.push(`Timezone override failed: ${options.timezone}`);
+    if (isShared) {
+      warnings.push(`Timezone override skipped in shared browser mode: ${options.timezone}`);
+    } else {
+      try {
+        await cdp.send('Emulation.setTimezoneOverride', { timezoneId: options.timezone });
+      } catch {
+        warnings.push(`Timezone override failed: ${options.timezone}`);
+      }
     }
   }
   if (options.locale) {
-    try {
-      await cdp.send('Emulation.setLocaleOverride', { locale: options.locale });
-    } catch {
-      warnings.push(`Locale override failed: ${options.locale}`);
+    if (isShared) {
+      warnings.push(`Locale override skipped in shared browser mode: ${options.locale}`);
+    } else {
+      try {
+        await cdp.send('Emulation.setLocaleOverride', { locale: options.locale });
+      } catch {
+        warnings.push(`Locale override failed: ${options.locale}`);
+      }
     }
   }
   if (options.disableCache) {
@@ -503,12 +523,12 @@ export async function preparePage(
 
 export async function waitForLoad(
   state: CaptureState,
-  options: { timeoutMs: number },
+  options: { timeoutMs: number; signal?: AbortSignal },
   warnings?: string[],
 ): Promise<void> {
   const deadline = Date.now() + options.timeoutMs;
   while (!state.loadFired && Date.now() < deadline) {
-    await sleep(50);
+    await sleep(50, options.signal);
   }
   if (!state.loadFired) {
     if (state.mainFrameId && warnings) {
@@ -527,14 +547,15 @@ export async function waitForLoad(
 export async function waitForSelector(
   cdp: CdpClient,
   selector: string | undefined,
-  options: { timeoutMs: number },
+  options: { timeoutMs: number; signal?: AbortSignal },
   checkCurrent?: (timeoutMs: number) => Promise<void>,
 ): Promise<boolean> {
   if (!selector) return true;
   const deadline = Date.now() + options.timeoutMs;
   const expression = `Boolean(document.querySelector(${JSON.stringify(selector)}))`;
-  const remaining = () => Math.max(1, Math.min(5_000, deadline - Date.now()));
+  const remaining = () => Math.max(250, Math.min(5_000, deadline - Date.now()));
   while (Date.now() < deadline) {
+    options.signal?.throwIfAborted();
     await checkCurrent?.(remaining());
     try {
       const found = await evaluate(cdp, expression, options, {
@@ -545,24 +566,25 @@ export async function waitForSelector(
         return true;
       }
     } catch (error) {
+      if (Date.now() >= deadline) break;
       if (checkCurrent) throw error;
       // The execution context may be replaced during a navigation; retry.
     }
-    await sleep(Math.min(100, Math.max(0, deadline - Date.now())));
+    await sleep(Math.min(100, Math.max(0, deadline - Date.now())), options.signal);
   }
   return false;
 }
 
 export async function waitForNetworkIdle(
   state: CaptureState,
-  options: { networkIdle?: boolean; timeoutMs: number; idleMs: number },
+  options: { networkIdle?: boolean; timeoutMs: number; idleMs: number; signal?: AbortSignal },
 ): Promise<boolean> {
   if (!options.networkIdle) return true;
   const deadline = Date.now() + options.timeoutMs;
   while (Date.now() < deadline) {
     const now = Date.now();
     if (state.inflight === 0 && now - state.lastNetworkActivity >= options.idleMs) return true;
-    await sleep(Math.min(50, Math.max(1, deadline - now)));
+    await sleep(Math.min(50, Math.max(1, deadline - now)), options.signal);
   }
   return false;
 }

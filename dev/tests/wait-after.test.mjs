@@ -30,7 +30,13 @@ async function pageFixture(t, html, handleRequest = () => false) {
     return null;
   }
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-wait-after-'));
-  const env = { ...process.env, TEMP: cwd, TMP: cwd, TMPDIR: cwd };
+  const env = {
+    ...process.env,
+    AGENTSEYE_DATA_DIR: path.join(cwd, 'data'),
+    TEMP: cwd,
+    TMP: cwd,
+    TMPDIR: cwd,
+  };
   const runIds = new Set();
   const cli = args => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [bundle, ...args], { cwd, env, windowsHide: true });
@@ -69,6 +75,7 @@ async function pageFixture(t, html, handleRequest = () => false) {
   const inspect = async (args = [], pathname = '/') => {
     const result = await cli([
       `http://127.0.0.1:${server.address().port}${pathname}`,
+      '--managed',
       '--temp', '--no-proxy', '--no-network-idle', '--wait-ms', '0',
       '--timeout', '10000', '--quiet', ...args,
     ]);

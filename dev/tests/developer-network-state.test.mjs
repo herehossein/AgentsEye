@@ -19,9 +19,15 @@ function hasBrowser() {
 
 function runCli(args, cwd) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [SCRIPT_PATH, ...args], {
+    const child = spawn(process.execPath, [SCRIPT_PATH, '--managed', ...args], {
       cwd,
-      env: { ...process.env },
+      env: {
+        ...process.env,
+        AGENTSEYE_DATA_DIR: path.join(cwd, 'data'),
+        TEMP: cwd,
+        TMP: cwd,
+        TMPDIR: cwd,
+      },
     });
     let stdout = '';
     let stderr = '';
@@ -114,7 +120,7 @@ test('1. Failed Network Requests (404 & 500) Detection', async (t) => {
     assert.equal(serverErr.status, 500, `Expected status 500 for server-error, got ${serverErr.status}`);
   } finally {
     server.close();
-    fs.rmSync(testCwd, { recursive: true, force: true });
+    fs.rmSync(testCwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -183,7 +189,7 @@ test('2. Local and Session Storage Inspection', async (t) => {
     assert.equal(sessionVal, '2', `Expected sessionStorage to contain { wizard_step: '2' }, got ${sessionVal}`);
   } finally {
     server.close();
-    fs.rmSync(testCwd, { recursive: true, force: true });
+    fs.rmSync(testCwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -255,7 +261,7 @@ test('3. Targeted Element Inspection (--selector)', async (t) => {
     assert.ok(buttonChild, 'Expected child button #pay-btn to be captured');
   } finally {
     server.close();
-    fs.rmSync(testCwd, { recursive: true, force: true });
+    fs.rmSync(testCwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 
@@ -365,6 +371,6 @@ test('5. CSS Variables & Custom Properties Extraction', async (t) => {
     assert.equal(containerMax, '1200px', `Expected --container-max to be 1200px, got ${containerMax}`);
   } finally {
     server.close();
-    fs.rmSync(testCwd, { recursive: true, force: true });
+    fs.rmSync(testCwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

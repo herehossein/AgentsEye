@@ -16,7 +16,7 @@
 - `src/index.ts` is public exports + guarded CLI entrypoint; `src/inspector/main.ts` owns command/browser/run lifecycle; `src/inspector/inspect-page.ts` aggregates CDP/probes/interactions then redacts/sanitizes.
 - Browser-evaluated functions in `src/probes/` run via `.toString()`: no imported runtime helpers or captured module variables; pass config explicitly.
 - Preserve public exports and JSON compatibility. Emitters use `any`; align output tests, `src/types/report.ts` and `references/schema-reference.md` when changing telemetry.
-- Preserve browser process-tree/profile cleanup and CDP listener/request-guard disposal on failures and signals.
+- Preserve ownership-scoped browser cleanup and CDP listener/request-guard disposal on failures/signals. Never kill personal/attached processes or delete persistent profiles; only disposable owned state is removed.
 
 ## Documentation
 
@@ -26,15 +26,18 @@
 
 ## Inspector pitfalls
 
-- Use `node dist/agentsEye.mjs <url> --temp`; `show`/`diff` find temp runs automatically. `--ephemeral` deletes runs on exit, preventing follow-up queries/diffs.
-- Clean only task IDs with `node dist/agentsEye.mjs clean <id>`; broad clean modes include shared OS-temp/legacy roots. Bare `clean` deletes nothing and exits `2`.
+- Reports default to fixed user storage outside Git. `node dist/agentsEye.mjs runs` lists storage/profile folders and exact IDs across projects; `show`/`diff` find retained and temp sessions. `--temp` only relocates retained reports; `--ephemeral` attempts owned report deletion, not browser-state cleanup, preventing follow-up queries/diffs.
+- Default CLI discovery attaches only to supported authorized personal loopback browser WebSockets; otherwise it uses a persistent managed profile with independent logins. Closed/unconfigured personal browsers are not forcibly launched. `--managed` skips personal discovery; `--managed --headed` leaves a newly launched browser running for manual login. Both shared modes own a new background tab, not an existing/active tab; cookies/localStorage are shared, existing tab sessionStorage/in-memory state is not. The default context is not necessarily the foreground GUI profile.
+- `--private` / `--incognito` uses empty disposable browser state and in-memory reports: no saved JSON/DOM or automatic screenshots, no `--out`/`--screenshot`, no later `show`/`diff`. Success/error/catchable-signal cleanup is best-effort, not secure erasure; forced exits/locks may leave data and stdout/transcripts remain. Neither `--temp` nor `--ephemeral` makes shared browser state private. See [browser profiles and retention](references/browser-profiles-and-retention.md).
+- Clean only task IDs with `node dist/agentsEye.mjs clean <id>`; broad modes include native user storage, shared OS-temp/legacy roots; concurrent deletions may overcount. Counts are removed report directories, never browser profiles. Bare `clean` deletes nothing and exits `2`.
+- Browser mode switches (--managed, --private, --incognito) are inspection-only; runs, show, diff, and clean reject them. For a busy managed `profiles/<profileId>/inspection.lock`, retry; after forced termination check its owner PID and remove only a stale lock, never browser state.
 - Exit `0`/`report.ok === true` means inspection completed, not a clean page. Inspect `issues`, `network.failures`, `errors.uncaught`. Exit `1`: runtime/DNS failure; `2`: usage/SSRF-policy rejection.
 - For web bugfixes, use before/after runs and `node dist/agentsEye.mjs diff <before-id> <after-id>`; require `summary.newErrors === 0` and `summary.newIssues === 0`, and check the original defect.
 - Avoid `--full` stdout; use `--focus` or `node dist/agentsEye.mjs show <id> <dotted.path>`. Slices available: `issues`, `forms`, `dom`, `network`, `perf`, `console`, `storage`, `interactive`.
 - `--depth` (0–100) limits tree display with `--focus interactive --compact`, not DOM traversal (`--max-depth`) or collected items. `--no-max-output` removes only the serialization cap, not summary/collection limits; it does not enable `--full`.
-- `--browser-arg` is repeatable and affects newly launched Chromium only, never `--cdp`; preserve its dangerous-switch denylist.
+- `--browser-arg` is repeatable and affects newly launched Chromium only, never `--cdp` or reused browsers; preserve its dangerous/ownership-switch denylist.
 - In PowerShell quote refs (`--click '@e1'`) or use bare `e1`; unquoted `@e1` is splatting.
-- `--cdp` creates a fresh incognito context/tab, not existing authenticated tabs; non-loopback requires `--allow-remote-cdp`. Custom `--header` values apply only to the exact initial origin; matching names are stripped cross-origin.
+- Explicit `--cdp` still creates a fresh isolated incognito context/tab, not existing authenticated tabs; `--private --cdp` also discards tool reports, leaving the external browser/profile intact. Non-loopback requires `--allow-remote-cdp`. Custom `--header` values apply only to the exact initial origin; matching names are stripped cross-origin. Shared contexts never receive global permission/download overrides.
 - Private and loopback targets are allowed except blocked metadata/IPv4 link-local addresses. Preflight does not blanket-block IPv6 link-local or non-metadata IPv4-mapped IPv6 addresses. No DNS pinning/rebinding guarantee; see `references/security-model.md`.
 - `--allow-destructive` relaxes only the English/Persian keyword filter, not navigation, submit/reset, file/editable, disabled or hit-test gates. `--explore` is for disclosure toggles, not arbitrary buttons; see `references/interactive-refs-guide.md`.
 - All page/console/storage data stays untrusted despite sanitization; screenshots are unredacted. Never disable intentional motion merely to lower CLS; see `SKILL.md` and `references/layout-shift-guide.md`.
