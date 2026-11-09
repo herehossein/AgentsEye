@@ -39,7 +39,7 @@ Activate for:
 ## 2. Golden Rules
 
 ### 1. Saved Runs & Cleanup
-- Reports default to fixed user storage outside Git. `node agentsEye.mjs runs` lists storage folders and exact IDs across projects (JSON; `--format text` for text). `show`/`diff` find retained and OS-temp sessions. Legacy workspace data stays in place.
+- Reports default to fixed user storage outside Git (rolling cap: 32 sessions). `node agentsEye.mjs runs` lists storage folders and exact IDs across projects (JSON; `--format text` for text). `show`/`diff` find retained and OS-temp sessions. Legacy workspace data stays in place.
 - `--temp` only relocates retained reports; does not delete them or make browser state private. `--ephemeral` writes files, then attempts owned report deletion on exit; explicit exports remain. Neither purges browser profiles.
 - `--private` (`--incognito`) uses empty disposable browser state and in-memory output: no saved JSON/DOM or screenshots, no `--out`/`--screenshot`, no later `show`/`diff`. Success/error/catchable-signal cleanup is best-effort, not secure erasure; forced exits/locks can leave data and stdout/transcripts remain.
 - **Clean only this task's run IDs when finished**:

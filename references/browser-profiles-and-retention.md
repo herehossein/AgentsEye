@@ -63,7 +63,7 @@ node agentsEye.mjs diff <before-id> <after-id>
 node agentsEye.mjs clean <task-run-id>
 ```
 
-`runs` lists the storage location, exact IDs and profile folders across projects (JSON by default). `show`/`diff` find new retained sessions by exact ID across projects, including per-profile OS-temp sessions. Legacy workspace reports remain in place and are found from their original workspace, alongside discoverable legacy OS-temp reports: no migration or retrospective deletion. Duplicate legacy IDs read the first match; targeted `clean` deletes matching leaves in the searched roots.
+`runs` lists the storage location, exact IDs and profile folders across projects (JSON by default). `show`/`diff` find new retained sessions by exact ID across projects, including per-profile OS-temp sessions. Retained sessions within a storage base maintain a rolling window of up to 32 recent sessions across profiles (configurable via `AGENTSEYE_MAX_SESSIONS`), pruning the oldest excess sessions best-effort without removing browser profiles or legacy workspace data. Legacy workspace reports remain in place and are found from their original workspace, alongside discoverable legacy OS-temp reports: no migration or retrospective deletion. Duplicate legacy IDs read the first match; targeted `clean` deletes matching leaves in the searched roots.
 
 `clean` removes report directories, never browser profiles; concurrent operations may overcount. Bare `clean` deletes nothing and exits `2`. Broad `--all`/`--older-than` modes may include native user storage, shared OS temp and current-workspace legacy roots, so may remove other projects' reports. Prefer cleaning **only this task's exact IDs**. See the [CLI reference](cli-reference.md) and [additive run metadata](schema-reference.md).
 

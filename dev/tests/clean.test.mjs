@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 
 const SCRIPT_PATH = path.resolve('dist/agentsEye.mjs');
 
@@ -273,6 +274,190 @@ test('clean in text mode prints failed paths and exits with code 1', async () =>
     }
     if (process.platform !== 'win32') {
       try { fs.chmodSync(runPath, 0o700); } catch {}
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+function runBundleScript(expression, env) {
+  const code = `import { createRun, persistRun, readRun } from ${JSON.stringify(pathToFileURL(SCRIPT_PATH).href)};
+    console.log(JSON.stringify(await (${expression})));`;
+  const res = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+    env,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(res.status, 0, res.stderr || res.error?.message);
+  return JSON.parse(res.stdout);
+}
+
+function createTimestampedSession(base, profileId, isoSecond, suffix = 'abcdef123456') {
+  const id = `2026-01-01T00-00-${String(isoSecond).padStart(2, '0')}-000Z-example-com-${suffix}`;
+  const dir = path.join(base, 'profiles', profileId, 'sessions', id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'report.json'),
+    JSON.stringify({ ok: true, schemaVersion: '1.0', run: { id }, dom: null }),
+  );
+  return { id, dir };
+}
+
+function countAllProfileSessions(base) {
+  const profilesDir = path.join(base, 'profiles');
+  if (!fs.existsSync(profilesDir)) return 0;
+  let total = 0;
+  for (const profile of fs.readdirSync(profilesDir)) {
+    const sessionsDir = path.join(profilesDir, profile, 'sessions');
+    if (!fs.existsSync(sessionsDir)) continue;
+    total += fs.readdirSync(sessionsDir).length;
+  }
+  return total;
+}
+
+test('createRun enforces a 32-session global rolling cap across profiles while preserving persistent browser state', () => {
+  const { tmpDir, cliEnv } = createTempWorkspace();
+  const dataDir = cliEnv.AGENTSEYE_DATA_DIR;
+  try {
+    // Profile p1 holds the 3 oldest sessions (01..03) AND a persistent browser state folder.
+    const browserCookies = path.join(dataDir, 'profiles', 'p1', 'browser', 'cookies.sqlite');
+    fs.mkdirSync(path.dirname(browserCookies), { recursive: true });
+    fs.writeFileSync(browserCookies, 'persistent-auth');
+
+    const oldest = [];
+    for (let i = 1; i <= 3; i++) {
+      oldest.push(createTimestampedSession(dataDir, 'p1', i));
+    }
+    for (let i = 4; i <= 20; i++) {
+      createTimestampedSession(dataDir, 'p2', i);
+    }
+    for (let i = 21; i <= 34; i++) {
+      createTimestampedSession(dataDir, 'p3', i);
+    }
+    assert.equal(countAllProfileSessions(dataDir), 34);
+
+    const created = runBundleScript(
+      `(async () => {
+        const run = await createRun({ profileId: 'p4', url: 'https://example.org' });
+        await persistRun({ ok: true, schemaVersion: '1.0', dom: null }, run);
+        return run;
+      })()`,
+      cliEnv,
+    );
+
+    assert.equal(countAllProfileSessions(dataDir), 32, 'Total sessions across all profiles must be capped at 32');
+    for (const old of oldest) {
+      assert.ok(!fs.existsSync(old.dir), `Oldest session ${old.id} should be pruned`);
+    }
+    assert.ok(!fs.existsSync(path.join(dataDir, 'profiles', 'p1', 'sessions')), 'Empty sessions dir should be removed');
+    assert.equal(fs.readFileSync(browserCookies, 'utf8'), 'persistent-auth', 'Persistent browser data must remain untouched');
+    assert.ok(fs.existsSync(created.report), 'Newly created run must remain intact');
+    const loaded = runBundleScript(`readRun(${JSON.stringify(created.id)})`, cliEnv);
+    assert.equal(loaded.run.id, created.id);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('AGENTSEYE_MAX_SESSIONS configures cap and removes orphan empty profile directories', () => {
+  const { tmpDir, cliEnv } = createTempWorkspace();
+  const dataDir = cliEnv.AGENTSEYE_DATA_DIR;
+  const customEnv = { ...cliEnv, AGENTSEYE_MAX_SESSIONS: '5' };
+  try {
+    const s1 = createTimestampedSession(dataDir, 'orphan-cdp', 1);
+    const s2 = createTimestampedSession(dataDir, 'orphan-cdp', 2);
+    const s3 = createTimestampedSession(dataDir, 'orphan-cdp', 3);
+    const s4 = createTimestampedSession(dataDir, 'orphan-cdp', 4);
+    const s5 = createTimestampedSession(dataDir, 'active-profile', 5);
+    assert.equal(countAllProfileSessions(dataDir), 5);
+
+    for (let step = 0; step < 4; step++) {
+      runBundleScript(
+        `(async () => {
+          const run = await createRun({ profileId: 'active-profile', url: 'http://localhost:3000' });
+          await persistRun({ ok: true, schemaVersion: '1.0', dom: null }, run);
+          return run;
+        })()`,
+        customEnv,
+      );
+    }
+
+    assert.equal(countAllProfileSessions(dataDir), 5);
+    for (const pruned of [s1, s2, s3, s4]) {
+      assert.ok(!fs.existsSync(pruned.dir));
+    }
+    assert.ok(!fs.existsSync(path.join(dataDir, 'profiles', 'orphan-cdp')), 'Orphan profile with no browser dir should be removed');
+    assert.ok(fs.existsSync(s5.dir));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('auto-pruning isolates temp vs user storage, skips private/ephemeral, and tolerates locked files', async () => {
+  const { tmpDir, cliEnv } = createTempWorkspace();
+  const dataDir = cliEnv.AGENTSEYE_DATA_DIR;
+  const tempBase = path.join(tmpDir, '.agentsEye');
+  let locker;
+  try {
+    // 34 user-storage sessions
+    for (let i = 1; i <= 34; i++) {
+      createTimestampedSession(dataDir, 'user-p', i);
+    }
+    // Private and ephemeral runs must not prune retained storage
+    runBundleScript(`createRun({ private: true })`, cliEnv);
+    const ephemeralRun = runBundleScript(`createRun({ ephemeral: true })`, cliEnv);
+    assert.equal(
+      fs.readdirSync(path.join(dataDir, 'profiles', 'user-p', 'sessions')).length,
+      34,
+      'Ephemeral/private runs must not prune existing retained sessions',
+    );
+    fs.rmSync(ephemeralRun.directory, { recursive: true, force: true });
+    assert.equal(countAllProfileSessions(dataDir), 34);
+
+    // Temp mode prunes OS-temp base down to 32 without touching user storage
+    for (let i = 1; i <= 34; i++) {
+      createTimestampedSession(tempBase, 'temp-p', i);
+    }
+    runBundleScript(`createRun({ temp: true, profileId: 'temp-p' })`, cliEnv);
+    assert.equal(countAllProfileSessions(tempBase), 32);
+    assert.equal(countAllProfileSessions(dataDir), 34, '--temp runs must not prune non-temp storage');
+
+    // Locked old file during pruning must not abort createRun
+    const lockEnv = { ...cliEnv, AGENTSEYE_MAX_SESSIONS: '2' };
+    const lockBase = path.join(tmpDir, 'lock-data');
+    lockEnv.AGENTSEYE_DATA_DIR = lockBase;
+    const lockedSession = createTimestampedSession(lockBase, 'lock-p', 1);
+    const unlockedSession = createTimestampedSession(lockBase, 'lock-p', 2);
+    const lockedFile = path.join(lockedSession.dir, 'report.json');
+
+    if (process.platform === 'win32') {
+      locker = spawn('powershell', [
+        '-NoProfile',
+        '-Command',
+        `$s = [System.IO.File]::Open('${lockedFile.replace(/'/g, "''")}', [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); Write-Output 'LOCKED'; Start-Sleep -Seconds 10`,
+      ]);
+      await new Promise((resolve) => {
+        locker.stdout.once('data', () => resolve());
+        setTimeout(resolve, 3000);
+      });
+    } else {
+      fs.chmodSync(lockedSession.dir, 0o500);
+    }
+
+    const created = runBundleScript(`createRun({ profileId: 'lock-p' })`, lockEnv);
+    assert.ok(fs.existsSync(created.directory), 'New run creation must succeed even if old session deletion fails');
+    assert.ok(fs.existsSync(unlockedSession.dir));
+  } finally {
+    if (locker) {
+      locker.kill();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    if (process.platform !== 'win32') {
+      const lockDir = path.join(tmpDir, 'lock-data', 'profiles', 'lock-p', 'sessions');
+      if (fs.existsSync(lockDir)) {
+        for (const entry of fs.readdirSync(lockDir)) {
+          try { fs.chmodSync(path.join(lockDir, entry), 0o700); } catch {}
+        }
+      }
     }
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }

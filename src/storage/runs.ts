@@ -2,7 +2,12 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { TOOL_NAME, TOOL_VERSION, SCHEMA_VERSION } from '../config/constants.js';
+import {
+  DEFAULT_MAX_RETAINED_SESSIONS,
+  SCHEMA_VERSION,
+  TOOL_NAME,
+  TOOL_VERSION,
+} from '../config/constants.js';
 import { UsageError } from '../errors/errors.js';
 import { isWithin, validateRunId } from '../security/path-guard.js';
 import { safeJsonStringify, writeFileSecure } from '../utils/helpers.js';
@@ -143,14 +148,144 @@ export interface RunLocation {
   temporaryDirectory?: string;
 }
 
+function parseRunTimestamp(id: string): number | null {
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})(?:-(\d{3}))?Z/.exec(id);
+  if (!match) return null;
+  const parsed = Date.parse(
+    `${match[1]}T${match[2]}:${match[3]}:${match[4]}.${match[5] ?? '000'}Z`,
+  );
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function maxRetainedSessions(options: any = {}): number {
+  const candidate = options.maxSessions ?? process.env.AGENTSEYE_MAX_SESSIONS;
+  if (candidate === undefined || String(candidate).trim() === '') {
+    return DEFAULT_MAX_RETAINED_SESSIONS;
+  }
+  const parsed = Number(candidate);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    return DEFAULT_MAX_RETAINED_SESSIONS;
+  }
+  return parsed;
+}
+
+async function pruneExcessSessions(
+  base: string,
+  options: any = {},
+  protectedDirectory?: string,
+): Promise<number> {
+  if (
+    options.private ||
+    options.ephemeral ||
+    options.testRunsDir ||
+    options.runsDir ||
+    options.cwd
+  ) {
+    return 0;
+  }
+  const maxSessions = maxRetainedSessions(options);
+  const roots = await profileRunRoots(base);
+  if (!roots.length) return 0;
+
+  interface CandidateSession {
+    id: string;
+    root: string;
+    directory: string;
+    parsedTime: number | null;
+  }
+
+  const sessions: CandidateSession[] = [];
+  for (const root of roots) {
+    const entries = await fsp.readdir(root, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      try {
+        validateRunId(entry.name);
+      } catch {
+        continue;
+      }
+      sessions.push({
+        id: entry.name,
+        root,
+        directory: path.join(root, entry.name),
+        parsedTime: parseRunTimestamp(entry.name),
+      });
+    }
+  }
+
+  if (sessions.length <= maxSessions) return 0;
+
+  const realProtected = protectedDirectory
+    ? await fsp.realpath(protectedDirectory).catch(() => path.resolve(protectedDirectory))
+    : null;
+
+  const rootRealMap = new Map<string, string>();
+  for (const root of roots) {
+    const realRoot = await fsp.realpath(root).catch(() => null);
+    if (realRoot) rootRealMap.set(root, realRoot);
+  }
+
+  const deletable: Array<CandidateSession & { birthtimeMs: number; mtimeMs: number }> = [];
+  for (const session of sessions) {
+    const realRoot = rootRealMap.get(session.root);
+    if (!realRoot) continue;
+    const stat = await fsp.lstat(session.directory).catch(() => null);
+    if (!stat?.isDirectory() || stat.isSymbolicLink()) continue;
+    const realDirectory = await fsp.realpath(session.directory).catch(() => null);
+    if (!realDirectory || !isWithin(realRoot, realDirectory)) continue;
+    if (realProtected && path.relative(realProtected, realDirectory) === '') continue;
+    deletable.push({
+      ...session,
+      birthtimeMs: stat.birthtimeMs || stat.mtimeMs,
+      mtimeMs: stat.mtimeMs,
+    });
+  }
+
+  const excessCount = sessions.length - maxSessions;
+  if (excessCount <= 0 || !deletable.length) return 0;
+
+  deletable.sort((a, b) => {
+    const timeA = a.parsedTime ?? a.mtimeMs;
+    const timeB = b.parsedTime ?? b.mtimeMs;
+    if (timeA !== timeB) return timeA - timeB;
+    if (a.birthtimeMs !== b.birthtimeMs) return a.birthtimeMs - b.birthtimeMs;
+    if (a.mtimeMs !== b.mtimeMs) return a.mtimeMs - b.mtimeMs;
+    return a.id.localeCompare(b.id);
+  });
+
+  const toDelete = deletable.slice(0, Math.min(excessCount, deletable.length));
+  const modifiedRoots = new Set<string>();
+  let deleted = 0;
+
+  for (const target of toDelete) {
+    try {
+      await fsp.rm(target.directory, { recursive: true, force: true });
+      deleted++;
+      modifiedRoots.add(target.root);
+    } catch {
+      /* Ignore locked or concurrent deletion errors during best-effort pruning. */
+    }
+  }
+
+  for (const root of modifiedRoots) {
+    await fsp.rmdir(root).catch(() => {});
+    if (path.basename(root) === 'sessions') {
+      await fsp.rmdir(path.dirname(root)).catch(() => {});
+    }
+  }
+
+  return deleted;
+}
+
 export async function createRun(options: any = {}): Promise<RunLocation> {
   const root = runsRoot(options);
+  let storageBase: string | null = null;
   if (!options.testRunsDir && !options.runsDir && !options.cwd) {
-    const base =
+    storageBase =
       options.private || options.temp || process.env.AGENTSEYE_TEMP === '1'
         ? path.join(os.tmpdir(), `.${TOOL_NAME}`)
         : dataRoot();
-    await assertDataPath(base, root);
+    await assertDataPath(storageBase, root);
   }
   await fsp.mkdir(root, { recursive: true, mode: 0o700 });
   const realRoot = await fsp.realpath(root);
@@ -176,6 +311,9 @@ export async function createRun(options: any = {}): Promise<RunLocation> {
   const id = `${createdAt.replace(/[:.]/g, '-')}-${label}-${randomBytes(6).toString('hex')}`;
   const sessionDirectory = path.join(realRoot, id);
   await fsp.mkdir(sessionDirectory, { mode: 0o700 });
+  if (storageBase && !options.private && !options.ephemeral) {
+    await pruneExcessSessions(storageBase, options, sessionDirectory).catch(() => {});
+  }
   const directory = options.private ? path.join(sessionDirectory, 'artifacts') : sessionDirectory;
   if (options.private) {
     try {
@@ -306,15 +444,8 @@ export async function cleanRuns(options: any = {}): Promise<any> {
         .catch(storageError(runDirectory, failures));
       if (!realDirectory || !isWithin(root, realDirectory)) continue;
       if (!cleanRunIds.length && options.cleanOlderThan != null) {
-        const match = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})(?:-(\d{3}))?Z/.exec(id);
-        const timestamp = match
-          ? Date.parse(`${match[1]}T${match[2]}:${match[3]}:${match[4]}.${match[5] ?? '000'}Z`)
-          : stat.mtimeMs;
-        if (
-          (Number.isFinite(timestamp) ? timestamp : stat.mtimeMs) >=
-          Date.now() - options.cleanOlderThan
-        )
-          continue;
+        const timestamp = parseRunTimestamp(id) ?? stat.mtimeMs;
+        if (timestamp >= Date.now() - options.cleanOlderThan) continue;
       }
       try {
         await fsp.rm(runDirectory, { recursive: true, force: true });

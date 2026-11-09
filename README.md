@@ -260,7 +260,7 @@ See the [CLI reference](references/cli-reference.md) for all exit codes and the 
 
 A retained inspection, called a **run** in the tool, contains a report, DOM JSON and viewport screenshots. Keeping it lets your assistant review findings or compare two checks without opening the site again.
 
-Default storage is `%LOCALAPPDATA%\agentsEye` on Windows, `~/Library/Application Support/agentsEye` on macOS, and `$XDG_DATA_HOME/agentsEye` or `~/.local/share/agentsEye` on Linux. An absolute, non-empty `AGENTSEYE_DATA_DIR` can override it; new data must stay outside Git, without profile/session symlink or junction redirects. Managed browser state lives in `profiles/<profileId>/browser/`, separately from `profiles/<profileId>/sessions/<session-id>/` reports. IDs use time, host-only labels and random suffixes, not page titles or URL path/query secrets.
+Default storage is `%LOCALAPPDATA%\agentsEye` on Windows, `~/Library/Application Support/agentsEye` on macOS, and `$XDG_DATA_HOME/agentsEye` or `~/.local/share/agentsEye` on Linux. An absolute, non-empty `AGENTSEYE_DATA_DIR` can override it; new data must stay outside Git, without profile/session symlink or junction redirects. Managed browser state lives in `profiles/<profileId>/browser/`, separately from `profiles/<profileId>/sessions/<session-id>/` reports. IDs use time, host-only labels and random suffixes, not page titles or URL path/query secrets. Retained sessions per storage base automatically keep up to 32 recent sessions across profiles (configurable via `AGENTSEYE_MAX_SESSIONS`), pruning the oldest excess sessions best-effort without removing browser profiles.
 
 Find the storage location, profile folders and exact IDs across projects:
 
@@ -269,7 +269,7 @@ node agentsEye.mjs runs
 node agentsEye.mjs runs --format text
 ```
 
-`runs` defaults to JSON. `show` and `diff` find new runs by exact ID across projects, including retained OS-temp sessions. Legacy `.agentsEye/runs/` reports remain where they were and are found from their original workspace; there is no migration or retrospective deletion. **Using `--temp` by itself does not delete reports when the command finishes.** It only relocates report artifacts, not browser profiles.
+`runs` defaults to JSON (use `--format text` or `--no-max-output` if many runs hit the default output limit). `show` and `diff` find new runs by exact ID across projects, including retained OS-temp sessions. Legacy `.agentsEye/runs/` reports remain where they were and are found from their original workspace; there is no migration or retrospective deletion. **Using `--temp` by itself does not delete reports when the command finishes.** It only relocates report artifacts, not browser profiles.
 
 Keep reports until you finish reviewing the fix, then ask your assistant to delete only the inspections created for that task. To delete one yourself, copy the ID beside `Run:` in text output or `run.id` in JSON, and use it in place of `<run-id>`:
 

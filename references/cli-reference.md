@@ -205,7 +205,7 @@ When you need deeper details on a specific subsystem without context window blow
 
 ## 5. Offline Inspection & Dotted-Path Queries (`show`)
 
-Use `runs` to discover the fixed user storage location and exact IDs. New reports live in `profiles/<profileId>/sessions/<id>/`, separate from managed `profiles/<profileId>/browser/`. `show`/`diff` find them by exact ID across projects, including retained per-profile OS-temp sessions. IDs contain time, a host-only label and 12 random hex characters, not page title or URL path/query secrets.
+Use `runs` to discover the fixed user storage location and exact IDs. New reports live in `profiles/<profileId>/sessions/<id>/`, separate from managed `profiles/<profileId>/browser/`, keeping a rolling cap of up to 32 recent sessions per storage base across profiles (override with `AGENTSEYE_MAX_SESSIONS`). `show`/`diff` find them by exact ID across projects, including retained per-profile OS-temp sessions. IDs contain time, a host-only label and 12 random hex characters, not page title or URL path/query secrets.
 
 Legacy workspace reports remain in place and are found from their original workspace, alongside legacy OS-temp reports: no migration or retrospective deletion. Duplicate legacy IDs read the first match; targeted `clean` removes matching report leaves in searched roots, never browser profiles. See the [retention guide](browser-profiles-and-retention.md).
 
