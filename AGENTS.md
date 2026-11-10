@@ -1,6 +1,6 @@
 # agentsEye repository instructions
 
-> **Project**: `agentsEye` v2.2.1
+> **Project**: `agentsEye` v2.5.1
 
 ## Development
 
