@@ -14,8 +14,8 @@ This reference documentation details all command-line interface commands, argume
 # Direct execution via Node.js
 node agentsEye.mjs <url> [options]
 
-# List storage/profile folders and exact retained run IDs (no browser)
-node agentsEye.mjs runs [--format text]
+# List storage/profile folders and exact retained run IDs (no browser; full JSON by default)
+node agentsEye.mjs runs [--format text] [--no-max-output]
 
 # Offline run inspection (zero browser launch)
 node agentsEye.mjs show <run-id> [slice|property.path]
@@ -32,7 +32,7 @@ node agentsEye.mjs --diff <before-run-id> <after-run-id>
 | Command | Syntax | Description |
 | :--- | :--- | :--- |
 | **`inspect` (default)** | `node agentsEye.mjs <url> [options]` | Uses an authorized personal browser or a persistent managed fallback in a new background tab. Retains per-profile session reports in fixed user storage (OS temp with `--temp`) and emits compact `minimalSummary` JSON; `--private` uses disposable state/in-memory output instead. |
-| **`runs`** | `node agentsEye.mjs runs [--format text]` | Lists the storage location, exact run IDs and profile folders across projects, plus discoverable OS-temp/current-workspace legacy reports. JSON by default; never launches a browser. |
+| **`runs`** | `node agentsEye.mjs runs [--format text]` | Lists the storage location, exact run IDs and profile folders across projects, plus discoverable OS-temp/current-workspace legacy reports. Uncapped JSON by default unless `--max-output` is passed; never launches a browser. |
 | **`show`** | `node agentsEye.mjs show <run-id> [slice\|dotted.path]` | Reads a saved run from disk **without launching Chromium**. Outputs the minimal summary, a focused slice (`issues`, `forms`, `dom`, `network`, `perf`, `console`, `storage`, `interactive`), or queries a deep nested JSON path (e.g. `page.metrics.overflowElements`). |
 | **`diff`** | `node agentsEye.mjs diff <run-1> <run-2>` | Compares two saved runs offline. Produces a structural delta report showing added/removed DOM nodes, bounding box shifts, computed style alterations, and newly introduced console/layout errors. |
 | **`clean`** | `node agentsEye.mjs clean <run-id>...` \| `clean --older-than <dur>` \| `clean --all` | Removes matching report directories, never browser profiles; concurrent operations may overcount. Broad modes can include other projects' native/OS-temp/legacy reports. Prefer task IDs; bare `clean` deletes nothing and exits `2`. In text mode, failure paths and reasons are printed and exit `1` is set. |
@@ -69,7 +69,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 
 | Flag | Argument | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--viewport` | `<WxH\|preset>` | `375x667` | Emulated viewport resolution in CSS pixels. Defaults to mobile-first baseline (`375x667`, `mobile: true`). Supports Tailwind presets (`mobile`, `sm`, `md`, `lg`, `xl`, `2xl`) or custom dimensions (`<WxH>`, e.g. `412x915`, `1920x1080`). For custom dimensions, widths `< 768px` infer `mobile: true`. |
+| `--viewport` | `<WxH\|preset>` | `375x667` | Emulated viewport resolution in CSS pixels. Defaults to mobile-first baseline (`375x667`, `mobile: true`). Supports presets (`mobile`, `sm`, `md`, `lg`, `xl`, `2xl`, `desktop` (`1280x800`), `tablet` (`768x1024`)) or custom dimensions (`<WxH>`, e.g. `412x915`, `1920x1080`). For custom dimensions, widths `< 768px` infer `mobile: true`. |
 | `--width` | `<px>` | `375` | Explicit viewport width in CSS pixels. Widths `< 768px` infer `mobile: true` unless overridden. |
 | `--height` | `<px>` | `667` | Explicit viewport height in CSS pixels. |
 | `--dpr` | `<n>` | `1` | Device pixel ratio (e.g. `2` or `3` for Retina/High-DPI displays). |
@@ -86,15 +86,15 @@ Both shared modes create an owned new background tab, not an existing/active tab
 
 | Flag | Argument | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--header` | `"Name: Value"` | `null` | Custom HTTP request header. **Repeatable**. For intercepted requests, custom values are added only when the URL origin matches the initial target (scheme, hostname, port), including same-origin assets; matching header names are stripped on cross-origin requests, including CDNs. |
+| `--header` | `"Name: Value"` | `null` | Custom HTTP request header. **Repeatable**. For intercepted requests, custom values are added only when the URL origin matches the initial target (scheme, hostname, port), including same-origin assets; matching header names are stripped on cross-origin requests, including CDNs. Rejects routing/framing headers (`Host`, `:authority`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `Proxy-Connection`, `Upgrade`, `TE`, `Trailer`), CR/LF, NUL, control characters, and non-ISO-8859-1 values with exit `2` before DNS or browser launch. |
 | `--no-network` | boolean | `false` | Disables network request telemetry retention (network quiet window is still observed). |
-| `--block` | `<pattern>` | `null` | Blocks URLs matching wildcard glob pattern (e.g. `*analytics*`). Repeatable. |
+| `--block` | `<pattern>` | `null` | Blocks URLs matching wildcard pattern (e.g. `*analytics*`) across main-document navigations, redirects, iframes, and subresources. Repeatable. |
 
 ### D. Loading & Synchronization
 
 | Flag | Argument | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--timeout` | `<ms>` | `30000` | Navigation/probe timeout and the budget for each selector wait, not a whole-run deadline. |
+| `--timeout` | `<ms>` | `30000` | DNS preflight resolution (`DNS_TIMEOUT`), navigation/probe timeout and the budget for each selector wait, not a whole-run deadline. |
 | `--wait-for` | `<css-selector>` | `null` | Checks main-document selector existence before actions, not visibility or shadow/iframe content. Timeout warns and continues inspection. |
 | `--wait-after` | `<css-selector>` | `null` | Waits once after the action/exploration sequence for main-document selector existence. Requires a performed explicit action and a performed final action; read-only/exploration-only runs, skipped/failed endings and safety stops do not wait. Uses `--timeout`; timeout or selector/context errors warn and continue inspection without changing action status. Document or URL changes stop waiting. No visibility, shadow/iframe or semantic-ref matching. Refreshes the terminal snapshot and diffs; see [post-action readiness](interactive-refs-guide.md#post-action-readiness). |
 | `--wait-ms` | `<ms>` | `400` | Additional settling delay in milliseconds after load and network-idle. |
@@ -106,7 +106,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | Flag | Argument | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `--selector` | `<css-selector>` | `documentElement`| Scopes inspection to the subtree matching this selector. |
-| `--all-matches` | boolean | `false` | When `--selector` is passed, inspects every matching element under a `roots` array. |
+| `--all-matches` | boolean | `false` | When `--selector` is passed, inspects every matching element as an array in `dom.tree` (`dom.matchCount` total; `dom.roots` added when >1 root is emitted). |
 | `--max-nodes` | `<n>` | `3000` | Hard cap on total DOM nodes traversed to protect memory and token context. |
 | `--max-depth` | `<n>` | `40` | Maximum tree traversal depth. |
 | `--text-limit` | `<n>` | `160` | Maximum character length preserved per DOM node text content. |
@@ -117,7 +117,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--no-iframes` | boolean | `false` | Skips expanding same-origin iframe document trees. |
 | `--include-templates`| boolean | `false` | Traverses `<template>` fragment contents. |
 | `--no-css-vars` | boolean | `false` | Disables collection of computed CSS custom properties (`--*`) on the root element (collected by default). |
-| `--interactive-scope`| `<css-selector>` | `null` | Scopes semantic ref allocation (`@e1`..`@eN`) and interactive element discovery to the specified container subtree. |
+| `--interactive-scope`| `<css-selector>` | `null` | Scopes semantic ref allocation (`@e1`..`@eN`) and interactive element discovery to the specified container subtree (including containers inside open Shadow DOM roots). |
 | `--a11y` | boolean | `false` | Opt-in extraction of the full Chromium Accessibility (AX) tree. |
 | `--max-a11y-nodes` | `<n>` | `1000` | Cap on accessibility tree nodes returned. |
 
@@ -127,7 +127,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | :--- | :--- | :--- | :--- |
 | `--click` | `<selector\|@eN>` | `null` | Performs hit-test validation and dispatches a native pointer click on target CSS selector or semantic ref (`@e1`, `@e2`), recording DOM diff. |
 | `--hover` | `<selector\|@eN>` | `null` | Dispatches native mouse pointer movement to selector or semantic ref bounding-box center. |
-| `--scroll` | `<X,Y\|selector\|@eN>` | `null` | Dispatches native mouse wheel scroll deltas (e.g. `0,600`) or element-centric `scrollIntoView` for selector or semantic ref (`@eN`). |
+| `--scroll` | `<X,Y\|selector\|@eN>` | `null` | Dispatches native mouse wheel scroll deltas against the visual viewport center or underlying scroll container (with a `scrollBy` fallback when needed; marked `skipped` when `overflow: hidden/clip` or a scroll boundary blocks movement), or element-centric `scrollIntoView` for selector or semantic ref (`@eN`). |
 | `--key` | `<name>` | `null` | Dispatches safe keyboard key event. Supports 12 keys: `Enter`, `Escape`, `Tab`, `Space`, `ArrowLeft`, `ArrowRight`, `ArrowUp`, `ArrowDown`, `Home`, `End`, `PageUp`, `PageDown`. |
 | `--explore` | boolean | `false` | Conservatively discovers and clicks interactive disclosure elements (menus, accordions, tabs) and logs before/after diffs. |
 | `--max-explore` | `<n>` | `8` | Maximum number of exploratory clicks allowed (upper bound: 50). |
@@ -138,7 +138,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | Flag | Argument | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `--matrix` | boolean | `false` | Sequentially inspects standard Tailwind breakpoints: Mobile (`375x667`), `sm` (`640x800`), `md` (`768x1024`), `lg` (`1024x768`), `xl` (`1280x800`), and `2xl` (`1536x960`). Computes cross-breakpoint diffs and captures screenshots for each. |
-| `--viewports` | `<list>` | `null` | Inspects a custom comma-separated list of viewports or Tailwind presets (e.g. `375x667,sm,lg,1920x1080`). Automatically activates matrix mode. |
+| `--viewports` | `<list>` | `null` | Inspects a custom comma-separated list of viewports or presets (`mobile`, `sm`, `md`, `lg`, `xl`, `2xl`, `desktop`, `tablet`, or `WxH`, e.g. `375x667,sm,lg,1920x1080`). Automatically activates matrix mode. |
 | `--diff` | `<id-1> <id-2>` | `null` | Offline structural comparison between two previous runs. |
 
 ### H. Output Slices & Formats
@@ -147,7 +147,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | :--- | :--- | :--- | :--- |
 | `--temp` | boolean | `false` | Relocates retained report artifacts to OS-temp `.agentsEye/profiles/<profileId>/sessions/`, not browser state. Does not delete reports on exit or make the browser profile private. |
 | `--ephemeral` | boolean | `false` | Writes owned report artifacts, then attempts deletion on exit (including errors/catchable signals). Explicit export copies remain; does not purge persistent browser profiles. Cleanup is best-effort, not secure erasure. |
-| `--compact`, `-c` | boolean | `false` | Prunes empty non-interactive structural wrappers from interactive element tree representation. |
+| `--compact`, `-c` | boolean | `false` | Prunes empty non-interactive structural wrappers from interactive element tree representation (deriving indentation from interactive ancestry rather than deep wrapper chains) and omits raw `network.requests` in `--focus network`. |
 | `--depth` | `<n>` | `null` (unset) | Integer from `0` to `100` inclusive. Limits compact interactive tree display (`--focus interactive --compact`), not DOM traversal (`--max-depth`) or collected JSON `interactive.items`. |
 | `--delta` | boolean | `false` | Computes and emits an ultra-compact interactive delta between consecutive snapshots (or offline via `diff` / `show`), returning `{ kind: "unchanged" }` when DOM state is unchanged. |
 | `--max-output` | `<n>` | `12000` | Limits the serialized character prefix; continuation hint and boundary framing are extra. Truncated JSON is not parseable; use narrow queries with `--no-max-output` or saved JSON. |
@@ -162,7 +162,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--pretty` | boolean | `false` | Indents stdout JSON with 2 spaces for human legibility. |
 | `--out` | `<path>` | `null` | Writes the full selected JSON report subject to redaction; refuses overwrite. Rejected with `--private`/`--incognito`. |
 | `--allow-outside-cwd`| boolean | `false` | Permits `--out` or `--screenshot` paths outside the current working directory. |
-| `--screenshot` | `<path>` | `null` | Copies the initial viewport screenshot to the specified file path. Rejected with `--private`/`--incognito`, even with `--allow-outside-cwd`. |
+| `--screenshot` | `<path>` | `null` | Copies the initial viewport screenshot to the specified file path or directory (`<dir>/<run-id>.<fmt>`). Rejected with `--private`/`--incognito`, even with `--allow-outside-cwd`. |
 | `--full-page` | boolean | `false` | Captures complete scrollable document height instead of viewport bounds. |
 | `--screenshot-format`| `png \| jpeg \| webp`| `png` | Image format for screenshot capture. |
 | `--screenshot-quality`| `<0-100>` | `90` | Image compression quality for `jpeg` and `webp`. |
@@ -192,14 +192,14 @@ When you need deeper details on a specific subsystem without context window blow
 
 | Focus Slice | Included Fields | Best Used For |
 | :--- | :--- | :--- |
-| **`issues`** | Detected issue list, layout metrics (`horizontalOverflow`, `scrollTrap`, `overflowElements`), scroll-lock diagnostics, console error entries, CLS score. | Diagnosing responsive breakage, horizontal scrollbars, tap target sizes, and contrast failures. |
-| **`forms`** | Form elements, input types, names, autocomplete attributes, validation states, inputs with `font-size < 16px`, submit buttons. | Debugging form validation, iOS auto-zoom bugs, missing form names or labels. |
-| **`dom`** | Compact DOM tree structure, computed CSS layout properties, element selectors, and tree depth stats. | Inspecting rendered DOM hierarchy, CSS class structures, and component boundaries. |
-| **`network`** | Request count, HTTP status breakdown, failed requests (4xx/5xx/CORS/aborts), top 5 slowest endpoints, transfer bytes. | Investigating API failures, hanging requests, slow backend services, and asset sizes. |
+| **`issues`** | Detected issue list, `layout` (`page.metrics` with `horizontalOverflow`, `overflowElements`), `scrollLock` (`trapRisk`), console error entries, CLS score (`shifts`). | Diagnosing responsive breakage, horizontal scrollbars, tap target sizes, and contrast failures. |
+| **`forms`** | Form elements (`input`, `select`, `textarea`), input types, names, `autocomplete` attributes, validation states, text-entry inputs with `font-size < 16px`, `<input type="submit\|reset">` controls (`<button type="submit">` elements are indexed in `interactive`). | Debugging form validation, iOS auto-zoom bugs, missing form names or labels. |
+| **`dom`** | Compact DOM tree structure (or compacted selector subtree when `--selector` is set without `--full`), computed CSS layout properties, element selectors, and tree depth stats. | Inspecting rendered DOM hierarchy, CSS class structures, and component boundaries. |
+| **`network`** | Request count, HTTP status breakdown, failed requests (4xx/5xx/CORS/aborts), top 10 slowest endpoints (`slowest`), and optional `requests` array (omitted with `--compact`). | Investigating API failures, hanging requests, slow backend services, and asset sizes. |
 | **`perf`** | Core Web Vitals (LCP, CLS, FCP, FID, INP), timing milestones (navigation, paint timings), DOM node count. | Auditing frontend performance regressions and layout stability. |
 | **`console`** | Console entries matching optional `--console-filter` and `--console-level`, console error/warn/log counts. | Targeted log-driven agent debugging, inspecting injected debug tags, and filtering out framework noise. |
-| **`storage`** | Extracted key-values from `localStorage` and `sessionStorage` (with sensitive value redaction), entry counts, and storage availability. | Inspecting client-side session state, auth tokens, cached filters, and storage quota bugs. |
-| **`interactive`** | Interactive collection (`count`, `items`, `truncated`), including semantic refs, names, roles, control state, links, rectangles, and CSS paths; `tree` is added with `--compact`. | Finding `@eN` targets and inspecting controls without performing interactions. |
+| **`storage`** | Keys, counts, and lengths from `localStorage` and `sessionStorage` by default; decrypted/redacted values when captured with `--storage` or live `--focus storage` (including offline `show <id> storage`). | Inspecting client-side session state, auth tokens, cached filters, and storage quota bugs. |
+| **`interactive`** | Interactive collection (`count`, `items`, `truncated`), including semantic refs, names, roles, control state, links, rectangles, and CSS paths; `interactive.tree` is added inside `interactive` when `--compact` is set (depth-limited via `--depth`). | Finding `@eN` targets and inspecting controls without performing interactions. |
 
 ---
 

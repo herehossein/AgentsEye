@@ -126,9 +126,11 @@ document.querySelector('#load').onclick = async () => {
   assert.match(JSON.stringify(dom.dom), /Status ready/);
   const { data: interactions } = await fixture.show(waited.run.id, 'interactions');
   assert.equal(interactions.actions[0].status, 'performed');
+  assert.equal(Object.hasOwn(interactions.actions[0], 'before'), false);
+  assert.equal(interactions.actions[0].after.nodes, undefined);
+  assert.ok(Number.isInteger(interactions.actions[0].after.nodeCount) && interactions.actions[0].after.nodeCount > 0);
   assert.ok(!interactions.beforeSnapshot.nodes.some(node => node.name === 'Status ready'));
   assert.ok(interactions.afterSnapshot.nodes.some(node => node.name === 'Status ready'));
-  assert.ok(interactions.actions[0].after.nodes.some(node => node.name === 'Status ready'));
   assert.ok(interactions.actions[0].diff.added.some(node => node.name === 'Status ready'));
   assert.ok(interactions.diff.added.some(node => node.name === 'Status ready'));
   assert.ok(!interactions.warnings.some(warning => warning.includes('--wait-after')));
@@ -208,8 +210,8 @@ document.querySelector('#second').onclick = () => {
   ]);
   const { data: interactions } = await fixture.show(report.run.id, 'interactions');
   assert.deepEqual(interactions.actions.map(action => action.status), ['performed', 'performed']);
-  assert.ok(!interactions.actions[0].after.nodes.some(node => node.name === 'Chain ready'));
-  assert.ok(interactions.actions[1].after.nodes.some(node => node.name === 'Chain ready'));
+  assert.ok(!interactions.actions[0].diff.added.some(node => node.name === 'Chain ready'));
+  assert.ok(interactions.actions[1].diff.added.some(node => node.name === 'Chain ready'));
   const { data: warnings } = await fixture.show(report.run.id, 'warnings');
   assert.ok(!warnings.some(warning => /selector|timeout/i.test(warning)));
 });
@@ -239,7 +241,7 @@ document.querySelector('#load').onclick = () => setTimeout(() => {
       assert.ok(report.durationMs >= 1500, 'The selector wait must not be silently skipped');
       assert.ok(report.durationMs < 6000, `Unbounded selector wait: ${report.durationMs}ms`);
       const { data: interactions } = await fixture.show(report.run.id, 'interactions');
-      assert.ok(interactions.actions[0].after.nodes.some(node => node.name === 'Still pending'));
+      assert.equal(interactions.actions[0].after.nodes, undefined);
       assert.ok(interactions.afterSnapshot.nodes.some(node => node.name === 'Still pending'));
       assert.ok(interactions.actions[0].diff.added.some(node => node.name === 'Still pending'));
       assert.ok(interactions.diff.added.some(node => node.name === 'Still pending'));
@@ -303,7 +305,8 @@ document.querySelector('#toggle').onclick = event => {
     '--interactive-scope', '#controls', '--focus', 'interactive', '--compact',
   ]);
   assert.ok(!report.interactive.items.some(item => item.name === 'Scoped result ready'));
-  assert.ok(report.tree.includes('Open menu'));
+  assert.equal(report.tree, undefined);
+  assert.ok(report.interactive.tree.includes('Open menu'));
   const { dom } = await fixture.show(report.run.id, 'dom');
   assert.match(JSON.stringify(dom), /Scoped result ready/);
   const { data: interactions } = await fixture.show(report.run.id, 'interactions');

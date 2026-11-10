@@ -770,7 +770,7 @@ export function inPageProbe(config) {
       const matches = deepQuery(config.selector);
       if (matches.length === 0) {
         warnings.push(`Selector matched no elements: ${config.selector}`);
-        return { roots: [D.documentElement], selectorMatched: false, matchCount: 0 };
+        return { roots: [], selectorMatched: false, matchCount: 0 };
       }
       return {
         roots: config.allMatches ? matches : [matches[0]],
@@ -779,7 +779,7 @@ export function inPageProbe(config) {
       };
     } catch {
       warnings.push(`Invalid selector: ${config.selector}`);
-      return { roots: [D.documentElement], selectorMatched: false, matchCount: 0 };
+      return { roots: [], selectorMatched: false, matchCount: 0 };
     }
   };
 
@@ -870,6 +870,7 @@ export function inPageProbe(config) {
         name: el.getAttribute('name') || null,
         id: el.id || null,
         placeholder: el.getAttribute('placeholder') || null,
+        autocomplete: el.getAttribute('autocomplete') || null,
         label,
         accessibleName: cut(basicName(el, config.textLimit), config.textLimit),
         value: el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' ? redactInputValue(el) : null,
@@ -888,10 +889,21 @@ export function inPageProbe(config) {
   const collectInteractive = () => {
     let scopeRoot = null;
     if (typeof config.interactiveScope === 'string' && config.interactiveScope.trim()) {
+      const scopeSel = config.interactiveScope.trim();
       try {
-        scopeRoot = D.querySelector(config.interactiveScope.trim());
+        scopeRoot = D.querySelector(scopeSel);
       } catch {
         scopeRoot = null;
+      }
+      if (!scopeRoot) {
+        scopeRoot =
+          summaryElements.find((el) => {
+            try {
+              return typeof el.matches === 'function' && el.matches(scopeSel);
+            } catch {
+              return false;
+            }
+          }) || null;
       }
       if (!scopeRoot) {
         return { count: 0, items: [], truncated: false };
@@ -901,12 +913,19 @@ export function inPageProbe(config) {
     const interactiveSelector =
       'button,a[href],summary,input:not([type="hidden"]),select,textarea,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="switch"],[role="menuitem"],[tabindex]:not([tabindex="-1"]),[onclick]';
 
-    const pool = scopeRoot
-      ? summaryElements.filter((el) => scopeRoot.contains(el))
-      : summaryElements;
+    const isInScope = (el) => {
+      try {
+        if (typeof scopeRoot.contains === 'function' && scopeRoot.contains(el)) return true;
+      } catch {}
+      for (let cur = el, guard = 0; cur && guard < 200; cur = composedParent(cur), guard += 1) {
+        if (cur === scopeRoot) return true;
+      }
+      return false;
+    };
+    const pool = scopeRoot ? summaryElements.filter(isInScope) : summaryElements;
 
     const seen = new Set();
-    const items = [];
+    const matchedEls = [];
 
     for (const el of pool) {
       if (!el || el.nodeType !== 1 || seen.has(el)) continue;
@@ -943,7 +962,13 @@ export function inPageProbe(config) {
         visibleState(el, style, rect).rendered;
 
       if (!isVisible) continue;
+      matchedEls.push({ el, rect, style, width, height });
+    }
 
+    const matchedSet = new Set(matchedEls.map((entry) => entry.el));
+    const items = [];
+
+    for (const { el, rect, style, width, height } of matchedEls) {
       const refId = `@e${registry.nextId++}`;
       const rawNum = String(registry.nextId - 1);
       const strippedRef = refId.slice(1);
@@ -965,10 +990,15 @@ export function inPageProbe(config) {
       );
 
       let d = 0;
-      let p = el.parentElement;
-      while (p && d < 50) {
-        d++;
-        p = p.parentElement;
+      let interactiveDepth = 0;
+      let p = scopeRoot && el === scopeRoot ? null : composedParent(el);
+      let guard = 0;
+      while (p && guard < 200) {
+        if (d < 50 && p !== scopeRoot) d++;
+        if (matchedSet.has(p)) interactiveDepth++;
+        if (p === scopeRoot) break;
+        p = composedParent(p);
+        guard++;
       }
 
       items.push({
@@ -989,6 +1019,7 @@ export function inPageProbe(config) {
         href: el.getAttribute('href'),
         tabIndex: el.tabIndex,
         depth: d,
+        interactiveDepth,
         disabled:
           Boolean(el.disabled) ||
           el.getAttribute('aria-disabled') === 'true' ||
@@ -1098,7 +1129,6 @@ export function inPageProbe(config) {
       if (value) vars[name] = value.slice(0, 300);
     }
     return {
-      ...vars,
       count: Object.keys(vars).length,
       vars,
       truncated: names.size >= limit,
@@ -1311,6 +1341,10 @@ export function inPageProbe(config) {
         typeof Intl !== 'undefined' && Intl.DateTimeFormat
           ? Intl.DateTimeFormat().resolvedOptions().timeZone || null
           : null,
+      intlLocale:
+        typeof Intl !== 'undefined' && Intl.DateTimeFormat
+          ? Intl.DateTimeFormat().resolvedOptions().locale || null
+          : null,
     },
     media: collectMedia(),
   };
@@ -1424,7 +1458,26 @@ export function inPageProbe(config) {
   }
   const smallInputs = forms.items
     .filter((item) => {
-      if (!item.rendered || item.type === 'hidden') return false;
+      if (!item.rendered) return false;
+      const isTextEntry =
+        item.tag === 'textarea' ||
+        item.tag === 'select' ||
+        (item.tag === 'input' &&
+          [
+            'text',
+            'search',
+            'email',
+            'url',
+            'tel',
+            'password',
+            'number',
+            'date',
+            'datetime-local',
+            'month',
+            'time',
+            'week',
+          ].includes(item.type || 'text'));
+      if (!isTextEntry) return false;
       const size = Number.parseFloat(item.fontSize || '0');
       return Number.isFinite(size) && size > 0 && size < 16;
     })
@@ -1465,8 +1518,13 @@ export function inPageProbe(config) {
     matchCount: rootsInfo.matchCount,
     allMatches: Boolean(config.allMatches),
     stats,
-    trees: trees.length === 1 ? trees[0] : trees,
-    tree: trees.length === 1 ? trees[0] : trees,
+    tree: rootsInfo.selectorMatched
+      ? config.allMatches
+        ? trees
+        : (trees[0] ?? null)
+      : config.allMatches
+        ? []
+        : null,
     roots: trees.length > 1 ? trees.length : undefined,
     truncated: stats.truncated,
     warnings: Array.from(new Set(warnings)),

@@ -43,7 +43,7 @@ node agentsEye.mjs http://localhost:3000 --interactive-scope "#settings-modal" -
 node agentsEye.mjs http://localhost:3000 --interactive-scope "form#checkout-form" --temp
 ```
 
-When scoped, elements outside the specified container are excluded from ref allocation, keeping ref counts minimal and focused on the active task.
+When scoped, elements outside the specified container are excluded from ref allocation, keeping ref counts minimal and focused on the active task. Containers inside open Shadow DOM roots can also be matched as the scope root.
 
 ---
 
@@ -65,8 +65,8 @@ node agentsEye.mjs http://localhost:3000 --hover e2 --temp
 
 ### Element-Centric Scrolling
 `agentsEye` supports two scrolling modes:
-1. **Coordinate / Delta Scroll**: `--scroll X,Y` dispatches native CDP mouse wheel events (e.g. `--scroll 0,500`).
-2. **Element-Centric Scroll**: `--scroll @eN` (or `--scroll "<css-selector>"`) brings the target element smoothly into view using in-page `scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' })`:
+1. **Coordinate / Delta Scroll**: `--scroll X,Y` dispatches native CDP mouse wheel events (e.g. `--scroll 0,500`) against the hovered viewport/scroll container and falls back to `scrollBy({ behavior: 'instant' })` when headroom exists, reporting `status: 'skipped'` honestly if `overflow: hidden/clip` or boundary prevents scrolling.
+2. **Element-Centric Scroll**: `--scroll @eN` (or `--scroll "<css-selector>"`) brings the target element into view using in-page `scrollIntoView({ behavior: 'instant', block: 'center', inline: 'center' })`:
 
 ```bash
 # Scroll element @e5 into viewport center
@@ -99,7 +99,7 @@ The post-action wait requires at least one performed explicit action and a perfo
 
 Timeout uses `--timeout`, warns and continues inspection; invalid CSS or a context/CDP error also warns and stops the wait, not the inspection. `status: 'performed'` still means the input was performed, **not** that async work completed. Check `show <run-id> warnings` and the expected result; exit `0` is not proof of readiness. A pre-existing match returns immediately.
 
-After a wait attempt, the final action's `after` snapshot/diff and aggregate `afterSnapshot`/diff are refreshed before the final DOM probe. Earlier action snapshots retain their immediate post-action state. Saved `show`/`diff` and interactive `--delta` therefore use the settled final state, subject to existing collection limits; a timeout still reports the state actually observed.
+After a wait attempt, the final action's compact `after` metadata/diff and aggregate `afterSnapshot`/diff are refreshed before the final DOM probe. Earlier actions store compact metadata (`url`, `scroll`, `viewport`, `nodeCount`) and bounded diffs (`diff`), while full `nodes` snapshots remain once in aggregate `beforeSnapshot`/`afterSnapshot`. Saved `show`/`diff` and interactive `--delta` therefore use the settled final state, subject to existing collection limits; a timeout still reports the state actually observed.
 
 ---
 
@@ -158,7 +158,7 @@ node agentsEye.mjs show <run-id> interactive.items[15]
 ### 4. Compact Indented Text & Snapshot Deltas (`--compact`, `--delta`)
 For ultra-dense token consumption during interactive loops:
 ```bash
-# Format interactive elements as compact indented text (pruning non-interactive wrappers)
+# Format interactive elements as compact indented text (deriving nesting from interactive ancestry instead of deep wrappers)
 node agentsEye.mjs http://localhost:3000 --focus interactive --compact --format text --temp
 
 # Execute interaction and receive only the delta changes (or { kind: "unchanged" })
@@ -176,7 +176,7 @@ Automated agents must not trigger destructive state changes or unintended page n
 ### Inviolable Hard Blocks (Never Clicked)
 The following controls are strictly blocked from automated clicks:
 - **Navigation Links**: `<a href>` and elements with `role="link"` are never clicked to prevent unexpected navigation away from the inspection URL.
-- **Form Submissions**: `<button type="submit">`, `<input type="submit">`, and default buttons inside `<form>` elements are blocked to prevent submitting forms.
+- **Form Submissions**: `<button type="submit">`, `<input type="submit"|"image">`, buttons with `form="..."` or `formaction`, and untyped default `<button>` elements inside `<form>` are blocked to prevent submitting forms. Untyped `<button>` elements outside `<form>` (without `form`/`formaction`) are allowed unless blocked by the keyword filter or visibility/hit-test gates.
 - **Form Reset Controls**: Buttons with `type="reset"`.
 - **File Upload Inputs**: `<input type="file">`.
 - **Editable Controls**: Text fields, textareas, selects, and contenteditable elements.
@@ -193,7 +193,7 @@ This is a text heuristic, not a guarantee about an action's effects. Standalone 
 On controlled development servers, pass `--allow-destructive` to relax keyword filtering for labels like "Save" or "Submit". Even with this flag enabled, **hard structural blocks (navigation links and form submit buttons) remain permanently enforced**.
 
 ### Diagnosing Skipped Actions
-When an interaction is skipped, `interactions.actions` records the exact reason:
+When an interaction is skipped, `interactions.actions` records compact step status and the exact skip reason (`--full` returns full per-step diff arrays):
 ```bash
 node agentsEye.mjs show <run-id> interactions.actions
 ```

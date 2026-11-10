@@ -269,7 +269,7 @@ node agentsEye.mjs runs
 node agentsEye.mjs runs --format text
 ```
 
-`runs` defaults to JSON (use `--format text` or `--no-max-output` if many runs hit the default output limit). `show` and `diff` find new runs by exact ID across projects, including retained OS-temp sessions. Legacy `.agentsEye/runs/` reports remain where they were and are found from their original workspace; there is no migration or retrospective deletion. **Using `--temp` by itself does not delete reports when the command finishes.** It only relocates report artifacts, not browser profiles.
+`runs` defaults to uncapped JSON (use `--format text` for readable listings, adding `--no-max-output` if text output exceeds the default cap). `show` and `diff` find new runs by exact ID across projects, including retained OS-temp sessions. Legacy `.agentsEye/runs/` reports remain where they were and are found from their original workspace; there is no migration or retrospective deletion. **Using `--temp` by itself does not delete reports when the command finishes.** It only relocates report artifacts, not browser profiles.
 
 Keep reports until you finish reviewing the fix, then ask your assistant to delete only the inspections created for that task. To delete one yourself, copy the ID beside `Run:` in text output or `run.id` in JSON, and use it in place of `<run-id>`:
 

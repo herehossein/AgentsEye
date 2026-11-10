@@ -234,6 +234,20 @@ export function formatSummaryText(report: any): string {
   if (report.warnings?.length) {
     push('Warnings:');
     for (const w of report.warnings) push(`  - ${w}`);
+    if (
+      (typeof report.warningsCount === 'number' && report.warningsCount > report.warnings.length) ||
+      report.truncated?.warnings
+    ) {
+      const extra =
+        typeof report.warningsCount === 'number' && report.warningsCount > report.warnings.length
+          ? ` (+${report.warningsCount - report.warnings.length} more)`
+          : ' (truncated)';
+      push(
+        notice
+          ? `  ...${extra}; re-run or check console/issues for full warnings`
+          : `  ...${extra}; run show ${run.id || '<id>'} warnings`,
+      );
+    }
   }
 
   return `${lines.join('\n')}\n`;
@@ -282,8 +296,13 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
         const nameStr = item.name ? ` name="${item.name}"` : '';
         const idStr = item.id ? ` id="${item.id}"` : '';
         const labelStr = item.label ? ` label="${item.label}"` : '';
+        const typeStr = item.type
+          ? ` type="${item.type}"`
+          : item.tag === 'input'
+            ? ' type="text"'
+            : '';
         push(
-          `  Control: [${item.tag || 'input'}] type="${item.type || 'text'}"${nameStr}${idStr}${labelStr} required=${item.required ? 'yes' : 'no'}`,
+          `  Control: [${item.tag || 'input'}]${typeStr}${nameStr}${idStr}${labelStr} required=${item.required ? 'yes' : 'no'}`,
         );
       }
     }
@@ -301,7 +320,8 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
         stats.shadowRoots ?? 0
       }, iframes ${stats.iframes ?? 0}`,
     );
-    if (dom.trees) {
+    const domTrees = dom.trees ?? dom.tree;
+    if (domTrees) {
       push('DOM Outline:');
       const walk = (node: any, depth = 0) => {
         if (!node || depth > 4) return;
@@ -310,8 +330,8 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
         push(`${'  '.repeat(depth)}${tag}${id}`);
         for (const child of (node.children || []).slice(0, 8)) walk(child, depth + 1);
       };
-      if (Array.isArray(dom.trees)) dom.trees.forEach((t: any) => walk(t, 1));
-      else walk(dom.trees, 1);
+      if (Array.isArray(domTrees)) domTrees.forEach((t: any) => walk(t, 1));
+      else walk(domTrees, 1);
     }
   } else if (report.network !== undefined) {
     const net = report.network || {};
@@ -487,7 +507,8 @@ export function formatText(report: any, options: any = {}): string {
         `portrait=${page.media.portrait ? 'yes' : 'no'}`,
     );
   }
-  if (dom.trees) {
+  const domTrees = dom.trees ?? dom.tree;
+  if (domTrees || dom.stats) {
     push(
       `DOM: ${stats.elementNodes ?? 0} elements (visible ${stats.visibleElements ?? 0}, ` +
         `hidden ${stats.hiddenElements ?? 0}), depth ${stats.maxDepthReached ?? 0}, ` +
@@ -565,8 +586,9 @@ export function formatText(report: any, options: any = {}): string {
     }
   }
 
-  const tree = dom.trees;
-  if (tree && !Array.isArray(tree)) {
+  const treeRoots = dom.trees ?? dom.tree;
+  const rootList = Array.isArray(treeRoots) ? treeRoots : treeRoots ? [treeRoots] : [];
+  if (rootList.length) {
     push('DOM outline:');
     let emitted = 0;
     const maxOutline = 300;
@@ -601,7 +623,7 @@ export function formatText(report: any, options: any = {}): string {
         walkText(node.frameContent, depth + 2);
       }
     };
-    walkText(tree, 0);
+    for (const root of rootList) walkText(root, 0);
     if (emitted >= maxOutline) push('  … outline truncated');
   }
 
@@ -664,48 +686,147 @@ export function formatInteractiveTreeText(items: any[], options: FormatTreeOptio
     return '(no interactive elements)\n';
   }
 
-  const lines: string[] = [];
-
-  for (const item of items) {
-    const depth = Math.max(0, item.depth ?? item.indent ?? 0);
-    if (options.depth !== undefined && depth > options.depth) {
-      continue;
-    }
-
-    const indent = '  '.repeat(depth);
-    const role = item.role || item.tag || 'element';
-    const ref = item.ref ? `${item.ref} ` : '';
-
-    let name = item.accessibleName || item.name || '';
-    name = String(normalizeControlTokens(name))
+  const cleanField = (value: unknown): string =>
+    String(normalizeControlTokens(String(value ?? '')))
       .replace(/[\r\n\t]+/g, ' ')
       .replace(/\s{2,}/g, ' ')
       .trim();
+
+  const buildLine = (item: any, depth: number): string => {
+    const indent = '  '.repeat(depth);
+    const role = cleanField(item.role || item.tag || 'element') || 'element';
+    const ref = item.ref ? `${item.ref} ` : '';
+
+    const name = cleanField(item.accessibleName || item.name || '');
     const nameStr = name ? ` "${name.replace(/"/g, '\\"')}"` : '';
 
     const attrs: string[] = [];
-    if (item.type && item.tag === 'input') attrs.push(`type="${item.type}"`);
-    if (item.placeholder) attrs.push(`placeholder="${item.placeholder.replace(/"/g, '\\"')}"`);
+    if (item.type && item.tag === 'input') {
+      const cleanType = cleanField(item.type);
+      if (cleanType) attrs.push(`type="${cleanType.replace(/"/g, '\\"')}"`);
+    }
+    if (item.placeholder) {
+      const cleanPlaceholder = cleanField(item.placeholder);
+      if (cleanPlaceholder) attrs.push(`placeholder="${cleanPlaceholder.replace(/"/g, '\\"')}"`);
+    }
     if (item.level) attrs.push(`level=${item.level}`);
-    if (item.checked !== undefined && item.checked !== false) {
+    if (item.checked !== undefined && item.checked !== null && item.checked !== false) {
       attrs.push(item.checked === 'mixed' ? 'checked="mixed"' : 'checked');
     }
-    if (item.expanded !== undefined) attrs.push(`expanded=${item.expanded}`);
+    if (item.expanded !== undefined && item.expanded !== null) {
+      attrs.push(`expanded=${item.expanded}`);
+    }
     if (item.selected) attrs.push('selected');
     if (item.disabled) attrs.push('disabled');
     if (item.required) attrs.push('required');
-    if (options.urls && item.url) attrs.push(`url="${item.url}"`);
+    const itemUrl = item.url ?? item.href;
+    if (options.urls && itemUrl) {
+      const cleanUrl = cleanField(itemUrl);
+      if (cleanUrl) attrs.push(`url="${cleanUrl.replace(/"/g, '\\"')}"`);
+    }
     if (item.ref) attrs.push(`ref=${item.ref}`);
 
     const attrStr = attrs.length > 0 ? ` [${attrs.join(', ')}]` : '';
-    lines.push(`${indent}${ref}[${role}]${nameStr}${attrStr}`);
+    return `${indent}${ref}[${role}]${nameStr}${attrStr}`;
+  };
+
+  if (!options.compact) {
+    const lines: string[] = [];
+    let omittedCount = 0;
+    for (const item of items) {
+      const depth = Math.max(0, item.depth ?? item.indent ?? 0);
+      if (options.depth !== undefined && depth > options.depth) {
+        omittedCount += 1;
+        continue;
+      }
+      lines.push(buildLine(item, depth));
+    }
+    if (lines.length === 0) {
+      return omittedCount > 0
+        ? `... ${omittedCount} deeper interactive item(s) omitted by --depth (omit --depth to expand)\n`
+        : '(no interactive elements)\n';
+    }
+    if (omittedCount > 0) {
+      lines.push(
+        `... ${omittedCount} deeper interactive item(s) omitted by --depth (omit --depth to expand)`,
+      );
+    }
+    return `${lines.join('\n')}\n`;
   }
 
-  const rawTree = lines.join('\n');
-  if (options.compact) {
-    return compactInteractiveTree(rawTree);
+  const hasInteractiveDepth = items.some((i) => typeof i?.interactiveDepth === 'number');
+  if (hasInteractiveDepth) {
+    const lines: string[] = [];
+    let omittedCount = 0;
+    for (const item of items) {
+      const depth = Math.max(0, item.interactiveDepth ?? 0);
+      if (options.depth !== undefined && depth > options.depth) {
+        omittedCount += 1;
+        continue;
+      }
+      lines.push(buildLine(item, depth));
+    }
+    if (lines.length === 0) {
+      return omittedCount > 0
+        ? `... ${omittedCount} deeper interactive item(s) omitted by --depth (omit --depth to expand)\n`
+        : '(no interactive elements)\n';
+    }
+    if (omittedCount > 0) {
+      lines.push(
+        `... ${omittedCount} deeper interactive item(s) omitted by --depth (omit --depth to expand)`,
+      );
+    }
+    return `${lines.join('\n')}\n`;
   }
-  return `${rawTree}\n`;
+
+  const allLines = items.map((item) => {
+    const depth = Math.max(0, item.depth ?? item.indent ?? 0);
+    return buildLine(item, depth);
+  });
+  const compacted = compactInteractiveTree(allLines.join('\n'));
+  if (compacted === '(no interactive elements)\n') {
+    return compacted;
+  }
+
+  const keptLines = compacted.split('\n').filter((l) => l.length > 0);
+  const indentStack: number[] = [];
+  let finalLines: string[] = [];
+  let omittedCount = 0;
+
+  for (const line of keptLines) {
+    const trimmed = line.trimStart();
+    const origIndent = Math.floor((line.length - trimmed.length) / 2);
+    while (indentStack.length > 0 && indentStack[indentStack.length - 1] >= origIndent) {
+      indentStack.pop();
+    }
+    indentStack.push(origIndent);
+    const compactDepth = indentStack.length - 1;
+    if (options.depth !== undefined && compactDepth > options.depth) {
+      omittedCount += 1;
+      continue;
+    }
+    finalLines.push(`${'  '.repeat(compactDepth)}${trimmed}`);
+  }
+
+  if (options.depth !== undefined && omittedCount > 0 && finalLines.length > 0) {
+    const prunedAfterDepth = compactInteractiveTree(finalLines.join('\n'));
+    finalLines =
+      prunedAfterDepth === '(no interactive elements)\n'
+        ? []
+        : prunedAfterDepth.split('\n').filter((l) => l.length > 0);
+  }
+
+  if (finalLines.length === 0) {
+    return omittedCount > 0
+      ? `... ${omittedCount} deeper interactive item(s) omitted by --depth (omit --depth to expand)\n`
+      : '(no interactive elements)\n';
+  }
+  if (omittedCount > 0) {
+    finalLines.push(
+      `... ${omittedCount} deeper interactive item(s) omitted by --depth (omit --depth to expand)`,
+    );
+  }
+  return `${finalLines.join('\n')}\n`;
 }
 
 export function compactInteractiveTree(tree: string): string {

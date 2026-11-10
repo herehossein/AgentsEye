@@ -30,6 +30,26 @@ export async function cleanupDomRefs(cdp: CdpClient, evaluationOptions: any = {}
   } catch {}
 }
 
+const DIFF_ARRAY_LIMIT = 50;
+
+function compactActionSnapshot(snapshot: any): any {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  return {
+    ...(snapshot.documentToken !== undefined ? { documentToken: snapshot.documentToken } : {}),
+    ...(snapshot.navigationToken !== undefined
+      ? { navigationToken: snapshot.navigationToken }
+      : {}),
+    ...(snapshot.url !== undefined ? { url: snapshot.url } : {}),
+    ...(snapshot.scroll !== undefined ? { scroll: snapshot.scroll } : {}),
+    ...(snapshot.scrollContainer !== undefined
+      ? { scrollContainer: snapshot.scrollContainer }
+      : {}),
+    ...(snapshot.viewport !== undefined ? { viewport: snapshot.viewport } : {}),
+    nodeCount: Array.isArray(snapshot.nodes) ? snapshot.nodes.length : (snapshot.nodeCount ?? 0),
+    truncated: Boolean(snapshot.truncated),
+  };
+}
+
 export function diffInteractionSnapshots(before: any, after: any): any {
   if (!before || !after) return null;
   const previous = new Map((before.nodes || []).map((node: any) => [node.id, node]));
@@ -109,8 +129,18 @@ export function diffInteractionSnapshots(before: any, after: any): any {
     before.documentToken !== after.documentToken ||
     before.navigationToken !== after.navigationToken ||
     urlChanged;
-  const scrollChanged =
-    before.scroll?.x !== after.scroll?.x || before.scroll?.y !== after.scroll?.y;
+  const windowScrollChanged =
+    (before.scroll?.x ?? null) !== (after.scroll?.x ?? null) ||
+    (before.scroll?.y ?? null) !== (after.scroll?.y ?? null);
+  const sameContainer =
+    Boolean(before.scrollContainer?.selector) &&
+    before.scrollContainer.selector === after.scrollContainer?.selector;
+  const containerScrollChanged = Boolean(
+    sameContainer &&
+    (before.scrollContainer.x !== after.scrollContainer.x ||
+      before.scrollContainer.y !== after.scrollContainer.y),
+  );
+  const scrollChanged = windowScrollChanged || containerScrollChanged;
 
   const summary = {
     added: added.length,
@@ -123,12 +153,17 @@ export function diffInteractionSnapshots(before: any, after: any): any {
     newErrors: newErrors.length,
     consoleEvents: consoleEvents.length,
   };
+  const capped =
+    added.length > DIFF_ARRAY_LIMIT ||
+    removed.length > DIFF_ARRAY_LIMIT ||
+    layoutChanged.length > DIFF_ARRAY_LIMIT ||
+    stateChanged.length > DIFF_ARRAY_LIMIT;
   return {
     summary,
-    added,
-    removed,
-    layoutChanged,
-    stateChanged,
+    added: added.slice(0, DIFF_ARRAY_LIMIT),
+    removed: removed.slice(0, DIFF_ARRAY_LIMIT),
+    layoutChanged: layoutChanged.slice(0, DIFF_ARRAY_LIMIT),
+    stateChanged: stateChanged.slice(0, DIFF_ARRAY_LIMIT),
     navigationChanged,
     scrollChanged,
     urlChanged,
@@ -136,7 +171,7 @@ export function diffInteractionSnapshots(before: any, after: any): any {
     consoleEvents,
     newErrors,
     newWarnings: consoleWarnings,
-    truncated: Boolean(before.truncated || after.truncated),
+    truncated: Boolean(before.truncated || after.truncated || capped),
   };
 }
 
@@ -237,6 +272,20 @@ export async function performInteractions(
     snapshot.navigationToken === baseline.navigationToken;
   let stop = false;
   let inputSent = false;
+  const actionBeforeSnapshots = new WeakMap<any, any>();
+  const flushFrames = () =>
+    evaluate(
+      cdp,
+      `new Promise((resolve) => {
+        let done = false;
+        const finish = () => { if (!done) { done = true; resolve(true); } };
+        setTimeout(finish, 250);
+        if (typeof requestAnimationFrame !== 'function') { setTimeout(finish, 80); return; }
+        requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(finish, 80)));
+      })`,
+      evaluationOptions,
+      { timeoutMs: 2_000, awaitPromise: true },
+    ).catch(() => {});
   const run = async (action: any, automatic = false, candidate: any = null) => {
     const record: any = {
       type: action.type,
@@ -245,14 +294,14 @@ export async function performInteractions(
       status: 'skipped',
       reason: null,
       target: null,
-      before: telemetry.afterSnapshot,
       after: null,
       diff: null,
     };
+    actionBeforeSnapshots.set(record, telemetry.afterSnapshot);
     telemetry.actions.push(record);
     try {
       const live = await probe({ op: 'snapshot' });
-      record.before = live;
+      actionBeforeSnapshots.set(record, live);
       if (!sameDocument(live)) {
         stop = true;
         record.reason = 'Document or URL changed; remaining interactions stopped';
@@ -338,13 +387,65 @@ export async function performInteractions(
           }
           options.signal?.throwIfAborted();
           inputSent = true;
+          const cx =
+            live.viewport?.visualCenterX ??
+            Math.max(0, Math.floor(((live.viewport?.width ?? 800) - 1) / 2));
+          const cy =
+            live.viewport?.visualCenterY ??
+            Math.max(0, Math.floor(((live.viewport?.height ?? 600) - 1) / 2));
+          const vvScale =
+            typeof live.viewport?.scale === 'number' && live.viewport.scale > 0
+              ? live.viewport.scale
+              : 1;
+          await cdp.send('Input.dispatchMouseEvent', {
+            type: 'mouseMoved',
+            x: cx,
+            y: cy,
+            button: 'none',
+          });
           await cdp.send('Input.dispatchMouseEvent', {
             type: 'mouseWheel',
-            x: Math.max(0, (live.viewport.width - 1) / 2),
-            y: Math.max(0, (live.viewport.height - 1) / 2),
-            deltaX,
-            deltaY,
+            x: cx,
+            y: cy,
+            deltaX: deltaX * vvScale,
+            deltaY: deltaY * vvScale,
           });
+          await flushFrames();
+          if (deltaX !== 0 || deltaY !== 0) {
+            const afterWheel = await probe({ op: 'snapshot' });
+            const windowMoved =
+              (afterWheel.scroll?.x ?? 0) !== (live.scroll?.x ?? 0) ||
+              (afterWheel.scroll?.y ?? 0) !== (live.scroll?.y ?? 0);
+            const sameContainer =
+              Boolean(live.scrollContainer?.selector) &&
+              live.scrollContainer.selector === afterWheel.scrollContainer?.selector;
+            const containerMoved = Boolean(
+              sameContainer &&
+              ((afterWheel.scrollContainer?.x ?? 0) !== (live.scrollContainer?.x ?? 0) ||
+                (afterWheel.scrollContainer?.y ?? 0) !== (live.scrollContainer?.y ?? 0)),
+            );
+            if (!windowMoved && !containerMoved) {
+              const fb = await probe({ op: 'scrollBy', deltaX, deltaY });
+              if (!sameDocument(fb)) {
+                stop = true;
+                record.reason = 'Document changed';
+                return;
+              }
+              if (fb?.blockedByOverflow) {
+                record.reason = fb.reason || 'Scrolling is blocked by overflow: hidden/clip';
+                return;
+              }
+              if (fb?.atBoundary) {
+                record.reason = fb.reason || 'Already at scroll boundary or no scrollable overflow';
+                telemetry.warnings.push(`Scroll (${deltaX},${deltaY}) skipped: ${record.reason}`);
+                return;
+              }
+              if (fb?.status === 'applied') {
+                if (fb.target) record.target = { selector: fb.target };
+                await flushFrames();
+              }
+            }
+          }
         } else {
           options.signal?.throwIfAborted();
           const scrollRes = await probe({
@@ -362,6 +463,7 @@ export async function performInteractions(
           }
           record.target = scrollRes.target || null;
           inputSent = true;
+          await flushFrames();
         }
       } else if (action.type === 'key') {
         const definition = interactionKeyDefinition(action.value);
@@ -400,7 +502,9 @@ export async function performInteractions(
         return;
       }
       record.status = 'performed';
-      await sleep(150, options.signal);
+      if (action.type !== 'scroll') {
+        await sleep(150, options.signal);
+      }
     } catch (error: any) {
       record.status = 'failed';
       record.reason = error.message;
@@ -409,10 +513,14 @@ export async function performInteractions(
       if (options.signal?.aborted) throw error;
     } finally {
       try {
-        record.after = await probe({ op: 'snapshot' });
-        record.diff = diffInteractionSnapshots(record.before, record.after);
-        telemetry.afterSnapshot = record.after;
-        if (!sameDocument(record.after)) {
+        const afterFull = await probe({ op: 'snapshot' });
+        record.after = compactActionSnapshot(afterFull);
+        record.diff = diffInteractionSnapshots(
+          actionBeforeSnapshots.get(record) ?? telemetry.afterSnapshot,
+          afterFull,
+        );
+        telemetry.afterSnapshot = afterFull;
+        if (!sameDocument(afterFull)) {
           stop = true;
           telemetry.warnings.push(
             'Interaction changed the document or URL; remaining inputs were stopped.',
@@ -496,10 +604,14 @@ export async function performInteractions(
         waitWarning = `--wait-after stopped: ${error.message}`;
       }
       try {
-        lastAction.after = await probe({ op: 'snapshot' });
-        lastAction.diff = diffInteractionSnapshots(lastAction.before, lastAction.after);
-        telemetry.afterSnapshot = lastAction.after;
-        if (!sameDocument(lastAction.after)) {
+        const afterFull = await probe({ op: 'snapshot' });
+        lastAction.after = compactActionSnapshot(afterFull);
+        lastAction.diff = diffInteractionSnapshots(
+          actionBeforeSnapshots.get(lastAction) ?? telemetry.beforeSnapshot,
+          afterFull,
+        );
+        telemetry.afterSnapshot = afterFull;
+        if (!sameDocument(afterFull)) {
           stop = true;
           // Navigation can race the final negative selector poll at the deadline.
           waitWarning = '--wait-after stopped: Document or URL changed';

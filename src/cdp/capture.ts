@@ -1,11 +1,13 @@
-import { UsageError, InspectorError } from '../errors/errors.js';
+import { InspectorError } from '../errors/errors.js';
 import { shortText, safeJsonStringify, sleep } from '../utils/helpers.js';
 import {
   validateTargetUrl,
   isPrivateHost,
   validateResolvedTargetUrl,
+  validateCustomHeaders,
+  matchesBlockedUrlPattern,
 } from '../security/url-guard.js';
-import { redactString, serializeRemoteObject } from '../security/redaction.js';
+import { redactString, redactUrl, serializeRemoteObject } from '../security/redaction.js';
 import { CdpClient, evaluate } from './client.js';
 
 export interface CaptureState {
@@ -184,12 +186,23 @@ export function attachCaptureHandlers(cdp: CdpClient, options: any): CaptureStat
   if (options.console) {
     listen('Runtime.consoleAPICalled', (params: any) => {
       const type = params.type || 'log';
+      const isErrorType = type === 'error' || type === 'assert';
       state.console.counts[type] = (state.console.counts[type] || 0) + 1;
       if (type === 'warning') state.console.counts.warn = (state.console.counts.warn || 0) + 1;
       if (type === 'warn') state.console.counts.warning = (state.console.counts.warning || 0) + 1;
       if (state.console.entries.length >= options.maxConsole) {
         state.console.truncated = true;
-        return;
+        if (!isErrorType) return;
+        let dropIndex = state.console.entries.findIndex(
+          (entry: any) => !['error', 'assert', 'warn', 'warning'].includes(entry.type),
+        );
+        if (dropIndex === -1) {
+          dropIndex = state.console.entries.findIndex(
+            (entry: any) => !['error', 'assert'].includes(entry.type),
+          );
+        }
+        if (dropIndex === -1) return;
+        state.console.entries.splice(dropIndex, 1);
       }
       const args = (params.args || []).map((arg: any) =>
         serializeRemoteObject(arg, options.redact),
@@ -279,13 +292,20 @@ export async function installRequestGuard(
   const origin = targetParsed.origin;
   const isInitialTargetPrivate = isPrivateHost(targetParsed.hostname);
   const validatedOrigins = new Map<string, Promise<void>>();
+  const pending = new Set<Promise<void>>();
+  let disposePromise: Promise<void> | undefined;
+  let fetchDisabled = false;
+  const disposeController = new AbortController();
+  const guardSignal = options.signal
+    ? AbortSignal.any([options.signal, disposeController.signal])
+    : disposeController.signal;
   const validateCachedOrigin = (targetUrl: URL): Promise<void> => {
     const originKey = targetUrl.origin;
     let promise = validatedOrigins.get(originKey);
     if (!promise) {
       promise = validateResolvedTargetUrl(targetUrl.toString(), {
         timeoutMs: options.timeoutMs,
-        signal: options.signal,
+        signal: guardSignal,
       })
         .then(() => {})
         .catch((err) => {
@@ -296,18 +316,15 @@ export async function installRequestGuard(
     }
     return promise;
   };
+  validateCustomHeaders(customHeaders);
   const customNames = new Set(customHeaders.map((header: any) => header.name.toLowerCase()));
-  if (customNames.has('host') || customNames.has(':authority')) {
-    throw new UsageError('--header may not override routing headers');
-  }
-  const pending = new Set<Promise<void>>();
-  let disposePromise: Promise<void> | undefined;
   const failRequest = async (requestId: string) => {
+    if (fetchDisabled) return;
     try {
       await cdp.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
     } catch {
       // An unresolved pause must not be resumed with potentially leaked headers.
-      cdp.close();
+      if (!fetchDisabled) cdp.close();
     }
   };
   const handle = async (params: any) => {
@@ -316,6 +333,22 @@ export async function installRequestGuard(
       let url: URL;
       try {
         url = new URL(params.request?.url);
+      } catch {
+        await failRequest(requestId);
+        return;
+      }
+      if (
+        blocks.length > 0 &&
+        params.resourceType === 'Document' &&
+        blocks.some((pattern: string) => matchesBlockedUrlPattern(url.toString(), pattern))
+      ) {
+        warnings.push(
+          `Blocked document navigation matching --block pattern: ${redactUrl(url.toString())}`,
+        );
+        await failRequest(requestId);
+        return;
+      }
+      try {
         if (url.protocol === 'http:' || url.protocol === 'https:') {
           await validateCachedOrigin(url);
           if (!isInitialTargetPrivate && isPrivateHost(url.hostname)) {
@@ -328,6 +361,10 @@ export async function installRequestGuard(
           return;
         }
       } catch {
+        await failRequest(requestId);
+        return;
+      }
+      if (disposePromise) {
         await failRequest(requestId);
         return;
       }
@@ -353,19 +390,28 @@ export async function installRequestGuard(
     }
   };
   const off = cdp.on('Fetch.requestPaused', (params: any) => {
-    const task = handle(params);
+    const task = disposePromise ? failRequest(params.requestId) : handle(params);
     pending.add(task);
     task.finally(() => pending.delete(task)).catch(() => {});
   });
   const dispose = () => {
     disposePromise ??= (async () => {
+      disposeController.abort(new InspectorError('Request guard disposed', 'GUARD_DISPOSED'));
+      let timer: NodeJS.Timeout | undefined;
       // Keep the handler active until disabling releases any final pauses.
       try {
-        await Promise.allSettled([...pending]);
+        await Promise.race([
+          Promise.allSettled([...pending]),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 500);
+          }),
+        ]);
         await cdp.send('Fetch.disable');
+        fetchDisabled = true;
       } catch {
         cdp.close();
       } finally {
+        if (timer) clearTimeout(timer);
         off();
         if (requestGuards.get(cdp) === dispose) requestGuards.delete(cdp);
       }
@@ -402,10 +448,16 @@ export async function installRequestGuard(
   }
 }
 
+export interface PreparePageEmulationState {
+  timezoneApplied: boolean;
+  localeApplied: boolean;
+}
+
 export async function preparePage(
   cdp: CdpClient,
   options: any,
   warnings: string[],
+  emulationOut?: PreparePageEmulationState,
 ): Promise<() => Promise<void>> {
   await validateResolvedTargetUrl(options.url, {
     timeoutMs: options.timeoutMs,
@@ -413,12 +465,14 @@ export async function preparePage(
   });
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
-  if (options.actions?.length || options.explore) {
+  if (options.screenshot || options.matrix || options.actions?.length || options.explore) {
     try {
-      // Native inputs need page focus, not activation of a user's browser tab.
+      // Native inputs and compositor captures need page focus, not activation of a user's browser tab.
       await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     } catch {
-      warnings.push('Background-tab focus emulation unavailable; native inputs may fail');
+      warnings.push(
+        'Background-tab focus emulation unavailable; native inputs or captures may fail',
+      );
     }
   }
   // Network.enable is observational and needed for idle/status even when the
@@ -439,6 +493,9 @@ export async function preparePage(
   }
 
   try {
+    if (options.matrix) {
+      await cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
+    }
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: options.viewport.width,
       height: options.viewport.height,
@@ -450,15 +507,14 @@ export async function preparePage(
   } catch (error: any) {
     warnings.push(`Viewport emulation failed: ${error.message}`);
   }
-  if (options.touch || options.viewport.mobile) {
-    try {
-      await cdp.send('Emulation.setTouchEmulationEnabled', {
-        enabled: true,
-        maxTouchPoints: 5,
-      });
-    } catch {
-      warnings.push('Touch emulation unavailable');
-    }
+  const touchEnabled = Boolean(options.touch || options.viewport.mobile);
+  try {
+    await cdp.send('Emulation.setTouchEmulationEnabled', {
+      enabled: touchEnabled,
+      ...(touchEnabled ? { maxTouchPoints: 5 } : {}),
+    });
+  } catch {
+    if (touchEnabled) warnings.push('Touch emulation unavailable');
   }
   if (options.userAgent) {
     try {
@@ -488,12 +544,15 @@ export async function preparePage(
     options.browserMode === 'personal' ||
     options.browserMode === 'managed',
   );
+  let timezoneApplied = false;
+  let localeApplied = false;
   if (options.timezone) {
     if (isShared) {
       warnings.push(`Timezone override skipped in shared browser mode: ${options.timezone}`);
     } else {
       try {
         await cdp.send('Emulation.setTimezoneOverride', { timezoneId: options.timezone });
+        timezoneApplied = true;
       } catch {
         warnings.push(`Timezone override failed: ${options.timezone}`);
       }
@@ -505,10 +564,15 @@ export async function preparePage(
     } else {
       try {
         await cdp.send('Emulation.setLocaleOverride', { locale: options.locale });
+        localeApplied = true;
       } catch {
         warnings.push(`Locale override failed: ${options.locale}`);
       }
     }
+  }
+  if (emulationOut) {
+    emulationOut.timezoneApplied = timezoneApplied;
+    emulationOut.localeApplied = localeApplied;
   }
   if (options.disableCache) {
     try {

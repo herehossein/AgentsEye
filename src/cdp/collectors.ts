@@ -241,6 +241,14 @@ export async function takeScreenshot(
 ): Promise<any[]> {
   options.signal?.throwIfAborted();
   if (!options.screenshot) return [];
+  // Flush two animation frames so layout and compositor surfaces settle after resize/emulation.
+  await evaluate(
+    cdp,
+    'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+    options,
+    { timeoutMs: 2_000 },
+  ).catch(() => {});
+
   const format = options.screenshotFormat;
   const quality =
     format === 'png' ? undefined : Math.max(0, Math.min(100, options.screenshotQuality));
@@ -272,16 +280,29 @@ export async function takeScreenshot(
   }
 
   let result: any;
-  try {
-    result = await cdp.send('Page.captureScreenshot', params, {
-      timeoutMs: Math.max(options.timeoutMs, 30_000),
-    });
-  } catch (error: any) {
-    warnings.push(`Screenshot failed: ${error.message}`);
-    return [];
+  let lastCaptureError: any;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    options.signal?.throwIfAborted();
+    try {
+      result = await cdp.send('Page.captureScreenshot', params, {
+        timeoutMs: Math.max(options.timeoutMs, 30_000),
+      });
+      if (result?.data) break;
+      lastCaptureError = new Error('Screenshot returned no data');
+    } catch (error: any) {
+      lastCaptureError = error;
+    }
+    if (attempt === 0) {
+      await evaluate(
+        cdp,
+        'new Promise((resolve) => setTimeout(() => requestAnimationFrame(() => resolve()), 100))',
+        options,
+        { timeoutMs: 2_000 },
+      ).catch(() => {});
+    }
   }
   if (!result?.data) {
-    warnings.push('Screenshot returned no data');
+    warnings.push(`Screenshot failed: ${lastCaptureError?.message || 'no data returned'}`);
     return [];
   }
 

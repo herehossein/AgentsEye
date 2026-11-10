@@ -256,6 +256,75 @@ export function validateCdpEndpoint(raw: unknown, allowRemote?: boolean): URL {
   return parsed;
 }
 
+export const DISALLOWED_ROUTING_HEADERS = new Set(['host', ':authority']);
+export const DISALLOWED_HOP_BY_HOP_HEADERS = new Set([
+  'content-length',
+  'transfer-encoding',
+  'connection',
+  'keep-alive',
+  'proxy-connection',
+  'upgrade',
+  'te',
+  'trailer',
+]);
+
+export function validateCustomHeader(header: { name?: unknown; value?: unknown }): void {
+  const rawName = String(header?.name ?? '');
+  if (/[\r\n\0]/.test(rawName)) {
+    throw new UsageError('Header values may not contain CR/LF or null bytes');
+  }
+  const name = rawName.trim();
+  if (!name) {
+    throw new UsageError('Invalid header name: ');
+  }
+  const lower = name.toLowerCase();
+  if (DISALLOWED_ROUTING_HEADERS.has(lower) || lower.startsWith(':')) {
+    throw new UsageError('--header may not override routing headers');
+  }
+  if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(name)) {
+    throw new UsageError(`Invalid header name: ${name}`);
+  }
+  if (DISALLOWED_HOP_BY_HOP_HEADERS.has(lower)) {
+    throw new UsageError(`--header may not override hop-by-hop or framing header "${name}"`);
+  }
+  const value = String(header?.value ?? '');
+  if (/[\r\n]/.test(value)) {
+    throw new UsageError('Header values may not contain CR/LF');
+  }
+  if (value.includes('\0')) {
+    throw new UsageError('Header values may not contain null bytes');
+  }
+  if (/[\x00-\x08\x0a-\x1f\x7f]/.test(value)) {
+    throw new UsageError('Header values may not contain control characters');
+  }
+  if (/[^\x00-\xff]/.test(value)) {
+    throw new UsageError('Header values must use valid ISO-8859-1 characters');
+  }
+}
+
+export function validateCustomHeaders(headers: unknown): void {
+  if (!Array.isArray(headers)) return;
+  for (const header of headers) {
+    validateCustomHeader(header ?? {});
+  }
+}
+
+export function matchesBlockedUrlPattern(url: unknown, pattern: unknown): boolean {
+  const target = String(url ?? '');
+  const rawPattern = String(pattern ?? '');
+  if (!rawPattern) return false;
+  if (rawPattern === '*') return true;
+  const parts = rawPattern.split('*').filter((part) => part.length > 0);
+  if (!parts.length) return true;
+  let cursor = 0;
+  for (const part of parts) {
+    const found = target.indexOf(part, cursor);
+    if (found === -1) return false;
+    cursor = found + part.length;
+  }
+  return true;
+}
+
 export function validateBrowserArg(arg: unknown): void {
   if (typeof arg !== 'string' || !/^--[a-z0-9][a-z0-9-]*(?:=[^\0\r\n]*)?$/i.test(arg)) {
     throw new UsageError('Browser arguments must be single --switch or --switch=value strings');

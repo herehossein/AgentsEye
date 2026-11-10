@@ -299,14 +299,17 @@ export async function evaluate(
   cdp: CdpClient,
   expression: string,
   options: { timeoutMs: number },
-  { timeoutMs = options.timeoutMs } = {},
+  {
+    timeoutMs = options.timeoutMs,
+    awaitPromise = false,
+  }: { timeoutMs?: number; awaitPromise?: boolean } = {},
 ): Promise<any> {
   const result = await cdp.send(
     'Runtime.evaluate',
     {
       expression,
       returnByValue: true,
-      awaitPromise: false,
+      awaitPromise,
       userGesture: false,
       includeCommandLineAPI: false,
     },

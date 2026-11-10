@@ -14,27 +14,9 @@ Download the skill ZIP from [GitHub Releases](https://github.com/herehossein/age
 
 Requires **Node.js 22+** and installed Chrome, Edge, Brave or Chromium (or browser-level `--cdp`); no runtime npm packages. App must be reachable over HTTP(S). Run examples from the installed folder containing `agentsEye.mjs`, or its absolute path. Replace URL, selector, ref and ID placeholders.
 
----
-
-## 1. When to Use & When NOT to Use This Skill
-
-### When to Use (Triggers & Contexts)
-Activate for:
-
-- **Regression review** after frontend edits: compare matched before/after runs and verify the original defect.
-- **Blank pages, runtime crashes, reported hydration errors** despite a successful build.
-- **State/lifecycle races** requiring tagged runtime logs rather than more static inspection.
-- **Failed or slow network/API requests**, loading problems, and header-authenticated routes.
-- **Invisible/misplaced UI or broken toggles**: inspect CSS, bounds, visibility reasons, and supported interactions.
-- **Mobile overflow, scroll traps, CLS, dark-theme contrast, localization**: inspect responsive output without treating intentional motion as a bug.
-
-### When NOT to Use This Skill
-- Backend, CLI, database or algorithmic tasks without a web frontend.
-- Static file inspection when reading local code is sufficient.
-- Broad web crawling or scraping across untrusted third-party domains.
-- Full end-to-end form filling/submission, framework-state introspection, pixel-diff testing, or Safari/Firefox/physical-device validation.
-
----
+## 1. When to Use
+- **Use for**: frontend regression review (matched before/after runs + original defect), blank pages, JS/hydration crashes, lifecycle races needing tagged runtime logs, failed/slow APIs, header-auth routes, invisible UI, broken toggles, mobile overflow, scroll traps, CLS (never blaming intentional motion), contrast, and localization layout.
+- **Do NOT use for**: backend/CLI/DB tasks, problems solved by reading static code, untrusted third-party crawling, full form filling, framework-state introspection, pixel-diff testing, or non-Chromium browsers.
 
 ## 2. Golden Rules
 
@@ -75,7 +57,7 @@ Token Budgeting & Security:
 ### 3. Deep DOM, CSS & Accessibility
 - `deepQuery` traverses open Shadow DOM and same-origin `<iframe>` documents.
 - Closed roots and cross-origin frame documents are not traversed. `--a11y` enables `show <id> a11y` roles/names/states, not a full WCAG audit. `show <id> cssVars` reads root design tokens; `--no-css-vars` omits collection.
-- `--selector "<css>"` inspects first match (pass `--all-matches` for all).
+- `--selector "<css>"` inspects first match (`dom.matchCount` total; `--all-matches` returns array + `dom.roots` when >1); use `--max-depth` or `--focus dom` on large subtrees.
 - `compactStyles` omits defaults; `--style-props` retains exact named computed values:
   ```bash
   node agentsEye.mjs http://localhost:3000 --selector "#modal" --style-props "display,position,z-index" --temp
@@ -93,8 +75,8 @@ Token Budgeting & Security:
 
 ### 5. Interaction Gates & Results
 - Destructive English/Persian labels are skipped by default. `--allow-destructive` relaxes only the keyword filter, not structural/actionability gates; use only for authorized actions on test apps.
-- Navigation links, submit/reset, file/editable, disabled and invisible/obstructed controls remain blocked. `--explore` tries disclosure toggles, not arbitrary buttons or a complete user journey; no form filling.
-- Query `show <id> interactions.actions` for status/skip reasons. A skipped action is not a passed test; an executed action still needs its expected resulting state checked.
+- Navigation links, submit/reset inputs, form-owned/`form`/`formaction` buttons (untyped `<button>` outside `<form>` is allowed), file/editable, disabled and invisible/obstructed controls remain blocked. `--explore` tries disclosure toggles, not arbitrary buttons or form filling.
+- Query `show <id> interactions.actions` for compact step summaries (add `--full` for diff arrays). A skipped action is not a passed test; an executed action still needs its expected resulting state checked.
 
 ### 6. Running Browser & Authentication
 - Default: supported personal `DevToolsActivePort` → authorized strict loopback browser WebSocket (Chrome 144+: enable `chrome://inspect/#remote-debugging`, approve native prompt; Edge: native opt-in). Closed/unconfigured personal browsers are not forcibly launched; fallback is a persistent managed profile with independent logins.
@@ -111,7 +93,7 @@ Token Budgeting & Security:
   ```bash
   node agentsEye.mjs show <run-id> console --console-filter "/\[AUTH\]|hydration/i" --console-level error,warn
   ```
-- Emulate viewport (`375x667` default, `--viewport xl`, `--viewports sm,lg,xl`), theme (`--color-scheme dark`), motion (`--reduced-motion reduce`), and DPR (`--dpr 2`). Time/locale (`--timezone Asia/Tehran --locale fa-IR`) require isolated `--private` or `--cdp` mode (skipped in shared personal/managed modes). Locale does not translate the app, change `Accept-Language`, or force RTL.
+- Emulate viewport (`375x667` default, `--viewport desktop|tablet|sm|md|lg|xl|2xl`, `--viewports sm,lg,xl`), theme (`--color-scheme dark`), motion (`--reduced-motion reduce`), and DPR (`--dpr 2`). Time/locale (`--timezone Asia/Tehran --locale fa-IR`) require isolated `--private` or `--cdp` mode (skipped in shared personal/managed modes with `environment.timezone`/`locale` set to `null`). Locale does not translate the app, change `Accept-Language`, or force RTL.
 - **Responsive Series**: Non-private `--matrix` keeps viewport reports/screenshots in `matrix.snapshots`; inspect separately. `diff` compares the primary snapshot, not every breakpoint.
 - Retained inspections save screenshots; private checks do not. `--screenshot <path>` exports one (`--full-page` for document height), refusing overwrite. Screenshots are unredacted; inspect locally before sharing. No pixel-by-pixel comparison.
 

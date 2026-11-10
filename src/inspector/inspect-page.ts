@@ -46,7 +46,13 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
       browserInfo?.browserMode === 'personal' ||
       browserInfo?.browserMode === 'managed',
     );
-    disposeGuard = await preparePage(cdp, { ...options, sharedProfile: isShared }, warnings);
+    const emulationState = { timezoneApplied: false, localeApplied: false };
+    disposeGuard = await preparePage(
+      cdp,
+      { ...options, sharedProfile: isShared },
+      warnings,
+      emulationState,
+    );
     await installPerformanceObservers(cdp, warnings);
     const initialFrame = await cdp.send('Page.getFrameTree');
     state.mainFrameId = initialFrame.frameTree?.frame?.id ?? null;
@@ -217,8 +223,8 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
         userAgent: probe.page?.navigator?.userAgent ?? null,
         colorScheme: options.colorScheme,
         reducedMotion: options.reducedMotion,
-        timezone: options.timezone,
-        locale: options.locale,
+        timezone: emulationState.timezoneApplied ? options.timezone : null,
+        locale: emulationState.localeApplied ? options.locale : null,
         headers: options.headers.map((header: any) => header.name),
       },
       page: probe.page,
@@ -233,6 +239,7 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
         ? formatInteractiveTreeText(probe.interactive.items)
         : '',
       images: probe.images,
+      duplicateIds: probe.duplicateIds,
       frames,
       network: options.network
         ? {
@@ -297,7 +304,10 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
             probe.storage?.localStorage?.truncated || probe.storage?.sessionStorage?.truncated,
           ),
           cssVars: Boolean(probe.cssVars?.truncated),
-          screenshots: false,
+          screenshots: Boolean(
+            (options.screenshot && screenshots.length === 0) ||
+            warnings.some((warning) => warning.startsWith('Full-page screenshot clipped')),
+          ),
         },
         crossOriginIframes: probe.dom?.stats?.crossOriginIframes ?? 0,
         notes: [
@@ -314,7 +324,7 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
     const redacted = redactReport(report, options.redact);
     return auditAndSanitizeReport(redacted, options.sanitizeInjections);
   } finally {
-    await cleanupDomRefs(cdp).catch(() => {});
+    await cleanupDomRefs(cdp, { timeoutMs: 2_000, signal: undefined }).catch(() => {});
     state.dispose();
     if (disposeGuard) await disposeGuard();
   }

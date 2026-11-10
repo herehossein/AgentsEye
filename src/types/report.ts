@@ -23,14 +23,17 @@ export interface SecurityAudit {
 }
 
 export interface NetworkEntry {
+  requestId?: string;
   url: string;
   method: string;
   status: number | null;
   statusText?: string | null;
   resourceType?: string;
+  mimeType?: string | null;
   durationMs: number | null;
   encodedDataLength?: number | null;
   errorText?: string;
+  blockedReason?: string | null;
   failed?: boolean;
 }
 
@@ -56,9 +59,13 @@ export interface InteractiveItem {
   name?: string;
   accessibleName?: string;
   text?: string;
+  placeholder?: string | null;
+  value?: string | null;
   rendered?: boolean;
   href?: string | null;
   tabIndex?: number;
+  depth?: number;
+  interactiveDepth?: number;
   disabled?: boolean;
   smallTouchTarget?: boolean;
   fontSize?: string | null;
@@ -125,10 +132,12 @@ export interface MinimalSummary {
     failed: number;
     statusClasses: Record<string, number>;
     byType?: Record<string, number>;
+    truncated?: boolean;
+    dropped?: number;
   } | null;
   console: {
     counts: Record<string, number>;
-    errors: Array<{ text: string; url?: string; lineNumber?: number }>;
+    errors: Array<{ type?: string; text: string; url?: string; lineNumber?: number }>;
   };
   errors: {
     uncaughtCount: number;
@@ -162,8 +171,12 @@ export interface MinimalSummary {
   dom?: {
     selector: string;
     selectorMatched: boolean;
+    matchCount?: number;
+    allMatches?: boolean;
     tree: unknown;
+    roots?: number;
     stats: unknown;
+    truncated?: boolean;
   };
   cssVars?: {
     count: number;
@@ -171,12 +184,14 @@ export interface MinimalSummary {
     truncated?: boolean;
   };
   warnings: string[];
+  warningsCount?: number;
   truncated?: Record<string, boolean | number>;
   matrix?: {
     viewports: Array<{
       viewport: { width: number; height: number };
       issues: number;
       overflow: boolean;
+      screenshots?: number;
     }>;
     differences: unknown[];
   };
@@ -184,6 +199,7 @@ export interface MinimalSummary {
     performed: number;
     explored: number;
     diff: unknown | null;
+    actions?: Array<Record<string, unknown>>;
   };
 }
 
@@ -280,6 +296,8 @@ export interface FullReport {
   dom: {
     selector: string | null;
     selectorMatched?: boolean;
+    matchCount?: number;
+    allMatches?: boolean;
     stats: {
       nodes: number;
       elementNodes: number;
@@ -289,6 +307,7 @@ export interface FullReport {
       maxDepthReached: number;
     };
     tree: unknown;
+    roots?: number;
     truncated: boolean;
   };
   landmarks: Record<string, { count: number; items: Array<{ selector: string }> }>;
@@ -303,22 +322,38 @@ export interface FullReport {
     }>;
     truncated: boolean;
   };
+  headingsOutline?: string[];
   forms: {
     count: number;
-    items: unknown[];
+    items: Array<
+      | {
+          tag?: string;
+          type?: string | null;
+          name?: string | null;
+          id?: string | null;
+          autocomplete?: string | null;
+          required?: boolean;
+          rendered?: boolean;
+          [key: string]: unknown;
+        }
+      | unknown
+    >;
     truncated: boolean;
   };
   interactive: {
     count: number;
     items: InteractiveItem[];
     truncated: boolean;
+    tree?: string;
   };
+  interactiveTreeText?: string;
   images: {
     count: number;
     missingAltCount: number;
     items: unknown[];
     truncated: boolean;
   };
+  duplicateIds?: Array<{ id: string; count: number }>;
   frames: Array<{ id: string; url: string | null; securityOrigin: string | null }>;
   network: {
     requests: NetworkEntry[];
@@ -328,6 +363,7 @@ export interface FullReport {
       statusClasses: Record<string, number>;
       byType: Record<string, number>;
       truncated: boolean;
+      dropped?: number;
     };
     failures: NetworkEntry[];
     slowest: Array<NetworkEntry & { durationMs: number }>;
@@ -337,6 +373,13 @@ export interface FullReport {
       type: string;
       text: string;
       timestamp: number;
+      url?: string;
+      lineNumber?: number;
+    }>;
+    errors?: Array<{
+      type?: string;
+      text: string;
+      timestamp?: number;
       url?: string;
       lineNumber?: number;
     }>;

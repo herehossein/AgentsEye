@@ -519,7 +519,7 @@ async function launchProfile(
       '--mute-audio',
       `--window-size=${options.viewport.width},${options.viewport.height}`,
     ];
-    if (!persistent)
+    if (!persistent) {
       args.push(
         '--disable-background-networking',
         '--disable-component-update',
@@ -531,8 +531,11 @@ async function launchProfile(
         '--metrics-recording-only',
         '--password-store=basic',
         '--use-mock-keychain',
-        '--disable-gpu',
       );
+    } else {
+      args.push('--disable-features=CalculateNativeWinOcclusion');
+    }
+    if (!options.headed) args.push('--disable-gpu');
     if (!options.headed) args.unshift('--headless=new');
     if (options.noSandbox) args.unshift('--no-sandbox');
     if (options.ignoreCertificateErrors) args.unshift('--ignore-certificate-errors');
@@ -742,8 +745,11 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
       try {
         await lease?.cleanup();
       } finally {
-        await lock.close();
-        await fsp.unlink(lockPath);
+        try {
+          await lock.close();
+        } finally {
+          await fsp.unlink(lockPath).catch(() => {});
+        }
       }
     })());
   try {

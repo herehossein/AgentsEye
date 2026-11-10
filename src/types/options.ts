@@ -117,6 +117,7 @@ export interface InspectorOptions {
   delta?: boolean;
   depth?: number;
   maxOutput?: number;
+  explicitMaxOutput?: boolean;
   contentBoundaries?: boolean;
 }
 

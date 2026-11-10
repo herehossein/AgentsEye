@@ -96,6 +96,82 @@ export function inPageInteractionProbe(command, safety) {
       .replace(/\s+/g, ' ')
       .trim();
   };
+  const describeSelector = (el) => {
+    if (!el || !el.tagName) return 'unknown';
+    const tag = el.tagName.toLowerCase();
+    const idVal = el.id || el.getAttribute?.('id');
+    const id = idVal ? `#${idVal}` : '';
+    let classes = '';
+    const classVal =
+      typeof el.className === 'string' ? el.className : el.getAttribute?.('class') || '';
+    if (classVal && classVal.trim()) {
+      classes = '.' + classVal.trim().split(/\s+/).slice(0, 2).join('.');
+    } else if (el.classList && el.classList.length > 0) {
+      classes = '.' + Array.from(el.classList).slice(0, 2).join('.');
+    }
+    return `${tag}${id}${classes}`;
+  };
+  const viewportScrollInfo = () => {
+    const rootEl = document.scrollingElement || document.documentElement;
+    const docStyle = document.documentElement ? getComputedStyle(document.documentElement) : null;
+    const bodyStyle = document.body ? getComputedStyle(document.body) : null;
+    const docOvX = docStyle?.overflowX || 'visible';
+    const docOvY = docStyle?.overflowY || 'visible';
+    const effectiveOvX = docOvX !== 'visible' ? docOvX : bodyStyle?.overflowX || 'visible';
+    const effectiveOvY = docOvY !== 'visible' ? docOvY : bodyStyle?.overflowY || 'visible';
+    return {
+      x: scrollX,
+      y: scrollY,
+      maxX: Math.max(0, (rootEl?.scrollWidth || 0) - innerWidth),
+      maxY: Math.max(0, (rootEl?.scrollHeight || 0) - innerHeight),
+      overflowX: effectiveOvX,
+      overflowY: effectiveOvY,
+    };
+  };
+  const getVisualCenterAndScale = () => {
+    const vv = typeof visualViewport !== 'undefined' && visualViewport ? visualViewport : null;
+    const vw = typeof innerWidth === 'number' && innerWidth > 0 ? innerWidth : 800;
+    const vh = typeof innerHeight === 'number' && innerHeight > 0 ? innerHeight : 600;
+    const rawCx = vv ? vv.offsetLeft + vv.width / 2 : vw / 2;
+    const rawCy = vv ? vv.offsetTop + vv.height / 2 : vh / 2;
+    const cx = Math.max(0, Math.min(vw - 1, Math.round(rawCx)));
+    const cy = Math.max(0, Math.min(vh - 1, Math.round(rawCy)));
+    const scale = vv && typeof vv.scale === 'number' && vv.scale > 0 ? vv.scale : 1;
+    return { cx, cy, scale };
+  };
+  const findScrollContainerAtCenter = () => {
+    const { cx, cy } = getVisualCenterAndScale();
+    let hit = document.elementFromPoint?.(cx, cy) || null;
+    while (hit?.shadowRoot) {
+      const deeper = hit.shadowRoot.elementFromPoint?.(cx, cy);
+      if (!deeper || deeper === hit) break;
+      hit = deeper;
+    }
+    const rootEl = document.scrollingElement || document.documentElement;
+    for (let el = hit; el && el !== document.documentElement; el = parent(el)) {
+      if (el === rootEl || !el.tagName) continue;
+      const st = getComputedStyle(el);
+      const scrollableY =
+        /(auto|scroll|overlay)/.test(st.overflowY) && el.scrollHeight > el.clientHeight + 1;
+      const scrollableX =
+        /(auto|scroll|overlay)/.test(st.overflowX) && el.scrollWidth > el.clientWidth + 1;
+      if (scrollableY || scrollableX) {
+        return {
+          element: el,
+          info: {
+            selector: describeSelector(el),
+            x: el.scrollLeft,
+            y: el.scrollTop,
+            maxX: Math.max(0, el.scrollWidth - el.clientWidth),
+            maxY: Math.max(0, el.scrollHeight - el.clientHeight),
+            overflowX: st.overflowX,
+            overflowY: st.overflowY,
+          },
+        };
+      }
+    }
+    return null;
+  };
   const describe = (el) => {
     if (!state.ids.has(el)) {
       const id = `${state.token}:${++state.nextId}`;
@@ -143,12 +219,17 @@ export function inPageInteractionProbe(command, safety) {
     );
     const submission = chain.some((node) => {
       const nodeTag = node.tagName.toLowerCase();
-      const nodeType = (node.type || node.getAttribute('type') || '').toLowerCase();
+      const explicitType = (node.getAttribute?.('type') ?? '').trim().toLowerCase();
+      const nodeType = (node.type || explicitType).toLowerCase();
+      const hasFormOwner = Boolean(
+        node.form || node.closest?.('form') || node.hasAttribute?.('form'),
+      );
       return (
         (nodeTag === 'button' &&
-          (nodeType === 'reset' ||
-            nodeType === 'submit' ||
-            (Boolean(node.form || node.closest?.('form')) && nodeType !== 'button'))) ||
+          (explicitType === 'submit' ||
+            explicitType === 'reset' ||
+            node.hasAttribute?.('formaction') ||
+            (hasFormOwner && explicitType !== 'button' && nodeType !== 'button'))) ||
         (nodeTag === 'input' && ['submit', 'image', 'reset'].includes(nodeType))
       );
     });
@@ -235,12 +316,91 @@ export function inPageInteractionProbe(command, safety) {
         position: style.position,
       };
     });
+    const vpScroll = viewportScrollInfo();
+    const container = findScrollContainerAtCenter();
+    const vcs = getVisualCenterAndScale();
     return {
       ...context,
-      scroll: { x: scrollX, y: scrollY },
-      viewport: { width: innerWidth, height: innerHeight },
+      scroll: { x: vpScroll.x, y: vpScroll.y },
+      scrollMax: {
+        x: vpScroll.maxX,
+        y: vpScroll.maxY,
+        overflowX: vpScroll.overflowX,
+        overflowY: vpScroll.overflowY,
+      },
+      scrollContainer: container ? container.info : null,
+      viewport: {
+        width: innerWidth,
+        height: innerHeight,
+        visualCenterX: vcs.cx,
+        visualCenterY: vcs.cy,
+        scale: vcs.scale,
+      },
       nodes,
       truncated: elements.length > nodes.length,
+    };
+  }
+  if (command.op === 'scrollBy') {
+    const dx = Number(command.deltaX) || 0;
+    const dy = Number(command.deltaY) || 0;
+    const container = findScrollContainerAtCenter();
+    if (container) {
+      const c = container.info;
+      const blockedCX = dx !== 0 && ['hidden', 'clip'].includes(c.overflowX);
+      const blockedCY = dy !== 0 && ['hidden', 'clip'].includes(c.overflowY);
+      const canCX = !blockedCX && (dx > 0 ? c.x < c.maxX - 0.5 : dx < 0 ? c.x > 0.5 : false);
+      const canCY = !blockedCY && (dy > 0 ? c.y < c.maxY - 0.5 : dy < 0 ? c.y > 0.5 : false);
+      if (canCX || canCY) {
+        container.element.scrollBy({
+          left: blockedCX ? 0 : dx,
+          top: blockedCY ? 0 : dy,
+          behavior: 'instant',
+        });
+        return {
+          ...context,
+          status: 'applied',
+          mode: 'container',
+          target: c.selector,
+          blockedByOverflow: false,
+          atBoundary: false,
+        };
+      }
+    }
+    const vp = viewportScrollInfo();
+    const blockedWX = dx !== 0 && ['hidden', 'clip'].includes(vp.overflowX);
+    const blockedWY = dy !== 0 && ['hidden', 'clip'].includes(vp.overflowY);
+    const canWX = !blockedWX && (dx > 0 ? vp.x < vp.maxX - 0.5 : dx < 0 ? vp.x > 0.5 : false);
+    const canWY = !blockedWY && (dy > 0 ? vp.y < vp.maxY - 0.5 : dy < 0 ? vp.y > 0.5 : false);
+    if (canWX || canWY) {
+      window.scrollBy({
+        left: blockedWX ? 0 : dx,
+        top: blockedWY ? 0 : dy,
+        behavior: 'instant',
+      });
+      return {
+        ...context,
+        status: 'applied',
+        mode: 'window',
+        target: null,
+        blockedByOverflow: false,
+        atBoundary: false,
+      };
+    }
+    if (blockedWX || blockedWY) {
+      return {
+        ...context,
+        status: 'blocked',
+        blockedByOverflow: true,
+        atBoundary: false,
+        reason: 'Scrolling is blocked by overflow: hidden/clip',
+      };
+    }
+    return {
+      ...context,
+      status: 'boundary',
+      blockedByOverflow: false,
+      atBoundary: true,
+      reason: 'Already at scroll boundary or no scrollable overflow',
     };
   }
   if (command.op === 'scan') {

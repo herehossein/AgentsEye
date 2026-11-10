@@ -100,7 +100,7 @@ Raw Telemetry -> [REDACTION PIPELINE] -> Sanitized stdout & report.json
 The redaction engine identifies and sanitizes:
 
 1. **JSON Web Tokens (JWT)**: `/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g` -> `[REDACTED:JWT]`
-2. **Bearer Authentication**: `/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi` -> `Bearer [REDACTED]`
+2. **Bearer Authentication**: `/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi` -> `Bearer [REDACTED]` (when preceded by an `Authorization:` key-value prefix, chained key-value redaction further reduces `"Authorization": "Bearer ..."` to `"Authorization": "[REDACTED] [REDACTED]"`).
 3. **API Keys & Secret Prefixes**:
    - Stripe Keys: `/\b(?:sk|pk)_(?:live|test)_[A-Za-z0-9]{10,}\b/g` -> `[REDACTED:KEY]`
    - OpenAI / Anthropic Keys: `/\bsk-[A-Za-z0-9]{16,}\b/g` -> `[REDACTED:KEY]`
@@ -136,13 +136,8 @@ Browser-wide extra headers can expose authentication values to third-party reque
    ```
 3. **Header Stripping on Cross-Origin Requests**:
    Header names supplied via `--header` are removed case-insensitively from intercepted requests before custom values are added back only for the exact target origin. Cross-origin CDN requests and redirects do not receive those custom values from this interceptor.
-4. **Smuggling & Host Header Protection**:
-   `agentsEye` strictly rejects attempts to override routing headers:
-   ```javascript
-   if (customNames.has('host') || customNames.has(':authority')) {
-     throw new UsageError('--header may not override routing headers');
-   }
-   ```
+4. **Smuggling, Framing & Header Injection Protection**:
+   `agentsEye` validates `--header` values at parse time and preflight (`UsageError`, exit `2` before DNS or browser launch): it rejects routing/pseudo-headers (`Host`, `:authority`, `:*`), hop-by-hop or framing headers (`Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `Proxy-Connection`, `Upgrade`, `TE`, `Trailer`), invalid RFC header-name tokens, CR/LF, NUL, control characters, and non-ISO-8859-1 header values.
 5. **Request Failure Handling**:
    Invalid URLs, validation failures/timeouts, or interception errors trigger an attempt to deny the paused request via `Fetch.failRequest` with `BlockedByClient`. If denial fails, the CDP connection is closed. Interception setup failure refuses navigation. This does not provide DNS pinning or network isolation.
 

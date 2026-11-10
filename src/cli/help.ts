@@ -14,7 +14,7 @@ export function printHelp(): void {
 Usage:
   ${TOOL_NAME}.mjs <url> [options]
   node ${TOOL_NAME}.mjs <url> [options]
-  node ${TOOL_NAME}.mjs runs
+  node ${TOOL_NAME}.mjs runs [--format text] [--no-max-output]
   node ${TOOL_NAME}.mjs show <run-id> [slice|property.path]
   node ${TOOL_NAME}.mjs diff <run-id-1> <run-id-2>
   node ${TOOL_NAME}.mjs --diff <run-id-1> <run-id-2>
@@ -64,7 +64,7 @@ Viewport / emulation:
   --header "Name: Value"        Extra request header (repeatable; exact-origin scoped)
 
 Loading / waiting:
-  --timeout <ms>                Navigation/probe timeout and selector-wait budget (default ${DEFAULTS.timeoutMs})
+  --timeout <ms>                DNS preflight, navigation/probe timeout and selector-wait budget (default ${DEFAULTS.timeoutMs})
   --wait-for <css-selector>     Main-document selector existence before actions
   --wait-after <css-selector>   Wait once after actions for main-document selector existence;
                                 requires performed explicit input and a performed final action;
@@ -77,7 +77,7 @@ Loading / waiting:
 
 DOM / styles:
   --selector <css>              Inspect this subtree (default: documentElement)
-  --all-matches                 Inspect every match of --selector (root: "roots")
+  --all-matches                 Inspect every match of --selector (dom.tree array, dom.matchCount, dom.roots when >1)
   --max-nodes <n>               Node cap (default ${DEFAULTS.maxNodes})
   --max-depth <n>               DOM traversal depth cap (default ${DEFAULTS.maxDepth})
   --text-limit <n>              Per-node text cap (default ${DEFAULTS.textLimit})
@@ -123,7 +123,6 @@ Responsive analysis:
 
 Output:
   --focus <slice>              issues|forms|dom|network|perf|console|storage|interactive
-  --console-filter <pattern>   Filter console entries by substring or tag
   --compact, -c                 Prune structural wrappers from interactive tree
   --depth <n>                   Compact interactive tree display depth (integer 0-100; default unset)
                                 (--focus interactive --compact); not DOM traversal (--max-depth);
@@ -162,12 +161,12 @@ Output schema (v${SCHEMA_VERSION}): a single JSON object with
   target { requestedUrl, finalUrl, title, httpStatus },
   environment { browser, protocolVersion, browserMode, profileId, profileDirectory, viewport, userAgent, ... },
   page { url, title, metrics, scrollLock, navigator, media, ... },
-  dom { selector, selectorMatched, stats, tree, truncated },
-  landmarks, headings, forms, interactive, images, frames,
+  dom { selector, selectorMatched, matchCount, allMatches, stats, tree, roots, truncated },
+  landmarks, headings, headingsOutline, forms, interactive, interactiveTreeText, images, duplicateIds, frames,
   network { requests, summary, failures, slowest },
-  console { entries, counts }, errors, dialogs,
+  console { entries, counts, errors, truncated }, errors, dialogs,
   a11y (opt-in), performance, storage, cookies, cssVars,
-  screenshots, issues, warnings, meta,
+  interactions (opt-in), matrix (opt-in), screenshots, issues, warnings, meta,
   run { id, directory, report, profileId, sessionId, retention, browserMode, ... }.
 
 Security notes:

@@ -214,6 +214,10 @@ test('Shared browser modes skip renderer-global timezone and locale emulation wh
   });
   assert.equal(sharedCdp.sent.some(cmd => cmd.method === 'Emulation.setTimezoneOverride'), false);
   assert.equal(sharedCdp.sent.some(cmd => cmd.method === 'Emulation.setLocaleOverride'), false);
+  assert.equal(sharedReport.environment.timezone, null);
+  assert.equal(sharedReport.environment.locale, null);
+  assert.equal(sharedReport.meta.options.timezone, 'Asia/Tehran');
+  assert.equal(sharedReport.meta.options.locale, 'fa-IR');
   assert.ok(sharedReport.warnings.some(w => /timezone.*shared/i.test(w)));
   assert.ok(sharedReport.warnings.some(w => /locale.*shared/i.test(w)));
 
@@ -223,6 +227,8 @@ test('Shared browser modes skip renderer-global timezone and locale emulation wh
   });
   assert.equal(isolatedCdp.sent.some(cmd => cmd.method === 'Emulation.setTimezoneOverride'), true);
   assert.equal(isolatedCdp.sent.some(cmd => cmd.method === 'Emulation.setLocaleOverride'), true);
+  assert.equal(isolatedReport.environment.timezone, 'Asia/Tehran');
+  assert.equal(isolatedReport.environment.locale, 'fa-IR');
   assert.ok(!isolatedReport.warnings.some(w => /skipped in shared/i.test(w)));
 });
 

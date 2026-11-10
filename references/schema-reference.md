@@ -59,6 +59,9 @@ export interface MinimalSummary {
     temporaryDirectory?: string; // Private namespace parent, removed best-effort on exit
   };
 
+  /** Optional retention/private notice detail string */
+  details?: string;
+
   /** Emulated viewport resolution and DPR */
   viewport: {
     width: number;
@@ -100,12 +103,14 @@ export interface MinimalSummary {
     failed: number;
     statusClasses: Record<string, number>; // e.g. { "2xx": 24, "4xx": 1 }
     byType?: Record<string, number>;
+    truncated?: boolean;
+    dropped?: number;
   } | null;
 
   /** Console log counts and sample errors */
   console: {
     counts: { log?: number; warn?: number; error?: number; info?: number; debug?: number };
-    errors: Array<{ text: string; url?: string; lineNumber?: number }>;
+    errors: Array<{ type?: string; text: string; url?: string; lineNumber?: number }>;
   };
 
   /** Uncaught exceptions and runtime errors */
@@ -137,8 +142,12 @@ export interface MinimalSummary {
   dom?: {
     selector: string;
     selectorMatched: boolean;
+    matchCount?: number;
+    allMatches?: boolean;
     tree: unknown;
+    roots?: number;
     stats: unknown;
+    truncated?: boolean;
   };
 
   /** Root CSS custom properties */
@@ -155,8 +164,9 @@ export interface MinimalSummary {
     items: Array<{ ref: string; tag: string; type?: string; role?: string; name: string; href?: string }>;
   };
 
-  /** Non-fatal execution warnings */
+  /** Non-fatal execution warnings (prioritized; check warningsCount/truncated.warnings for overflow) */
   warnings: string[];
+  warningsCount?: number;
 
   /** Per-section truncation flags and dropped-entry counts */
   truncated?: Record<string, boolean | number>;
@@ -167,6 +177,7 @@ export interface MinimalSummary {
       viewport: { width: number; height: number };
       issues: number;
       overflow: boolean;
+      screenshots?: number;
     }>;
     differences: unknown[];
   };
@@ -176,6 +187,7 @@ export interface MinimalSummary {
     performed: number;
     explored: number;
     diff: unknown | null;
+    actions?: Array<Record<string, unknown>>;
   };
 }
 ```
@@ -248,6 +260,7 @@ export interface MinimalSummary {
         "temporaryDirectory": { "type": "string" }
       }
     },
+    "details": { "type": "string" },
     "viewport": {
       "type": "object",
       "required": ["width", "height", "dpr", "mobile"],
@@ -298,7 +311,9 @@ export interface MinimalSummary {
       "properties": {
         "total": { "type": "integer" },
         "failed": { "type": "integer" },
-        "statusClasses": { "type": "object", "additionalProperties": { "type": "integer" } }
+        "statusClasses": { "type": "object", "additionalProperties": { "type": "integer" } },
+        "truncated": { "type": "boolean" },
+        "dropped": { "type": "integer" }
       }
     },
     "console": { "type": "object" },
@@ -307,7 +322,8 @@ export interface MinimalSummary {
     "landmarks": { "type": "object" },
     "headings": { "type": ["object", "null"] },
     "truncated": { "type": "object", "additionalProperties": { "type": ["boolean", "number"] } },
-    "warnings": { "type": "array", "items": { "type": "string" } }
+    "warnings": { "type": "array", "items": { "type": "string" } },
+    "warningsCount": { "type": "integer" }
   }
 }
 ```
@@ -338,6 +354,8 @@ export interface InteractiveItem {
   rendered?: boolean;          // Physical visibility
   href?: string | null;        // Link destination (if applicable)
   tabIndex?: number;           // Tab navigation index
+  depth?: number;              // Wrapper depth in composed tree
+  interactiveDepth?: number;   // Nesting depth among collected interactive controls
   disabled?: boolean;          // Disabled state
   smallTouchTarget?: boolean;  // True if bounding box < 44x44 CSS px
   fontSize?: string | null;    // Computed font size
@@ -353,14 +371,17 @@ export interface InteractiveItem {
 
 ```typescript
 export interface NetworkEntry {
+  requestId?: string;
   url: string;
   method: string;
   status: number | null;
   statusText?: string | null;
   resourceType?: string;
+  mimeType?: string | null;
   durationMs: number | null;
   encodedDataLength?: number | null;
   errorText?: string;
+  blockedReason?: string | null;
   failed?: boolean;
 }
 ```
@@ -438,6 +459,8 @@ export interface FullReport {
   dom: {
     selector: string | null;
     selectorMatched?: boolean;
+    matchCount?: number;
+    allMatches?: boolean;
     stats: {
       nodes: number;
       elementNodes: number;
@@ -447,6 +470,7 @@ export interface FullReport {
       maxDepthReached: number;
     };
     tree: unknown;
+    roots?: number;
     truncated: boolean;
   };
   landmarks: Record<string, { count: number; items: Array<{ selector: string }> }>;
@@ -464,22 +488,35 @@ export interface FullReport {
     }>;
     truncated: boolean;
   };
+  headingsOutline?: string[];
   forms: {
     count: number;
-    items: Array<object>;
+    items: Array<{
+      tag?: string;
+      type?: string | null;
+      name?: string | null;
+      id?: string | null;
+      autocomplete?: string | null;
+      required?: boolean;
+      rendered?: boolean;
+      [key: string]: unknown;
+    }>;
     truncated: boolean;
   };
   interactive: {
     count: number;
     items: Array<InteractiveItem>;
     truncated: boolean;
+    tree?: string; // Present in --focus interactive --compact
   };
+  interactiveTreeText?: string;
   images: {
     count: number;
     missingAltCount: number;
     items: Array<object>;
     truncated: boolean;
   };
+  duplicateIds?: Array<{ id: string; count: number }>;
   frames: Array<{ id: string; url: string | null; securityOrigin: string | null }>;
   network: {
     requests: Array<NetworkEntry>;
@@ -489,12 +526,14 @@ export interface FullReport {
       statusClasses: Record<string, number>;
       byType: Record<string, number>;
       truncated: boolean;
+      dropped?: number;
     };
     failures: NetworkEntry[];
     slowest: Array<NetworkEntry & { durationMs: number }>;
   } | null;
   console: {
     entries: Array<{ type: string; text: string; timestamp: number; url?: string; lineNumber?: number }>;
+    errors?: Array<{ type?: string; text: string; timestamp?: number; url?: string; lineNumber?: number }>;
     counts: Record<string, number>;
     truncated: boolean;
   } | null;

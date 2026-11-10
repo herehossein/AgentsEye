@@ -1,5 +1,5 @@
 import { UsageError } from '../errors/errors.js';
-import { validateBrowserArg } from '../security/url-guard.js';
+import { validateBrowserArg, validateCustomHeader } from '../security/url-guard.js';
 import { validateRunId } from '../security/path-guard.js';
 import {
   DEFAULTS,
@@ -16,7 +16,11 @@ export function parseInteger(
   name: string,
   { min = 0, max = Number.MAX_SAFE_INTEGER }: { min?: number; max?: number } = {},
 ): number {
-  const n = Number(value);
+  const raw = typeof value === 'string' ? value.trim() : value;
+  if (typeof value !== 'number' && !/^-?\d+$/.test(String(raw ?? ''))) {
+    throw new UsageError(`${name} expects an integer between ${min} and ${max}`);
+  }
+  const n = Number(raw);
   if (!Number.isInteger(n) || n < min || n > max) {
     throw new UsageError(`${name} expects an integer between ${min} and ${max}`);
   }
@@ -58,18 +62,18 @@ export function parseViewport(value: any): ViewportConfig {
 }
 
 export function parseHeader(value: any): { name: string; value: string } {
-  const index = String(value).indexOf(':');
+  const raw = String(value ?? '');
+  if (/[\r\n\0]/.test(raw)) {
+    throw new UsageError('Header name and value may not contain CR/LF or null bytes');
+  }
+  const trimmedStart = raw.trimStart();
+  const index = trimmedStart.startsWith(':')
+    ? trimmedStart.indexOf(':', 1)
+    : trimmedStart.indexOf(':');
   if (index <= 0) throw new UsageError('--header expects "Name: Value"');
-  const name = String(value).slice(0, index).trim();
-  const headerValue = String(value)
-    .slice(index + 1)
-    .trim();
-  if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(name)) {
-    throw new UsageError(`Invalid header name: ${name}`);
-  }
-  if (/[\r\n]/.test(headerValue)) {
-    throw new UsageError('Header values may not contain CR/LF');
-  }
+  const name = trimmedStart.slice(0, index).trim();
+  const headerValue = trimmedStart.slice(index + 1).trim();
+  validateCustomHeader({ name, value: headerValue });
   return { name, value: headerValue };
 }
 
@@ -754,6 +758,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
         break;
       case 'no-max-output':
         options.maxOutput = 0;
+        options.explicitMaxOutput = true;
         break;
       case 'max-output': {
         const val = take();
@@ -765,6 +770,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
           throw new UsageError(`--max-output must be greater than 0, received: ${parsed}`);
         }
         options.maxOutput = parsed;
+        options.explicitMaxOutput = true;
         break;
       }
       default:
@@ -859,7 +865,10 @@ export function parseArgs(argv: string[]): ParsedArgs {
   for (const action of options.actions) {
     if (!action.value.trim()) throw new UsageError(`--${action.type} expects a non-empty value`);
     if (action.type === 'scroll') {
-      const isDelta = /^-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?$/.test(action.value.trim());
+      const isDelta =
+        /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*$/.test(
+          action.value.trim(),
+        );
       if (!isDelta) {
         if (action.value.trim().startsWith('@')) {
           if (!REF_REGEX.test(action.value.trim())) {

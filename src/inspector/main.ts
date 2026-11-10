@@ -8,7 +8,11 @@ import { cleanRuns, readRun, createRun, persistRun, listRuns } from '../storage/
 import { selectSections, queryReport, outputView } from '../reporting/views.js';
 import { diffReports, diffInteractiveSnapshots } from '../reporting/diff.js';
 import { serializeOutput } from '../reporting/formatters.js';
-import { validateResolvedTargetUrl, validateCdpEndpoint } from '../security/url-guard.js';
+import {
+  validateResolvedTargetUrl,
+  validateCdpEndpoint,
+  validateCustomHeaders,
+} from '../security/url-guard.js';
 import { resolveSafePath, assertFileDoesNotExist } from '../security/path-guard.js';
 import { redactString } from '../security/redaction.js';
 import { logInfo, logWarn, writeFileSecure } from '../utils/helpers.js';
@@ -36,7 +40,6 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
 
   let browserInfo: any = null;
   let activeRun: any = null;
-  let inspectionStarted = false;
   let cleaning: Promise<void> | null = null;
   const controller = new AbortController();
   options.signal = controller.signal;
@@ -81,7 +84,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
                     .join('\n')
                 : 'No saved runs.'
             }\n`
-          : serializeOutput(catalog, options),
+          : serializeOutput(catalog, {
+              ...options,
+              maxOutput: options.explicitMaxOutput ? options.maxOutput : 0,
+            }),
       );
       return;
     }
@@ -140,12 +146,22 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       return;
     }
 
+    // Validate local options and output paths before resolving DNS or allocating browser/storage state.
+    validateCustomHeaders(options.headers);
+    if (options.cdp) validateCdpEndpoint(options.cdp, options.allowRemoteCdp);
+    const outPath = options.out ? resolveSafePath(options.out, options, '--out') : null;
+    if (outPath) assertFileDoesNotExist(outPath);
+    if (options.screenshot) {
+      const screenshotPath = resolveSafePath(options.screenshot, options, '--screenshot');
+      if (fs.existsSync(screenshotPath) && !fs.statSync(screenshotPath).isDirectory()) {
+        assertFileDoesNotExist(screenshotPath);
+      }
+    }
     // Resolve before launching: malformed/metadata targets must never open a browser.
     await validateResolvedTargetUrl(options.url, {
       timeoutMs: options.timeoutMs,
       signal: controller.signal,
     });
-    if (options.cdp) validateCdpEndpoint(options.cdp, options.allowRemoteCdp);
     if (options.redact === 'none')
       logWarn(options, 'redaction is disabled; saved reports may contain secrets');
     if (options.noSandbox) logWarn(options, '--no-sandbox disables Chromium process isolation');
@@ -157,15 +173,6 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       );
     }
 
-    const outPath = options.out ? resolveSafePath(options.out, options, '--out') : null;
-    if (outPath) assertFileDoesNotExist(outPath);
-    if (options.screenshot) {
-      const screenshotPath = resolveSafePath(options.screenshot, options, '--screenshot');
-      if (fs.existsSync(screenshotPath) && !fs.statSync(screenshotPath).isDirectory()) {
-        assertFileDoesNotExist(screenshotPath);
-      }
-    }
-    inspectionStarted = true;
     controller.signal.throwIfAborted();
     if (options.private) activeRun = await createRun(options);
     controller.signal.throwIfAborted();
@@ -204,8 +211,41 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       }
       snapshots.push(await inspectPage(cdp, runOptions, browserInfo));
     }
-    const report = snapshots[0];
+    let report = snapshots[0];
     if (options.matrix) {
+      report = {
+        ...snapshots[0],
+        meta: snapshots[0].meta
+          ? {
+              ...snapshots[0].meta,
+              truncation: snapshots[0].meta.truncation
+                ? { ...snapshots[0].meta.truncation }
+                : undefined,
+            }
+          : snapshots[0].meta,
+        warnings: [...(snapshots[0].warnings ?? [])],
+        screenshots: [...(snapshots[0].screenshots ?? [])],
+      };
+      const mergedWarnings = new Set<string>(report.warnings ?? []);
+      for (let i = 1; i < snapshots.length; i += 1) {
+        const snap = snapshots[i];
+        const vp = snap.environment?.viewport;
+        const label = vp ? `[${vp.width}x${vp.height}] ` : `[viewport ${i + 1}] `;
+        for (const warning of snap.warnings ?? []) {
+          if (!mergedWarnings.has(warning)) {
+            mergedWarnings.add(`${label}${warning}`);
+          }
+        }
+      }
+      report.warnings = Array.from(mergedWarnings);
+      const anyScreenshotsTruncated = snapshots.some((snap: any) =>
+        Boolean(snap.meta?.truncation?.screenshots),
+      );
+      if (report.meta?.truncation) {
+        report.meta.truncation.screenshots = Boolean(
+          report.meta.truncation.screenshots || anyScreenshotsTruncated,
+        );
+      }
       report.matrix = {
         snapshots: snapshots.map((snapshot) => ({ ...snapshot })),
         differences: snapshots.slice(1).map((snapshot) => diffReports(snapshots[0], snapshot)),
@@ -305,7 +345,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
         cleanupErrors.push(error);
       return;
     }
-    if (inspectionStarted && !activeRun) activeRun = await createRun(options).catch(() => null);
+    const isUsageError = error?.exitCode === 2 || error?.name === 'UsageError';
+    if (!options.private && activeRun && isUsageError && !fs.existsSync(activeRun.report)) {
+      await fsp.rm(activeRun.directory, { recursive: true, force: true }).catch(() => {});
+      activeRun = null;
+    }
     const payload = {
       ok: false,
       schemaVersion: SCHEMA_VERSION,
@@ -317,7 +361,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
         message: redactString(error.message, options?.redact ?? 'sensitive'),
       },
     };
-    if (!options.private && activeRun && !fs.existsSync(activeRun.report)) {
+    if (!options.private && activeRun && !isUsageError && !fs.existsSync(activeRun.report)) {
       await persistRun(payload, activeRun).catch(() => {});
     }
     process.stdout.write(`${JSON.stringify(payload, null, options?.pretty ? 2 : 0)}\n`);
