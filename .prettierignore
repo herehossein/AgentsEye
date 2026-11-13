@@ -2,4 +2,3 @@ node_modules/
 .agentsEye/
 dist/
 package-lock.json
-docs/
