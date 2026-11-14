@@ -179,6 +179,15 @@ export function redactCookieSection(section: any, mode: string): any {
 export function redactReport(value: any, mode: string, parentKey: string | null = null): any {
   if (mode === 'none') return value;
   if (Array.isArray(value)) return value.map((item) => redactReport(item, mode, parentKey));
+  if (typeof value === 'string') {
+    if (parentKey && URL_KEYS.has(parentKey)) {
+      return redactUrl(value, mode);
+    }
+    if (parentKey) {
+      return redactValueForKey(parentKey, value, mode);
+    }
+    return redactString(value, mode);
+  }
   if (!value || typeof value !== 'object') return value;
 
   const out: Record<string, any> = {};

@@ -167,6 +167,7 @@ export const TEXT_KEYS = new Set([
   'selector',
   'name',
   'action',
+  'interactiveTreeText',
 ]);
 
 export const URL_KEYS = new Set([

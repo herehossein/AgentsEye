@@ -60,6 +60,21 @@ export function scanPromptInjection(
       });
     }
   }
+  for (const [pattern] of LLM_CONTROL_TOKENS) {
+    const flags = pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g';
+    const globalRegex = new RegExp(pattern.source, flags);
+    const matches = normalized.matchAll(globalRegex);
+    for (const match of matches) {
+      findings.push({
+        id: 'llm_control_token',
+        severity: 'critical',
+        description:
+          'Adversarial LLM control token, chat turn marker, or tool tag detected in untrusted content.',
+        field: fieldPath,
+        matchedSnippet: match[0].slice(0, 80),
+      });
+    }
+  }
   return findings;
 }
 
