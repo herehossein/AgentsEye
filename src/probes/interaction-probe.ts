@@ -57,25 +57,75 @@ export function inPageInteractionProbe(command, safety) {
   };
   if (command.op === 'context') return context;
   const roots = [document];
-  // Deliberately exclude iframe contents: CDP mouse coordinates are main-frame
-  // coordinates and cross-origin frames cannot be conservatively inspected here.
   const elements = [];
   for (let i = 0; i < roots.length && elements.length < 5000; i += 1) {
+    if (typeof roots[i].querySelectorAll !== 'function') continue;
     for (const el of roots[i].querySelectorAll('*')) {
       elements.push(el);
       if (el.shadowRoot) roots.push(el.shadowRoot);
+      if (el.tagName === 'IFRAME') {
+        try {
+          const doc = el.contentDocument || el.contentWindow?.document;
+          if (doc && !roots.includes(doc)) roots.push(doc);
+        } catch {}
+      }
       if (elements.length >= 5000) break;
     }
   }
-  const parent = (el) => el.parentElement || el.getRootNode?.().host || null;
+  const parent = (el) => {
+    if (el.assignedSlot) return el.assignedSlot;
+    if (el.parentElement) return el.parentElement;
+    const root = el.getRootNode?.();
+    if (root?.host) return root.host;
+    try {
+      return el.ownerDocument?.defaultView?.frameElement || null;
+    } catch {
+      return null;
+    }
+  };
   const ancestors = (el) => {
     const list = [];
     for (let node = el; node; node = parent(node)) list.push(node);
     return list;
   };
+  const frameCache = new Map();
+  const topView = typeof window !== 'undefined' ? window : globalThis;
+  const frameSpace = (view, depth = 0) => {
+    if (!view || view === topView) return { x: 0, y: 0, sx: 1, sy: 1 };
+    if (frameCache.has(view)) return frameCache.get(view);
+    if (depth >= 50) return null;
+    try {
+      const frame = view.frameElement;
+      if (!frame) return null;
+      const parentSpace = frameSpace(frame.ownerDocument?.defaultView, depth + 1);
+      if (!parentSpace) return null;
+      const box = frame.getBoundingClientRect();
+      const sx = frame.offsetWidth > 0 ? box.width / frame.offsetWidth : 1;
+      const sy = frame.offsetHeight > 0 ? box.height / frame.offsetHeight : 1;
+      const space = {
+        x: parentSpace.x + (box.left + (frame.clientLeft || 0) * sx) * parentSpace.sx,
+        y: parentSpace.y + (box.top + (frame.clientTop || 0) * sy) * parentSpace.sy,
+        sx: parentSpace.sx * sx,
+        sy: parentSpace.sy * sy,
+      };
+      frameCache.set(view, space);
+      return space;
+    } catch {
+      return null;
+    }
+  };
   const rectOf = (el) => {
     const rect = el.getBoundingClientRect();
-    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+    const space = frameSpace(el.ownerDocument?.defaultView);
+    if (!space) return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+    const left = typeof rect.left === 'number' ? rect.left : rect.x;
+    const top = typeof rect.top === 'number' ? rect.top : rect.y;
+    return {
+      x: left * space.sx + space.x,
+      y: top * space.sy + space.y,
+      width: rect.width * space.sx,
+      height: rect.height * space.sy,
+    };
   };
   const nameOf = (el) => {
     if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(el.tagName)) return '';
@@ -119,9 +169,21 @@ export function inPageInteractionProbe(command, safety) {
     const docOvY = docStyle?.overflowY || 'visible';
     const effectiveOvX = docOvX !== 'visible' ? docOvX : bodyStyle?.overflowX || 'visible';
     const effectiveOvY = docOvY !== 'visible' ? docOvY : bodyStyle?.overflowY || 'visible';
+    const sx =
+      typeof scrollX !== 'undefined'
+        ? scrollX
+        : typeof window !== 'undefined'
+          ? (window.scrollX ?? 0)
+          : 0;
+    const sy =
+      typeof scrollY !== 'undefined'
+        ? scrollY
+        : typeof window !== 'undefined'
+          ? (window.scrollY ?? 0)
+          : 0;
     return {
-      x: scrollX,
-      y: scrollY,
+      x: sx,
+      y: sy,
       maxX: Math.max(0, (rootEl?.scrollWidth || 0) - innerWidth),
       maxY: Math.max(0, (rootEl?.scrollHeight || 0) - innerHeight),
       overflowX: effectiveOvX,
@@ -142,10 +204,36 @@ export function inPageInteractionProbe(command, safety) {
   const findScrollContainerAtCenter = () => {
     const { cx, cy } = getVisualCenterAndScale();
     let hit = document.elementFromPoint?.(cx, cy) || null;
-    while (hit?.shadowRoot) {
-      const deeper = hit.shadowRoot.elementFromPoint?.(cx, cy);
-      if (!deeper || deeper === hit) break;
-      hit = deeper;
+    let curX = cx;
+    let curY = cy;
+    while (hit) {
+      if (hit.shadowRoot) {
+        const deeper = hit.shadowRoot.elementFromPoint?.(curX, curY);
+        if (!deeper || deeper === hit) break;
+        hit = deeper;
+        continue;
+      }
+      if (hit.tagName === 'IFRAME') {
+        try {
+          const frameDoc = hit.contentDocument;
+          if (!frameDoc) break;
+          const box = hit.getBoundingClientRect();
+          const style = getComputedStyle(hit);
+          const borderLeft = parseFloat(style.borderLeftWidth) || 0;
+          const borderTop = parseFloat(style.borderTopWidth) || 0;
+          const localX = curX - box.left - borderLeft;
+          const localY = curY - box.top - borderTop;
+          const deeper = frameDoc.elementFromPoint(localX, localY);
+          if (!deeper || deeper === hit) break;
+          hit = deeper;
+          curX = localX;
+          curY = localY;
+          continue;
+        } catch {
+          break;
+        }
+      }
+      break;
     }
     const rootEl = document.scrollingElement || document.documentElement;
     for (let el = hit; el && el !== document.documentElement; el = parent(el)) {
@@ -296,7 +384,74 @@ export function inPageInteractionProbe(command, safety) {
     return safe;
   };
   if (command.op === 'snapshot') {
-    const nodes = elements.slice(0, 500).map((el) => {
+    const EXCLUDED_TAGS = new Set([
+      'HEAD',
+      'META',
+      'LINK',
+      'TITLE',
+      'SCRIPT',
+      'STYLE',
+      'NOSCRIPT',
+      'TEMPLATE',
+      'BASE',
+      'PATH',
+      'G',
+      'DEFS',
+      'CLIPPATH',
+      'LINEARGRADIENT',
+      'RADIALGRADIENT',
+      'STOP',
+      'SYMBOL',
+      'USE',
+    ]);
+    const elementIndexMap = new Map();
+    elements.forEach((el, idx) => elementIndexMap.set(el, idx));
+
+    const isPriority = (el) => {
+      const tag = el.tagName;
+      if (['BUTTON', 'A', 'INPUT', 'SELECT', 'TEXTAREA', 'SUMMARY'].includes(tag)) return true;
+      if (el.hasAttribute?.('data-agentseye-ref')) return true;
+      const role = el.getAttribute?.('role');
+      if (role === 'dialog' || role === 'alertdialog' || role === 'menu') return true;
+      if (tag === 'DIALOG') return true;
+      if (el.getAttribute?.('aria-modal') === 'true') return true;
+      if (el.hasAttribute?.('aria-expanded')) return true;
+      try {
+        const pos = el.style?.position || getComputedStyle(el)?.position;
+        if (pos === 'fixed' || pos === 'sticky') return true;
+      } catch {}
+      return false;
+    };
+
+    const selected = new Set();
+    // Pass 1: Priority elements
+    for (const el of elements) {
+      if (selected.size >= 500) break;
+      if (EXCLUDED_TAGS.has(el.tagName)) continue;
+      if (isPriority(el)) {
+        selected.add(el);
+      }
+    }
+
+    // Pass 2: Fill elements
+    if (selected.size < 500) {
+      for (const el of elements) {
+        if (selected.size >= 500) break;
+        if (selected.has(el)) continue;
+        if (EXCLUDED_TAGS.has(el.tagName)) continue;
+        try {
+          const style = getComputedStyle(el);
+          if (style && style.display === 'none') continue;
+        } catch {}
+        selected.add(el);
+      }
+    }
+
+    const sortedElements = Array.from(selected).sort(
+      (a, b) => (elementIndexMap.get(a) ?? 0) - (elementIndexMap.get(b) ?? 0),
+    );
+
+    const nodes = sortedElements.map((el) => {
       const info = describe(el);
       const style = getComputedStyle(el);
       return {
@@ -430,7 +585,22 @@ export function inPageInteractionProbe(command, safety) {
       };
     }
     let focused = el;
-    while (focused.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+    while (focused) {
+      if (focused.shadowRoot?.activeElement) {
+        focused = focused.shadowRoot.activeElement;
+        continue;
+      }
+      if (focused.tagName === 'IFRAME') {
+        try {
+          const docActive = focused.contentDocument?.activeElement;
+          if (docActive && docActive !== focused) {
+            focused = docActive;
+            continue;
+          }
+        } catch {}
+      }
+      break;
+    }
     const info = describe(focused);
     const escapeOrTab = ['Escape', 'Tab'].includes(command.key);
     const reason = escapeOrTab
@@ -515,10 +685,36 @@ export function inPageInteractionProbe(command, safety) {
   const x = (left + right) / 2;
   const y = (top + bottom) / 2;
   let hit = document.elementFromPoint(x, y);
-  while (hit?.shadowRoot) {
-    const deeper = hit.shadowRoot.elementFromPoint?.(x, y);
-    if (!deeper || deeper === hit) break;
-    hit = deeper;
+  let curX = x;
+  let curY = y;
+  while (hit) {
+    if (hit.shadowRoot) {
+      const deeper = hit.shadowRoot.elementFromPoint?.(curX, curY);
+      if (!deeper || deeper === hit) break;
+      hit = deeper;
+      continue;
+    }
+    if (hit.tagName === 'IFRAME') {
+      try {
+        const frameDoc = hit.contentDocument;
+        if (!frameDoc) break;
+        const box = hit.getBoundingClientRect();
+        const style = getComputedStyle(hit);
+        const borderLeft = parseFloat(style.borderLeftWidth) || 0;
+        const borderTop = parseFloat(style.borderTopWidth) || 0;
+        const localX = curX - box.left - borderLeft;
+        const localY = curY - box.top - borderTop;
+        const deeper = frameDoc.elementFromPoint(localX, localY);
+        if (!deeper || deeper === hit) break;
+        hit = deeper;
+        curX = localX;
+        curY = localY;
+        continue;
+      } catch {
+        break;
+      }
+    }
+    break;
   }
   const isLabelAssociated = (hitEl, targetEl) => {
     if (!hitEl || !targetEl) return false;

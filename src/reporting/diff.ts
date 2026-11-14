@@ -4,22 +4,55 @@ import { InteractiveDelta, DeltaOperation } from '../types/report.js';
 export function diffReports(before: any, after: any): any {
   const flatten = (report: any) => {
     const nodes = new Map<string, any>();
-    const walk = (node: any, parent = 'root', ordinal = 0) => {
+    const walk = (node: any, parent = 'root', ordinal = 0, occurrenceIndex = 0) => {
       if (!node || !node.tag) return;
-      const key = node.id
-        ? `${parent.split('::')[0]}::#${node.id}`
-        : `${parent}/${node.tag}[${ordinal}]`;
-      nodes.set(key, node);
-      const counts: Record<string, number> = {};
-      for (const child of node.children ?? []) {
-        const tag = child.tag ?? child.type;
-        const index = counts[tag] ?? 0;
-        counts[tag] = index + 1;
-        walk(child, key, index);
+      let key: string;
+      if (node.id) {
+        key = `${parent.split('::')[0]}::#${node.id}`;
+      } else if (node.testId) {
+        key = `${parent}/${node.tag}[@data-testid="${node.testId}"]#${occurrenceIndex}`;
+      } else if (node.attributes?.name) {
+        key = `${parent}/${node.tag}[@name="${node.attributes.name}"]#${occurrenceIndex}`;
+      } else if (node.role && node.accessibleName) {
+        key = `${parent}/${node.tag}[@role="${node.role}"][name="${node.accessibleName}"]#${occurrenceIndex}`;
+      } else {
+        key = `${parent}/${node.tag}[${ordinal}]`;
       }
-      for (const [index, child] of (node.shadowRoot?.children ?? []).entries())
-        walk(child, `${key}::shadow`, index);
-      if (node.frameContent) walk(node.frameContent, `${key}::frame`, 0);
+      nodes.set(key, node);
+
+      const walkChildren = (children: any[], parentKey: string) => {
+        const counts: Record<string, number> = {};
+        for (const child of children ?? []) {
+          let childOrdinal = 0;
+          let childOcc = 0;
+          if (child.id) {
+            // ID keyed
+          } else if (child.testId) {
+            const sem = `${child.tag}[@data-testid="${child.testId}"]`;
+            childOcc = counts[sem] ?? 0;
+            counts[sem] = childOcc + 1;
+          } else if (child.attributes?.name) {
+            const sem = `${child.tag}[@name="${child.attributes.name}"]`;
+            childOcc = counts[sem] ?? 0;
+            counts[sem] = childOcc + 1;
+          } else if (child.role && child.accessibleName) {
+            const sem = `${child.tag}[@role="${child.role}"][name="${child.accessibleName}"]`;
+            childOcc = counts[sem] ?? 0;
+            counts[sem] = childOcc + 1;
+          } else {
+            const tag = child.tag ?? child.type;
+            childOrdinal = counts[tag] ?? 0;
+            counts[tag] = childOrdinal + 1;
+          }
+          walk(child, parentKey, childOrdinal, childOcc);
+        }
+      };
+
+      walkChildren(node.children ?? [], key);
+      if (node.shadowRoot?.children) {
+        walkChildren(node.shadowRoot.children, `${key}::shadow`);
+      }
+      if (node.frameContent) walk(node.frameContent, `${key}::frame`, 0, 0);
     };
     const trees = report.dom?.trees ?? report.dom?.tree;
     (Array.isArray(trees) ? trees : [trees]).forEach((tree, index) => walk(tree, `root${index}`));

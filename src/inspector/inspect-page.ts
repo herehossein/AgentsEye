@@ -296,6 +296,8 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
         truncation: {
           dom: Boolean(probe.dom?.truncated || probe.dom?.stats?.truncated),
           nodesDropped: probe.dom?.stats?.droppedNodes ?? 0,
+          interactive: Boolean(probe.interactive?.truncated),
+          images: Boolean(probe.images?.truncated),
           network: Boolean(state.network.truncated),
           networkDropped: state.network.dropped,
           console: Boolean(state.console.truncated),

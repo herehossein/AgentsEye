@@ -3,6 +3,7 @@ import { DEFAULT_STYLE_PROPS, DEFAULTS } from '../config/constants.js';
 import type { InspectorOptions, ProbeConfig } from '../types/options.js';
 
 export function makeProbeConfig(options: InspectorOptions): ProbeConfig {
+  const styleProps = options.styleProps ?? DEFAULT_STYLE_PROPS;
   return {
     selector: options.selector,
     allMatches: options.allMatches,
@@ -10,11 +11,11 @@ export function makeProbeConfig(options: InspectorOptions): ProbeConfig {
     maxDepth: options.maxDepth,
     textLimit: options.textLimit,
     attributeLimit: options.attributeLimit,
-    styleProps: options.styleProps,
+    styleProps,
     compactStyles:
       options.compactStyles !== false &&
-      options.styleProps.length === DEFAULT_STYLE_PROPS.length &&
-      options.styleProps.every((prop) => DEFAULT_STYLE_PROPS.includes(prop)),
+      styleProps.length === DEFAULT_STYLE_PROPS.length &&
+      styleProps.every((prop) => DEFAULT_STYLE_PROPS.includes(prop)),
     visibleOnly: options.visibleOnly,
     includeShadowDom: options.includeShadowDom,
     includeIframes: options.includeIframes,
@@ -24,9 +25,9 @@ export function makeProbeConfig(options: InspectorOptions): ProbeConfig {
     maxLandmarks: DEFAULTS.maxLandmarks,
     maxHeadings: DEFAULTS.maxHeadings,
     maxForms: DEFAULTS.maxForms,
-    maxInteractive: DEFAULTS.maxInteractive,
+    maxInteractive: options.maxInteractive ?? DEFAULTS.maxInteractive,
     interactiveScope: options.interactiveScope,
-    maxImages: DEFAULTS.maxImages,
+    maxImages: options.maxImages ?? DEFAULTS.maxImages,
     maxStorage: DEFAULTS.maxStorage,
     maxStorageValueLength: DEFAULTS.maxStorageValueLength,
     storageMode: options.showStorage || options.focus === 'storage' ? 'values' : 'keys',
@@ -1040,7 +1041,13 @@ export function inPageProbe(config) {
       });
     }
 
-    return { count: items.length, items, truncated: false };
+    const maxInteractive = Number(config.maxInteractive) || 300;
+    const limitedItems = items.slice(0, maxInteractive);
+    return {
+      count: matchedEls.length,
+      items: limitedItems,
+      truncated: matchedEls.length > maxInteractive,
+    };
   };
 
   const collectImages = () => {
@@ -1061,9 +1068,10 @@ export function inPageProbe(config) {
       rect: rectOf(el),
       cssPath: cssPath(el),
     }));
+    const totalMissingAlt = elements.filter((el) => !el.hasAttribute('alt')).length;
     return {
       count: elements.length,
-      missingAltCount: items.filter((item) => item.missingAlt).length,
+      missingAltCount: totalMissingAlt,
       items,
       truncated: elements.length > config.maxImages,
     };
