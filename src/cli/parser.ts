@@ -851,8 +851,16 @@ export function parseArgs(argv: string[]): ParsedArgs {
   if (options.fullPage && !options.screenshot && options.command !== 'inspect') {
     throw new UsageError('--full-page is only available for inspection');
   }
-  if (options.summaryOnly && (options.full || options.focus || options.include)) {
-    throw new UsageError('--summary-only cannot be combined with --full, --focus or --include');
+  if (
+    options.summaryOnly &&
+    (options.full || options.focus || options.include || options.exclude)
+  ) {
+    throw new UsageError(
+      '--summary-only cannot be combined with --full, --focus, --include or --exclude',
+    );
+  }
+  if (options.delta && (options.full || options.focus || options.summaryOnly)) {
+    throw new UsageError('--delta cannot be combined with --full, --focus or --summary-only');
   }
   if (options.command !== 'clean' && (options.cleanAll || options.cleanOlderThan != null)) {
     throw new UsageError('--all and --older-than are only supported with the clean command');

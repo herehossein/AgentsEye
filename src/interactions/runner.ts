@@ -14,6 +14,17 @@ export const DOM_CLEANUP_SCRIPT = `(() => {
       });
       root.querySelectorAll('*').forEach((el) => {
         if (el.shadowRoot) scrub(el.shadowRoot);
+        if (el.tagName === 'IFRAME') {
+          try {
+            const frameDoc = el.contentDocument || el.contentWindow?.document;
+            if (frameDoc) scrub(frameDoc);
+            const frameWin = el.contentWindow;
+            if (frameWin?.__agentsEyeRefsV1) {
+              frameWin.__agentsEyeRefsV1.map?.clear();
+              delete frameWin.__agentsEyeRefsV1;
+            }
+          } catch {}
+        }
       });
     };
     scrub(document);
@@ -207,6 +218,7 @@ export async function performInteractions(
   cdp: CdpClient,
   options: any,
   beforeProbe: any = null,
+  captureState: any = null,
 ): Promise<any> {
   const requested = Array.isArray(options.actions) ? options.actions : [];
   const enabled = Boolean(options.explore || requested.length);
@@ -232,6 +244,13 @@ export async function performInteractions(
     finalProbe: beforeProbe,
   };
   if (!enabled) return telemetry;
+  const getTelemetryState = () => ({
+    console: captureState?.console?.entries ? [...captureState.console.entries] : [],
+    errors: {
+      uncaught: captureState?.errors?.uncaught ? [...captureState.errors.uncaught] : [],
+      logErrors: captureState?.errors?.logErrors ? [...captureState.errors.logErrors] : [],
+    },
+  });
   const evaluationOptions = { ...options, timeoutMs: options.timeoutMs ?? 10_000 };
   const probe = (command: any, timeoutMs = evaluationOptions.timeoutMs) =>
     evaluate(
@@ -254,11 +273,13 @@ export async function performInteractions(
       ...baseline,
       interactive: beforeInteractive,
       interactiveTreeText: beforeTreeText,
+      ...getTelemetryState(),
     };
     telemetry.afterSnapshot = {
       ...baseline,
       interactive: beforeInteractive,
       interactiveTreeText: beforeTreeText,
+      ...getTelemetryState(),
     };
   } catch (error: any) {
     telemetry.warnings.push(
@@ -300,7 +321,10 @@ export async function performInteractions(
     actionBeforeSnapshots.set(record, telemetry.afterSnapshot);
     telemetry.actions.push(record);
     try {
-      const live = await probe({ op: 'snapshot' });
+      const live = {
+        ...(await probe({ op: 'snapshot' })),
+        ...getTelemetryState(),
+      };
       actionBeforeSnapshots.set(record, live);
       if (!sameDocument(live)) {
         stop = true;
@@ -513,7 +537,10 @@ export async function performInteractions(
       if (options.signal?.aborted) throw error;
     } finally {
       try {
-        const afterFull = await probe({ op: 'snapshot' });
+        const afterFull = {
+          ...(await probe({ op: 'snapshot' })),
+          ...getTelemetryState(),
+        };
         record.after = compactActionSnapshot(afterFull);
         record.diff = diffInteractionSnapshots(
           actionBeforeSnapshots.get(record) ?? telemetry.afterSnapshot,
@@ -533,9 +560,9 @@ export async function performInteractions(
     }
   };
   try {
-    if (requested.length > 100)
-      telemetry.warnings.push('Explicit actions capped at 100 per inspection.');
-    for (const action of requested.slice(0, 100)) {
+    if (requested.length > 50)
+      telemetry.warnings.push('Explicit actions capped at 50 per inspection.');
+    for (const action of requested.slice(0, 50)) {
       options.signal?.throwIfAborted();
       if (stop) break;
       await run(action);
@@ -604,7 +631,10 @@ export async function performInteractions(
         waitWarning = `--wait-after stopped: ${error.message}`;
       }
       try {
-        const afterFull = await probe({ op: 'snapshot' });
+        const afterFull = {
+          ...(await probe({ op: 'snapshot' })),
+          ...getTelemetryState(),
+        };
         lastAction.after = compactActionSnapshot(afterFull);
         lastAction.diff = diffInteractionSnapshots(
           actionBeforeSnapshots.get(lastAction) ?? telemetry.beforeSnapshot,
@@ -629,6 +659,14 @@ export async function performInteractions(
       telemetry.exploration.stoppedReason =
         'Stopped after navigation, document replacement, or an uncertain interaction';
     telemetry.diff = diffInteractionSnapshots(telemetry.beforeSnapshot, telemetry.afterSnapshot);
+    if (telemetry.beforeSnapshot) {
+      delete telemetry.beforeSnapshot.console;
+      delete telemetry.beforeSnapshot.errors;
+    }
+    if (telemetry.afterSnapshot) {
+      delete telemetry.afterSnapshot.console;
+      delete telemetry.afterSnapshot.errors;
+    }
     if (inputSent && beforeProbe) {
       try {
         telemetry.finalProbe = await evaluate(
@@ -651,6 +689,14 @@ export async function performInteractions(
       }
     }
   } finally {
+    if (telemetry.beforeSnapshot) {
+      delete telemetry.beforeSnapshot.console;
+      delete telemetry.beforeSnapshot.errors;
+    }
+    if (telemetry.afterSnapshot) {
+      delete telemetry.afterSnapshot.console;
+      delete telemetry.afterSnapshot.errors;
+    }
     await cleanupDomRefs(cdp, { ...evaluationOptions, signal: undefined });
   }
   return telemetry;

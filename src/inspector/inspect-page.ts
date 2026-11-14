@@ -36,6 +36,7 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
   const state = attachCaptureHandlers(cdp, options);
 
   let disposeGuard: (() => Promise<void>) | null = null;
+  let perfScriptId: string | null = null;
   try {
     options.signal?.throwIfAborted();
     const isShared = Boolean(
@@ -53,7 +54,7 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
       warnings,
       emulationState,
     );
-    await installPerformanceObservers(cdp, warnings);
+    perfScriptId = await installPerformanceObservers(cdp, warnings);
     const initialFrame = await cdp.send('Page.getFrameTree');
     state.mainFrameId = initialFrame.frameTree?.frame?.id ?? null;
     const targetUrl = await validateResolvedTargetUrl(options.url, {
@@ -127,8 +128,11 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
       throw new InspectorError(`DOM probe returned an error: ${probe.error}`, 'PROBE_FAILED');
     }
 
-    const interactions = await performInteractions(cdp, options, probe);
-    if (interactions.finalProbe) probe = interactions.finalProbe;
+    const interactions = await performInteractions(cdp, options, probe, state);
+    if (interactions.finalProbe) {
+      probe = interactions.finalProbe;
+      delete interactions.finalProbe;
+    }
     warnings.push(...interactions.warnings);
     warnings.push(...(probe.warnings || []));
     const performanceInfo = await collectPerformance(cdp, probe.page, warnings);
@@ -326,6 +330,11 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
     const redacted = redactReport(report, options.redact);
     return auditAndSanitizeReport(redacted, options.sanitizeInjections);
   } finally {
+    if (perfScriptId) {
+      await cdp
+        .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: perfScriptId })
+        .catch(() => {});
+    }
     await cleanupDomRefs(cdp, { timeoutMs: 2_000, signal: undefined }).catch(() => {});
     state.dispose();
     if (disposeGuard) await disposeGuard();

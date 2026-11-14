@@ -306,22 +306,6 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
           }
         }
       }
-      if (
-        options.delta &&
-        (report.interactions?.beforeSnapshot || report.interactions?.afterSnapshot)
-      ) {
-        const delta = diffInteractiveSnapshots(
-          report.interactions?.beforeSnapshot?.interactive?.items ?? [],
-          report.interactions?.afterSnapshot?.interactive?.items ?? report.interactive?.items ?? [],
-          report.interactions?.beforeSnapshot?.interactiveTreeText ?? '',
-          report.interactions?.afterSnapshot?.interactiveTreeText ??
-            report.interactiveTreeText ??
-            '',
-        );
-        process.stdout.write(serializeOutput(delta, options));
-        if (!report.ok) process.exitCode = 1;
-        return;
-      }
     }
     if (
       options.delta &&

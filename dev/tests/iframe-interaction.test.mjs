@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inPageInteractionProbe, interactionSafety } from '../../dist/agentsEye.mjs';
+import { inPageInteractionProbe, interactionSafety, DOM_CLEANUP_SCRIPT } from '../../dist/agentsEye.mjs';
 
 function createMockElement(tag, attrs = {}, children = []) {
   const attrMap = new Map(Object.entries(attrs));
@@ -226,5 +226,79 @@ test('inPageInteractionProbe: keySafety descends into focused iframe activeEleme
     globalThis.window = prevWin;
     globalThis.location = prevLoc;
     globalThis.performance = prevPerf;
+  }
+});
+
+test('DOM_CLEANUP_SCRIPT recursively scrubs data-agentseye-ref and ref maps from same-origin iframes', () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevRefs = globalThis.__agentsEyeRefsV1;
+
+  try {
+    const mainBtn = createMockElement('button', { 'data-agentseye-ref': 'e1' });
+    const shadowHost = createMockElement('div');
+    const shadowBtn = createMockElement('button', { 'data-agentseye-ref': 'e2' });
+    const shadowRoot = {
+      querySelectorAll: (sel) => {
+        if (sel === '[data-agentseye-ref]') return [shadowBtn];
+        if (sel === '*') return [shadowBtn];
+        return [];
+      },
+    };
+    shadowHost.shadowRoot = shadowRoot;
+
+    const frameBtn = createMockElement('button', { 'data-agentseye-ref': 'e3' });
+    const frameDoc = {
+      querySelectorAll: (sel) => {
+        if (sel === '[data-agentseye-ref]') return [frameBtn];
+        if (sel === '*') return [frameBtn];
+        return [];
+      },
+    };
+
+    const frameMap = new Map([['e3', frameBtn]]);
+    const frameWin = {
+      __agentsEyeRefsV1: { map: frameMap },
+      document: frameDoc,
+    };
+
+    const iframeEl = createMockElement('iframe', {}, []);
+    iframeEl.contentDocument = frameDoc;
+    iframeEl.contentWindow = frameWin;
+
+    // A cross-origin iframe throwing SecurityError
+    const crossOriginIframe = createMockElement('iframe', {}, []);
+    Object.defineProperty(crossOriginIframe, 'contentDocument', {
+      get() {
+        throw new Error('SecurityError: Blocked a frame with origin from accessing a cross-origin frame');
+      },
+    });
+
+    const topElements = [mainBtn, shadowHost, iframeEl, crossOriginIframe];
+    const topDoc = {
+      querySelectorAll: (sel) => {
+        if (sel === '[data-agentseye-ref]') return [mainBtn];
+        if (sel === '*') return topElements;
+        return [];
+      },
+    };
+
+    globalThis.document = topDoc;
+    globalThis.window = { __agentsEyeRefsV1: { map: new Map([['e1', mainBtn], ['e2', shadowBtn]]) } };
+    globalThis.__agentsEyeRefsV1 = globalThis.window.__agentsEyeRefsV1;
+
+    // Execute DOM_CLEANUP_SCRIPT via Function
+    new Function(DOM_CLEANUP_SCRIPT)();
+
+    assert.equal(mainBtn.hasAttribute('data-agentseye-ref'), false, 'Main document ref must be removed');
+    assert.equal(shadowBtn.hasAttribute('data-agentseye-ref'), false, 'Shadow DOM ref must be removed');
+    assert.equal(frameBtn.hasAttribute('data-agentseye-ref'), false, 'Iframe ref must be removed');
+    assert.equal(frameMap.size, 0, 'Iframe refs map must be cleared');
+    assert.equal(frameWin.__agentsEyeRefsV1, undefined, 'Iframe global refs must be deleted');
+    assert.equal(globalThis.__agentsEyeRefsV1, undefined, 'Top-level refs must be deleted');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.__agentsEyeRefsV1 = prevRefs;
   }
 });
