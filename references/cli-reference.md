@@ -116,7 +116,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--no-shadow-dom` | boolean | `false` | Skips traversing open Shadow DOM roots. |
 | `--no-iframes` | boolean | `false` | Skips expanding same-origin iframe document trees. |
 | `--include-templates`| boolean | `false` | Traverses `<template>` fragment contents. |
-| `--no-css-vars` | boolean | `false` | Disables collection of computed CSS custom properties (`--*`) on the root element (collected by default). |
+| `--css-vars`, `--no-css-vars` | boolean | `true` | Controls collection of computed CSS custom properties (`--*`) on the root element (`--no-css-vars` disables collection). |
 | `--interactive-scope`| `<css-selector>` | `null` | Scopes semantic ref allocation (`@e1`..`@eN`) and interactive element discovery to the specified container subtree (including containers inside open Shadow DOM roots). |
 | `--a11y` | boolean | `false` | Opt-in extraction of the full Chromium Accessibility (AX) tree. |
 | `--max-a11y-nodes` | `<n>` | `1000` | Cap on accessibility tree nodes returned. |
@@ -154,6 +154,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--no-max-output` | boolean | `false` | Disables stdout serialization truncation (default cap: `12000` characters). Does not remove summary sampling or collection limits and does not enable `--full`. |
 | `--content-boundaries` | boolean | `false` | Adds textual CSPRNG nonce boundaries around untrusted output (not raw JSON). Framing does not make page content trusted. |
 | `--focus` | `<slice>` | `null` | Emits a focused slice directly to stdout. Allowed: `issues`, `forms`, `dom`, `network`, `perf`, `console`, `storage`, `interactive`. |
+| `--no-console` | boolean | `false` | Disables console log and runtime exception capture and retention. |
 | `--console-filter` | `<pattern>` | `null` | Filters console entries by case-insensitive substring or `/regex/flags` pattern (e.g. `'[AGENT_DEBUG_TAG]'` or `/\/api\/error/i`). Works live with `--focus console` and offline via `show`. |
 | `--console-level` | `<levels>` | `all` | Filters console entries by comma-separated levels: `error,warn,info,log,debug,all`. Works live and offline via `show`. |
 | `--full` | boolean | `false` | Emits complete comprehensive JSON report to stdout. *(Not recommended for AI agent contexts).* |
@@ -167,8 +168,8 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--screenshot-format`| `png \| jpeg \| webp`| `png` | Image format for screenshot capture. |
 | `--screenshot-quality`| `<0-100>` | `90` | Image compression quality for `jpeg` and `webp`. |
 | `--hide-scrollbars`| boolean | `false` | Emulates CSS `overflow: hidden` to omit scrollbar gutters from screenshots. |
-| `--include` | `<sections>` | `null` | Comma-separated report sections to retain in full report. |
-| `--exclude` | `<sections>` | `null` | Comma-separated report sections to strip from full report. |
+| `--include`, `--only` | `<sections>` | `null` | Comma-separated report sections to retain in full report (`--only` is an alias). |
+| `--exclude`, `--skip` | `<sections>` | `null` | Comma-separated report sections to strip from full report (`--skip` is an alias). |
 | `--quiet` | boolean | `false` | Suppresses informational status output on stderr. |
 
 ### I. Data Privacy & Redaction Modes

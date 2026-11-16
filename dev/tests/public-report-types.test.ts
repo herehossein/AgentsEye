@@ -4,6 +4,8 @@ import type {
   InteractiveItem,
   MinimalSummary,
   NetworkEntry,
+  ReportStorage,
+  StorageKindResult,
 } from '../../src/types/report.js';
 import type { InspectorOptions } from '../../src/types/options.js';
 
@@ -159,6 +161,9 @@ export const completedRequest: NetworkEntry & { durationMs: number } = {
   errorText: undefined,
 };
 export const network: NonNullable<FullReport['network']> = {
+  total: 2,
+  failed: 1,
+  statusClasses: { sent: 2, completed: 1, failed: 1, '2xx': 1 },
   requests: [failedRequest, completedRequest],
   summary: {
     total: 2,
@@ -170,10 +175,27 @@ export const network: NonNullable<FullReport['network']> = {
   failures: [failedRequest],
   slowest: [completedRequest],
 };
+export const networkTotal: number | undefined = network.total;
+export const networkFailed: number | undefined = network.failed;
+export const networkStatusClasses: Record<string, number> | undefined = network.statusClasses;
 export const resourceType: string | undefined = network.requests[0].resourceType;
 export const slowestMethod: string = network.slowest[0].method;
 export const slowestDuration: number = network.slowest[0].durationMs;
 export const encodedBytes: number | null | undefined = network.slowest[0].encodedDataLength;
+
+export const storageResult: StorageKindResult = {
+  available: true,
+  count: 1,
+  entries: [{ key: 'theme', value: 'dark', length: 4, truncated: false }],
+  truncated: false,
+};
+export const reportStorage: ReportStorage = {
+  localStorage: storageResult,
+  sessionStorage: { available: false, error: 'Access denied' },
+};
+export const fullReportStorage: FullReport['storage'] = reportStorage;
+export const localStorageAvailable: boolean | undefined = fullReportStorage?.localStorage.available;
+export const sessionStorageEntries: StorageKindResult['entries'] | undefined = fullReportStorage?.sessionStorage.entries;
 
 export const absentCssVars: FullReport['cssVars'] = null;
 export const cssVars: FullReport['cssVars'] = {

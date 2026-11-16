@@ -22,9 +22,10 @@ Semantic refs solve this by:
 ## 2. Bounded Snapshot Indexing
 
 Discovery is bounded by traversal and collection limits. Inspect truncation indicators before treating the catalog as complete:
-- **Sequential Assignment**: Elements receive refs from `@e1` through `@eN` in document order, traversing open Shadow DOM roots and main document flow.
+- **Sequential Assignment**: Elements receive refs from `@e1` through `@eN` in document order, traversing open Shadow DOM roots, same-origin `<iframe>` documents (translating coordinates seamlessly through iframe frame space), and main document flow. Closed roots and cross-origin frames remain isolated.
 - **Actionable Criteria**: Elements are indexed if they match interactive tags (`button`, `a`, `input`, `select`, `textarea`, `summary`), interactive ARIA roles (`button`, `link`, `tab`, `menuitem`, `checkbox`, `radio`, `switch`), or have CSS `cursor: pointer`.
 - **Physical Visibility**: Only rendered elements with non-zero dimensions (`width > 0 && height > 0`) and visible styles (`visibility !== 'hidden'`) receive refs.
+- **Prioritized 500-Node Snapshots**: Interaction snapshots cap inspected DOM elements at 500 nodes to protect agent context budgets. The snapshot builder prioritizes active controls (`button`, `a`, `input`, `select`, `textarea`), elements with assigned refs, open dialogs/drawers/menus, and sticky/fixed containers while excluding non-visual head/meta/script/style and SVG internal nodes before filling remaining rendered body elements.
 - **Actionability**: Indexed controls can still fail safety/hit-test gates or become stale. A skipped action is not a passed test; a performed action still requires checking its expected result.
 
 Each run opens a fresh tab and reallocates refs. Match scope, viewport, and pre-action state when using a previous catalog; replay prerequisites. Refs are not rediscovered between actions in a chain, so use CSS selectors for controls revealed later.
@@ -100,6 +101,14 @@ The post-action wait requires at least one performed explicit action and a perfo
 Timeout uses `--timeout`, warns and continues inspection; invalid CSS or a context/CDP error also warns and stops the wait, not the inspection. `status: 'performed'` still means the input was performed, **not** that async work completed. Check `show <run-id> warnings` and the expected result; exit `0` is not proof of readiness. A pre-existing match returns immediately.
 
 After a wait attempt, the final action's compact `after` metadata/diff and aggregate `afterSnapshot`/diff are refreshed before the final DOM probe. Earlier actions store compact metadata (`url`, `scroll`, `viewport`, `nodeCount`) and bounded diffs (`diff`), while full `nodes` snapshots remain once in aggregate `beforeSnapshot`/`afterSnapshot`. Saved `show`/`diff` and interactive `--delta` therefore use the settled final state, subject to existing collection limits; a timeout still reports the state actually observed.
+
+### Per-Action Error Diffing & Telemetry
+
+Each executed action in `interactions.actions[i].diff` records live technical telemetry introduced during that specific step:
+- `newErrors`: Number of new uncaught runtime exceptions or console log errors triggered by the interaction.
+- `consoleEvents`: Number of new console messages logged during the step.
+- Structural diffs: `layoutChanged`, `styleChanged`, `added`, and `removed` DOM nodes.
+This pinpoints exactly which click, keypress, or scroll caused a frontend crash or error cascade without wading through unrelated background logs.
 
 ---
 

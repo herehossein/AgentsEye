@@ -236,6 +236,25 @@ export interface DiffReport {
   note: string;
 }
 
+export interface StorageKindResult {
+  available: boolean;
+  count?: number;
+  entries?: Array<{
+    key: string;
+    value: string;
+    length: number;
+    truncated: boolean;
+  }>;
+  truncated?: boolean;
+  error?: string;
+  [key: string]: unknown;
+}
+
+export interface ReportStorage {
+  localStorage: StorageKindResult;
+  sessionStorage: StorageKindResult;
+}
+
 export interface FullReport {
   ok: boolean;
   schemaVersion: '1.0';
@@ -356,6 +375,9 @@ export interface FullReport {
   duplicateIds?: Array<{ id: string; count: number }>;
   frames: Array<{ id: string; url: string | null; securityOrigin: string | null }>;
   network: {
+    total?: number;
+    failed?: number;
+    statusClasses?: Record<string, number>;
     requests: NetworkEntry[];
     summary: {
       total: number;
@@ -409,7 +431,7 @@ export interface FullReport {
   dialogs: Array<{ type: string | null; message: string; url?: string | null }>;
   a11y?: unknown;
   performance?: unknown;
-  storage?: unknown;
+  storage?: ReportStorage | null;
   cookies?: unknown;
   cssVars?: {
     count: number;

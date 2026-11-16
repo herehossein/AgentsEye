@@ -59,8 +59,8 @@ Viewport / emulation:
   --user-agent <string>         Override the User-Agent
   --color-scheme <light|dark>   Emulate prefers-color-scheme
   --reduced-motion <reduce|no-preference>
-  --timezone <IANA>             Override timezone (e.g. Asia/Tehran)
-  --locale <bcp47>              Override locale (e.g. fa-IR)
+  --timezone <IANA>             Override timezone (e.g. Asia/Tehran; private/cdp only, skipped in shared browser mode)
+  --locale <bcp47>              Override locale (e.g. fa-IR; private/cdp only, skipped in shared browser mode)
   --header "Name: Value"        Extra request header (repeatable; exact-origin scoped)
 
 Loading / waiting:
