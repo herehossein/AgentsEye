@@ -1,6 +1,6 @@
 # Browser Profiles, Consent & Report Retention
 
-> **Tool**: `agentsEye` v2.5.1 · **Schema**: `1.0`
+> **Tool**: `agentsEye` v2.6.0 · **Schema**: `1.0`
 
 Browser state and saved inspection reports have different lifetimes. Choose the browser mode before inspecting an authenticated or sensitive page.
 
