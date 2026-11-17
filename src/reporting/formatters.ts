@@ -120,6 +120,13 @@ export function formatSummaryText(report: any): string {
     }`,
   );
   if (target.title) push(`Title: ${target.title}`);
+  if (report.auth) {
+    if (report.auth.status === 'unauthenticated') {
+      push(`Auth: AUTH_REQUIRED - ${report.auth.reason || 'Authentication required'}`);
+    } else if (report.auth.status === 'authenticated') {
+      push('Auth: authenticated');
+    }
+  }
   if (run.id) push(`Run: ${run.id}${notice ? '' : ` (${run.directory || ''})`}`);
   if (notice) push(notice);
   if (vp.width) push(`Viewport: ${vp.width}x${vp.height} @${vp.dpr}x${vp.mobile ? ' mobile' : ''}`);
@@ -479,6 +486,13 @@ export function formatText(report: any, options: any = {}): string {
   push(`Target: ${target.finalUrl || target.requestedUrl || options?.url || '(unknown)'}`);
   if (target.httpStatus != null) push(`HTTP status: ${target.httpStatus}`);
   push(`Title: ${target.title ?? page.title ?? '(none)'}`);
+  if (report.auth) {
+    if (report.auth.status === 'unauthenticated') {
+      push(`Auth: AUTH_REQUIRED - ${report.auth.reason || 'Authentication required'}`);
+    } else if (report.auth.status === 'authenticated') {
+      push('Auth: authenticated');
+    }
+  }
   const notice = retentionNotice(report);
   if (notice) push(notice);
   if (env.browser) push(`Browser: ${env.browser}`);

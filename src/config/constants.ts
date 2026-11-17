@@ -1,5 +1,5 @@
 export const TOOL_NAME = 'agentsEye';
-export const TOOL_VERSION = '2.6.0';
+export const TOOL_VERSION = '2.7.0';
 export const SCHEMA_VERSION = '1.0';
 
 export const REF_PREFIX = '@e';
@@ -10,6 +10,7 @@ export const DEFAULT_SUMMARY_INTERACTIVE_LIMIT = 12;
 
 export const DEFAULT_MAX_OUTPUT = 12_000;
 export const DEFAULT_MAX_RETAINED_SESSIONS = 32;
+export const DEFAULT_LOGIN_TIMEOUT_MS = 120_000;
 export const CONTENT_BOUNDARY_PREFIX = '--- AGENTSEYE_PAGE_CONTENT';
 export const CONTENT_BOUNDARY_SUFFIX = '--- END_AGENTSEYE_PAGE_CONTENT';
 
@@ -104,6 +105,7 @@ export const KNOWN_SECTIONS = new Set([
   'issues',
   'meta',
   'security',
+  'auth',
 ]);
 
 export const DEFAULT_STYLE_PROPS = [

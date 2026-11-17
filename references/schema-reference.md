@@ -1,6 +1,6 @@
 # agentsEye Schema Reference
 
-> **Tool**: `agentsEye` v2.6.0  
+> **Tool**: `agentsEye` v2.7.0  
 > **Schema Version**: `1.0`  
 > **Output Formats**: `minimalSummary` (stdout), `report.json` (disk artifact), `diffReports` (structural diff)  
 
@@ -17,6 +17,13 @@ The default output printed to stdout upon running `node agentsEye.mjs <url>`. It
 ### TypeScript Definition
 
 ```typescript
+export type AuthStatus = "authenticated" | "unauthenticated" | "unknown";
+
+export interface AuthReport {
+  status: AuthStatus;
+  reason?: string;
+}
+
 export interface MinimalSummary {
   /** Execution status (true if probe completed, false on fatal error) */
   ok: boolean;
@@ -35,6 +42,9 @@ export interface MinimalSummary {
     findingsCount: number;
     findings?: Array<object>;
   };
+
+  /** Authentication audit status and redirect/form detection details */
+  auth?: AuthReport;
 
   /** Target URL and navigation metadata */
   target: {
@@ -233,6 +243,14 @@ export interface MinimalSummary {
         "findings": { "type": "array", "items": { "type": "object" } }
       }
     },
+    "auth": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": { "type": "string", "enum": ["authenticated", "unauthenticated", "unknown"] },
+        "reason": { "type": "string" }
+      }
+    },
     "target": {
       "type": "object",
       "required": ["requestedUrl", "finalUrl", "httpStatus"],
@@ -407,6 +425,7 @@ export interface FullReport {
     findingsCount: number;
     findings?: Array<object>;
   };
+  auth?: AuthReport;
   target: {
     requestedUrl: string;
     finalUrl: string;
@@ -643,6 +662,7 @@ The `issues` array in `minimalSummary` and `report.json` surfaces the following 
 | `image-missing-alt` | `info` | `<img>` tag without an `alt` attribute or with missing accessibility description. |
 | `duplicate-id` | `warn` | An identical `id` attribute appears on two or more distinct DOM elements in the tree. |
 | `low-text-contrast` | `warn` | Text color against solid background fails WCAG 2.1 AA minimum contrast ratio (4.5:1 for regular text, 3:1 for large text). |
+| `AUTH_REQUIRED` | `warn` | Target page requires authentication: HTTP 401/403 status code, redirect to an authentication path or SSO/OAuth host, or unauthenticated sign-in form with password input detected on a non-login target. Interactive login needed via `--login`. |
 
 ## 5. Offline Run Catalog (`runs`)
 

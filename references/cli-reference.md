@@ -1,6 +1,6 @@
 # agentsEye CLI Reference
 
-> **Tool**: `agentsEye` v2.6.0  
+> **Tool**: `agentsEye` v2.7.0  
 > **Node.js**: `>= 22.0.0` (native WebSocket, `node:fs/promises`, `node:crypto`)  
 > **Protocol**: Chromium DevTools Protocol (CDP) over native loopback WebSocket  
 
@@ -13,6 +13,13 @@ This reference documentation details all command-line interface commands, argume
 ```bash
 # Direct execution via Node.js
 node agentsEye.mjs <url> [options]
+
+# Interactive headed login to persist session in managed profile
+node agentsEye.mjs <url> --login
+
+# Wipe stored managed profile tokens and session data (standalone or with inspection)
+node agentsEye.mjs --clear-session
+node agentsEye.mjs <url> --clear-session
 
 # List storage/profile folders and exact retained run IDs (no browser; full JSON by default)
 node agentsEye.mjs runs [--format text] [--no-max-output]
@@ -52,6 +59,8 @@ node agentsEye.mjs --diff <before-run-id> <after-run-id>
 | `--allow-remote-cdp`| boolean | `false` | Permits non-loopback endpoints for `--cdp`. *(Unsafe: transmits unencrypted CDP over network).* |
 | `--browser` | `<path\|command>` | Auto-detected | Explicit path or command for Chromium, Google Chrome, Microsoft Edge, or Brave. |
 | `--managed` | boolean | `false` | Bypasses personal discovery and uses a dedicated persistent agentsEye profile with independent logins; --managed is incompatible with --private, --incognito, and --cdp. The managed inspection lock prevents concurrent leases. |
+| `--login`, `--interactive-login` | boolean | `false` | Launches headed managed mode for interactive user login; defaults timeout to 120,000 ms (2 minutes); waits for session tokens/cookies, login URL transition, or pressing Enter in the terminal; persists session in `profiles/<profileId>/browser/` for subsequent runs. Incompatible with `--private`, `--incognito`, and `--cdp`. |
+| `--clear-session` | boolean | `false` | Wipes stored session cookies, tokens, and browser profile data from `profiles/<profileId>/browser/` for the active managed profile. Can run standalone without a `<url>` or before an inspection run. Incompatible with `--private`, `--incognito`, and `--cdp`. Rejects with `BROWSER_PROFILE_BUSY` if the profile is currently in use. |
 | `--browser-arg` | `<arg>` | `[]` | Repeatable: pass one additional startup argument per occurrence to newly launched Chromium (also `--browser-arg=<arg>`). No effect with `--cdp` or reused browsers. Dangerous and ownership-switch overrides are rejected; see the [security model](security-model.md). |
 | `--headed` | boolean | `false` | Makes a newly launched browser visible. Newly launched `--managed --headed` windows are left running for ordinary manual login; newly launched headless managed browsers close gracefully, keeping their profile. Does not restart an attached browser. |
 | `--no-sandbox` | boolean | `false` | Passes `--no-sandbox` to Chromium. Useful in root Docker environments. *(Unsafe).* |
@@ -59,7 +68,7 @@ node agentsEye.mjs --diff <before-run-id> <after-run-id>
 | `--no-proxy` | boolean | `false` | Disables system proxy configurations for direct loopback connections. |
 | `--disable-cache` | boolean | `false` | Bypasses Chromium HTTP network cache on all requests. |
 
-Browser mode switches (--managed, --private, --incognito) are inspection-only; runs, show, diff, and clean reject them.
+Browser mode switches (--managed, --private, --incognito) are inspection-only; runs, show, diff, and clean reject them. Mode flags `--login` and `--clear-session` are likewise restricted to inspection mode.
 
 Default discovery reads only supported `DevToolsActivePort` files in known personal Chromium roots and connects directly to their strict loopback browser WebSockets. In Chrome 144+, enable `chrome://inspect/#remote-debugging` and approve the native prompt; current Edge has native opt-in without a promised minimum version. Closed/unconfigured personal browsers are not forcibly launched. No preference changes, permission bypass, profile copying or forced restart is attempted; unavailable/unauthorized endpoints fall back to the dedicated managed profile.
 

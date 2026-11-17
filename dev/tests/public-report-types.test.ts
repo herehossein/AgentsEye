@@ -348,3 +348,10 @@ export const savedOptions: InspectorOptions = {
 export const savedIds: string[] | undefined = savedOptions.runIds;
 export const savedQuery: string | null | undefined = savedOptions.query;
 export const privateSignal: AbortSignal | undefined = privateOptions.signal;
+
+export const authReport: FullReport['auth'] = {
+  status: 'authenticated',
+  reason: 'Session active',
+};
+export const authStatus: NonNullable<FullReport['auth']>['status'] = 'unauthenticated';
+export const summaryAuth: MinimalSummary['auth'] = authReport;

@@ -16,7 +16,7 @@ import {
 import { resolveSafePath, assertFileDoesNotExist } from '../security/path-guard.js';
 import { redactString } from '../security/redaction.js';
 import { logInfo, logWarn, writeFileSecure } from '../utils/helpers.js';
-import { acquireBrowser } from '../cdp/browser.js';
+import { acquireBrowser, clearManagedSession } from '../cdp/browser.js';
 import { inspectPage } from './inspect-page.js';
 import { InspectorError } from '../errors/errors.js';
 
@@ -146,6 +146,22 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       return;
     }
 
+    if (options.clearSession && !options.url) {
+      const result = await clearManagedSession(options, (message: string) =>
+        logInfo(options, message),
+      );
+      if (options.format === 'text') {
+        process.stdout.write(
+          `[agentsEye] Cleared managed session for profile ${result.profileId}\n`,
+        );
+      } else {
+        process.stdout.write(
+          `${JSON.stringify({ ok: true, profileId: result.profileId, cleared: result.cleared, message: 'Cleared session data' }, null, options.pretty ? 2 : 0)}\n`,
+        );
+      }
+      return;
+    }
+
     // Validate local options and output paths before resolving DNS or allocating browser/storage state.
     validateCustomHeaders(options.headers);
     if (options.cdp) validateCdpEndpoint(options.cdp, options.allowRemoteCdp);
@@ -174,6 +190,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     }
 
     controller.signal.throwIfAborted();
+    if (options.clearSession) {
+      await clearManagedSession(options, (message: string) => logInfo(options, message));
+    }
     if (options.private) activeRun = await createRun(options);
     controller.signal.throwIfAborted();
     browserInfo = await acquireBrowser(options, (message: string) => logInfo(options, message));
@@ -197,6 +216,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
 
       const runOptions = {
         ...options,
+        login: Boolean(options.login && index === 0),
         viewport: { ...viewport, dpr: options.viewport.dpr ?? viewport.dpr ?? 1 },
         // Each matrix entry owns one screenshot; user-specified output is copied
         // afterwards to avoid overwriting it on the second viewport.

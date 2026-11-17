@@ -65,7 +65,13 @@ import { cleanRuns, createRun, persistRun, readRun } from './storage/runs.js';
 
 import { evaluate, connectCdp } from './cdp/client.js';
 
-import { attachToCdp, findBrowser, launchBrowser } from './cdp/browser.js';
+import {
+  attachToCdp,
+  findBrowser,
+  launchBrowser,
+  clearManagedSession,
+  getManagedProfileInfo,
+} from './cdp/browser.js';
 
 import {
   attachCaptureHandlers,
@@ -89,9 +95,11 @@ import {
   performInteractions,
 } from './interactions/runner.js';
 
-import { inspectPage } from './inspector/inspect-page.js';
+import { inspectPage, detectAuthStatus } from './inspector/inspect-page.js';
 
 import { main } from './inspector/main.js';
+
+export type { AuthStatus, AuthReport } from './types/report.js';
 
 export {
   parseArgs,
@@ -129,8 +137,11 @@ export {
   validateCdpEndpoint,
   connectCdp,
   launchBrowser,
+  clearManagedSession,
+  getManagedProfileInfo,
   installRequestGuard,
   inspectPage,
+  detectAuthStatus,
   performInteractions,
   cleanupDomRefs,
   DOM_CLEANUP_SCRIPT,

@@ -76,6 +76,13 @@ export interface InteractiveItem {
 
 type BrowserMode = 'personal' | 'managed' | 'isolated-cdp' | 'private';
 
+export type AuthStatus = 'authenticated' | 'unauthenticated' | 'unknown';
+
+export interface AuthReport {
+  status: AuthStatus;
+  reason?: string;
+}
+
 interface ReportRun {
   id: string;
   directory: string;
@@ -95,6 +102,7 @@ export interface MinimalSummary {
   status: string | number;
   schemaVersion: '1.0';
   security: SecurityAudit;
+  auth?: AuthReport;
   target: {
     requestedUrl: string;
     finalUrl: string;
@@ -262,6 +270,7 @@ export interface FullReport {
   generatedAt: string;
   durationMs: number | null;
   security: SecurityAudit;
+  auth?: AuthReport;
   target: {
     requestedUrl: string;
     finalUrl: string;

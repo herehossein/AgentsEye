@@ -3,6 +3,7 @@ import { validateBrowserArg, validateCustomHeader } from '../security/url-guard.
 import { validateRunId } from '../security/path-guard.js';
 import {
   DEFAULTS,
+  DEFAULT_LOGIN_TIMEOUT_MS,
   DEFAULT_STYLE_PROPS,
   FOCUS_SLICES,
   KNOWN_SECTIONS,
@@ -228,6 +229,8 @@ export interface ParsedArgs {
   ephemeral: boolean;
   private: boolean;
   managed: boolean;
+  login: boolean;
+  clearSession: boolean;
   sanitizeInjections: 'neutralize' | 'warn' | 'none';
   extraBrowserArgs: string[];
   cleanRunIds: string[] | null;
@@ -318,6 +321,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
     ephemeral: false,
     private: false,
     managed: false,
+    login: false,
+    clearSession: false,
     sanitizeInjections: 'neutralize',
     extraBrowserArgs: [],
     cleanRunIds: null,
@@ -393,6 +398,13 @@ export function parseArgs(argv: string[]): ParsedArgs {
         break;
       case 'managed':
         options.managed = true;
+        break;
+      case 'login':
+      case 'interactive-login':
+        options.login = true;
+        break;
+      case 'clear-session':
+        options.clearSession = true;
         break;
       case 'headed':
         options.headed = true;
@@ -784,6 +796,19 @@ export function parseArgs(argv: string[]): ParsedArgs {
       '--private/--incognito does not allow persistent --out or --screenshot exports',
     );
   }
+  if (options.login && (options.private || options.cdp)) {
+    throw new UsageError('--login cannot be combined with --private/--incognito or --cdp');
+  }
+  if (options.clearSession && (options.private || options.cdp)) {
+    throw new UsageError('--clear-session cannot be combined with --private/--incognito or --cdp');
+  }
+  if (options.login) {
+    options.managed = true;
+    options.headed = true;
+    if (options.timeoutMs === DEFAULTS.timeoutMs) {
+      options.timeoutMs = DEFAULT_LOGIN_TIMEOUT_MS;
+    }
+  }
   if (options.managed && (options.private || options.cdp)) {
     throw new UsageError('--managed cannot be combined with --private/--incognito or --cdp');
   }
@@ -840,12 +865,23 @@ export function parseArgs(argv: string[]): ParsedArgs {
   } else if (options.command === 'diff') {
     if (positionals.length) throw new UsageError('--diff does not accept a target URL');
   } else {
-    if (positionals.length !== 1)
-      throw new UsageError('One target URL is required. Run --help for usage.');
-    options.url = positionals[0];
+    if (positionals.length !== 1) {
+      if (options.clearSession && !options.login && positionals.length === 0) {
+        options.url = null;
+      } else {
+        throw new UsageError('One target URL is required. Run --help for usage.');
+      }
+    } else {
+      options.url = positionals[0];
+    }
   }
-  if (options.command !== 'inspect' && (options.private || options.managed)) {
-    throw new UsageError('--private/--incognito and --managed are only available for inspection');
+  if (
+    options.command !== 'inspect' &&
+    (options.private || options.managed || options.login || options.clearSession)
+  ) {
+    throw new UsageError(
+      '--private/--incognito, --managed, --login, and --clear-session are only available for inspection',
+    );
   }
   for (const id of options.runIds) validateRunId(id);
   if (options.fullPage && !options.screenshot && options.command !== 'inspect') {

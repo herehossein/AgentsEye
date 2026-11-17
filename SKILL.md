@@ -26,7 +26,7 @@ Requires **Node.js 22+** and installed Chrome, Edge, Brave or Chromium (or brows
   ```bash
   node agentsEye.mjs clean <run-id-1> <run-id-2>
   ```
-- Bare `clean` deletes nothing and exits `2`; concurrent cleanups may overcount. Removes report directories, never browser profiles.
+- Bare `clean` deletes nothing and exits `2`; concurrent cleanups may overcount. Removes report directories, never browser profiles; use `--clear-session` to wipe stored managed browser profile data.
 - Browser mode switches (--managed, --private, --incognito) are inspection-only; runs, show, diff, and clean reject them.
 
 ### 2. Focused Evidence
@@ -79,6 +79,7 @@ Token Budgeting & Security:
 ### 6. Running Browser & Authentication
 - Default: supported personal `DevToolsActivePort` → authorized strict loopback browser WebSocket (Chrome 144+: enable `chrome://inspect/#remote-debugging`, approve native prompt; Edge: native opt-in). Closed/unconfigured personal browsers are not forcibly launched; fallback is a persistent managed profile with independent logins.
 - `--managed` skips personal discovery; `--managed --headed` leaves a new window running for manual login. New headless managed browsers close gracefully; profiles remain. Shared modes own a new background tab, not existing/active tabs: cookies/localStorage are shared, tab sessionStorage/in-memory state is not. The default context need not be the foreground GUI profile. Visiting can mutate shared auth/storage; no global permission/download overrides. Close only owned tabs/opener-proven popups; never kill attached processes/delete profiles.
+- `--login` (`--interactive-login`) launches headed managed mode for interactive user sign-in (2-min default timeout); session cookies/tokens persist in `profiles/<profileId>/browser/` for later runs. `--clear-session` wipes stored profile session state. On `AUTH_REQUIRED` or `auth.status === 'unauthenticated'`, stop autonomous retries and instruct the human developer to run `node agentsEye.mjs <url> --login`.
 - Explicit `--cdp` still creates a fresh isolated incognito context/tab; `--private --cdp` discards reports, leaving the external browser intact. Only browser endpoints; non-loopback requires `--allow-remote-cdp`. `--browser-arg` affects new launches only. [Profiles & Retention](references/browser-profiles-and-retention.md) covers storage, consent and stale locks.
 - Custom `--header "Name: Value"` applies only to the exact initial origin (scheme, host, port); matching names are stripped cross-origin.
 

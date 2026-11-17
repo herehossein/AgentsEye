@@ -4,7 +4,7 @@
 
 **An agent skill that helps your AI coding assistant inspect web apps, investigate bugs, and review fixes in a real browser.**
 
-[![Version](https://img.shields.io/badge/version-2.6.0-blue.svg)](package.json)
+[![Version](https://img.shields.io/badge/version-2.7.0-blue.svg)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen.svg)](package.json)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)
@@ -170,6 +170,8 @@ Start your app's development server, or use the URL of an existing site. With th
 Default checks try an already-running, authorized personal browser first, using only supported `DevToolsActivePort` files in known Chromium data roots. In **Chrome 144+**, open `chrome://inspect/#remote-debugging`, enable incoming debugging connections, and approve the native prompt. Current Edge offers native opt-in at `edge://inspect/#remote-debugging`; no exact minimum Edge version is promised. Closed or unconfigured personal browsers are not forcibly launched, restarted or copied. Without a usable authorized endpoint, agentsEye uses its dedicated persistent profile with **independent logins**.
 
 - **`--managed`** skips personal discovery. To sign in normally, use `node agentsEye.mjs <url> --managed --headed`; a newly launched managed window stays open after inspection. Newly launched headless managed browsers close gracefully, keeping their profile; already-attached browsers stay running.
+- **`--login`** (alias **`--interactive-login`**) launches headed managed mode for interactive user login, waits for session cookies/tokens or pressing Enter in the terminal, and persists session data in the managed profile for subsequent runs.
+- **`--clear-session`** clears stored profile and authentication data for the active managed profile (can be run standalone without a URL or alongside an inspection).
 - **`--private` / `--incognito`** uses empty disposable browser state and in-memory output, with no saved JSON/DOM or automatic screenshots. It rejects `--out`/`--screenshot` exports and cannot support later `show`/`diff`. See the privacy limits below.
 
 Personal and managed checks open a **new background tab**, not an existing or active tab. It shares cookies and `localStorage`, not an existing tab's `sessionStorage` or in-memory state; the browser-selected default context is not guaranteed to be your foreground GUI profile. Visiting a page can change shared authentication/storage indirectly. Cleanup closes only the owned tab and opener-proven popups, never unrelated tabs or personal/attached processes. See [browser profiles, consent and retention](references/browser-profiles-and-retention.md) for setup and stale-lock recovery.
@@ -229,6 +231,15 @@ node agentsEye.mjs <url> --click "#load-results" --wait-after "#results[data-rea
 Read-only and exploration-only runs do not wait. `--timeout` limits the wait; a timeout warns and inspection continues without retrying inputs. Document/URL changes stop the wait. See the [interaction guide](references/interactive-refs-guide.md#post-action-readiness) for the full behavior.
 
 For multiple screen sizes, `--matrix` stores separate snapshots in `matrix.snapshots`. A normal `diff` compares only the primary snapshot, so review the other sizes separately.
+
+For interactive authentication and session management:
+
+```bash
+node agentsEye.mjs <url> --login
+node agentsEye.mjs --clear-session
+```
+
+`--login` (alias `--interactive-login`) opens a headed managed browser window for manual sign-in, MFA, or CAPTCHA resolution, persisting credentials in the managed profile. `--clear-session` wipes the managed profile's stored cookies and session tokens.
 
 </details>
 

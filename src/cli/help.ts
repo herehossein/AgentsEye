@@ -30,6 +30,11 @@ Browser / profiles (inspection only):
     Closed/unconfigured personal browsers are not launched; the discovered context
     is not necessarily the foreground GUI profile.
   --managed                     Skip personal discovery; cannot combine with --private/--incognito or --cdp
+  --login, --interactive-login  Launch in headed managed mode for interactive user login;
+                                 waits for session tokens/cookies/URL change or Enter key;
+                                 persists session in managed profile for later runs
+  --clear-session               Wipe stored tokens and browser profile data for the active managed profile
+                                 (standalone or before inspection)
   --private, --incognito         Empty owned profile or isolated --cdp context; in-memory reports;
                                  no saved JSON/DOM, no auto screenshots, no --out/--screenshot;
                                  no later show/diff

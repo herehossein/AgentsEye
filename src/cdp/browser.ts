@@ -667,6 +667,55 @@ function browserKind(executable: string): string {
         : 'chrome';
 }
 
+export function getManagedProfileInfo(explicitBrowser?: string): {
+  profileId: string;
+  profileDirectory: string;
+  executable: string;
+} {
+  const executable = findBrowser(explicitBrowser);
+  const kind = browserKind(executable);
+  const hash = createHash('sha256')
+    .update(process.platform === 'win32' ? executable.toLowerCase() : executable)
+    .digest('hex')
+    .slice(0, 12);
+  const profileId = `managed-${kind}-${hash}`;
+  const base = dataRoot();
+  const profileDirectory = path.join(base, 'profiles', profileId, 'browser');
+  return { profileId, profileDirectory, executable };
+}
+
+export async function clearManagedSession(
+  options: any = {},
+  log: (msg: string) => void = () => {},
+): Promise<{ profileId: string; profileDirectory: string; cleared: boolean }> {
+  const { profileId, profileDirectory } = getManagedProfileInfo(options.browser);
+  const base = dataRoot();
+  await assertDataPath(base, profileDirectory);
+  const lockPath = path.join(base, 'profiles', profileId, 'inspection.lock');
+  if (fs.existsSync(lockPath)) {
+    throw new InspectorError(
+      `Cannot clear session: managed profile ${profileId} is currently in use. Retry after closing active browser or removing stale lock ${lockPath}.`,
+      'BROWSER_PROFILE_BUSY',
+    );
+  }
+  let cleared = false;
+  if (fs.existsSync(profileDirectory)) {
+    try {
+      await removeTempDir(profileDirectory);
+    } catch {
+      await fsp.rm(profileDirectory, {
+        recursive: true,
+        force: true,
+        maxRetries: 3,
+        retryDelay: 200,
+      });
+    }
+    cleared = true;
+  }
+  log(`Cleared session data for managed profile ${profileId}`);
+  return { profileId, profileDirectory, cleared };
+}
+
 export async function acquireBrowser(options: any, log: (msg: string) => void): Promise<any> {
   options.signal?.throwIfAborted();
   if (options.cdp) {
@@ -718,14 +767,8 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
       }
     }
   }
-  const kind = browserKind(executable);
-  const hash = createHash('sha256')
-    .update(process.platform === 'win32' ? executable.toLowerCase() : executable)
-    .digest('hex')
-    .slice(0, 12);
-  const profileId = `managed-${kind}-${hash}`;
+  const { profileId, profileDirectory } = getManagedProfileInfo(options.browser);
   const base = dataRoot();
-  const profileDirectory = path.join(base, 'profiles', profileId, 'browser');
   await assertDataPath(base, profileDirectory);
   await fsp.mkdir(profileDirectory, { recursive: true, mode: 0o700 });
   const lockPath = path.join(base, 'profiles', profileId, 'inspection.lock');

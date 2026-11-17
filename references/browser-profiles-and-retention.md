@@ -1,6 +1,6 @@
 # Browser Profiles, Consent & Report Retention
 
-> **Tool**: `agentsEye` v2.6.0 · **Schema**: `1.0`
+> **Tool**: `agentsEye` v2.7.0 · **Schema**: `1.0`
 
 Browser state and saved inspection reports have different lifetimes. Choose the browser mode before inspecting an authenticated or sensitive page.
 
@@ -12,7 +12,9 @@ By default, the CLI looks only for supported `DevToolsActivePort` files in known
 - **Current Edge**: Use the native remote-debugging opt-in at `edge://inspect/#remote-debugging` and approve its prompt. No exact minimum Edge version is promised; availability can depend on the installed build or policy.
 - **No usable authorized endpoint**: The CLI falls back to a dedicated persistent agentsEye browser profile with independent logins. Closed or unconfigured personal browsers are not forcibly launched. This fallback is intentional, not an attempt to obtain your personal login by another route.
 - **`--managed`**: Bypasses personal discovery and always uses that dedicated profile; --managed is incompatible with --private, --incognito, and --cdp. For ordinary manual sign-in/profile management, run `node agentsEye.mjs <url> --managed --headed`; a newly launched window is left running after inspection. Later managed checks can reuse its login.
-- Browser mode switches (--managed, --private, --incognito) are inspection-only; runs, show, diff, and clean reject them.
+- **`--login` / `--interactive-login`**: Launches a headed managed browser for interactive human sign-in (skipping personal discovery); sets the default timeout to 120 seconds (`DEFAULT_LOGIN_TIMEOUT_MS`). The window is displayed so the user can enter credentials, complete two-factor authentication (2FA/MFA), or pass interactive security challenges. Once session cookies or authentication tokens are detected (or the user presses Enter in the terminal), session state is saved in `profiles/<profileId>/browser/` so subsequent headless inspections can reuse the authenticated session. Incompatible with `--private`, `--incognito`, and `--cdp`.
+- **`--clear-session`**: Wipes stored session cookies, tokens, and browser profile data from `profiles/<profileId>/browser/` for the active managed profile. Can run standalone (`node agentsEye.mjs --clear-session`) or alongside an inspection URL. If the profile is actively locked by another process (`inspection.lock`), it aborts with `BROWSER_PROFILE_BUSY`.
+- Browser mode switches (--managed, --private, --incognito) are inspection-only; runs, show, diff, and clean reject them. Mode flags `--login` and `--clear-session` are likewise restricted to inspection mode.
 
 There is no permission bypass, preference editing, profile copying or forced restart. Since **Chrome 136**, `--remote-debugging-port` and `--remote-debugging-pipe` startup switches are not respected for the default Chrome data root; they require a non-default data directory. See [Chrome's startup restriction](https://developer.chrome.com/blog/remote-debugging-port). agentsEye does not force-launch your personal profile to work around it.
 
@@ -65,7 +67,7 @@ node agentsEye.mjs clean <task-run-id>
 
 `runs` lists the storage location, exact IDs and profile folders across projects (uncapped JSON by default; add `--format text` for readable listings, plus `--no-max-output` if text output exceeds the default cap). `show`/`diff` find new retained sessions by exact ID across projects, including per-profile OS-temp sessions. Retained sessions within a storage base maintain a rolling window of up to 32 recent sessions across profiles (configurable via `AGENTSEYE_MAX_SESSIONS`), pruning the oldest excess sessions best-effort without removing browser profiles or legacy workspace data. Legacy workspace reports remain in place and are found from their original workspace, alongside discoverable legacy OS-temp reports: no migration or retrospective deletion. Duplicate legacy IDs read the first match; targeted `clean` deletes matching leaves in the searched roots.
 
-`clean` removes report directories, never browser profiles; concurrent operations may overcount. Bare `clean` deletes nothing and exits `2`. Broad `--all`/`--older-than` modes may include native user storage, shared OS temp and current-workspace legacy roots, so may remove other projects' reports. Prefer cleaning **only this task's exact IDs**. See the [CLI reference](cli-reference.md) and [additive run metadata](schema-reference.md).
+`clean` removes report directories, never browser profiles; concurrent operations may overcount. To reset stored authentication and cookies for the managed profile, use `--clear-session` instead of `clean`. Bare `clean` deletes nothing and exits `2`. Broad `--all`/`--older-than` modes may include native user storage, shared OS temp and current-workspace legacy roots, so may remove other projects' reports. Prefer cleaning **only this task's exact IDs**. See the [CLI reference](cli-reference.md) and [additive run metadata](schema-reference.md).
 
 ## 4. Privacy is not report relocation or secure erasure
 

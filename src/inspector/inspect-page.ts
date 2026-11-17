@@ -30,6 +30,217 @@ import { sanitizeOptionsForReport } from '../reporting/views.js';
 import { formatInteractiveTreeText } from '../reporting/formatters.js';
 import type { CdpClient } from '../cdp/client.js';
 
+async function waitForInteractiveLogin(
+  cdp: CdpClient,
+  targetUrl: URL,
+  state: any,
+  options: any,
+  warnings: string[],
+): Promise<void> {
+  process.stderr.write(
+    `[agentsEye] Please log in to your account in the opened browser window. Waiting for session...\n`,
+  );
+  logInfo(options, 'Interactive login active: waiting for user session...');
+
+  const rawCookies = await cdp.send('Network.getCookies').catch(() => ({ cookies: [] }));
+  const initialCookieCount = rawCookies.cookies?.length ?? 0;
+  const initialUrlRaw = await evaluate(cdp, 'location.href', options).catch(() =>
+    targetUrl.toString(),
+  );
+  const initialUrl = String(initialUrlRaw || targetUrl.toString());
+  const readAuthStorageKeys = async (): Promise<string[]> => {
+    const res = await evaluate(
+      cdp,
+      `(() => {
+        try {
+          const keys = [...Object.keys(localStorage), ...Object.keys(sessionStorage)];
+          return keys.filter((k) => /token|auth|jwt|session|user|id_token|access_token/i.test(k));
+        } catch { return []; }
+      })()`,
+      options,
+    ).catch(() => []);
+    return Array.isArray(res) ? res.map(String) : [];
+  };
+  const initialAuthStorageKeys = new Set(await readAuthStorageKeys());
+
+  const startTime = Date.now();
+  const timeoutMs = options.timeoutMs;
+  let done = false;
+
+  const stdin = process.stdin;
+  let onData: ((chunk: Buffer) => void) | undefined;
+  if (stdin && typeof stdin.on === 'function') {
+    onData = (chunk: Buffer) => {
+      const str = chunk.toString();
+      if (str.includes('\r') || str.includes('\n')) {
+        done = true;
+        logInfo(options, 'User signaled login completion via terminal Enter key.');
+      }
+    };
+    try {
+      stdin.on('data', onData);
+      stdin.resume?.();
+    } catch {
+      // stdin might not be resumeable in some non-interactive environments
+    }
+  }
+
+  try {
+    while (!done && Date.now() - startTime < timeoutMs) {
+      options.signal?.throwIfAborted();
+      await sleep(1_000, options.signal);
+      options.signal?.throwIfAborted();
+
+      // Check URL change away from auth/login
+      const currentUrlRaw = await evaluate(cdp, 'location.href', options).catch(() => null);
+      if (currentUrlRaw) {
+        const currentUrl = String(currentUrlRaw);
+        if (
+          currentUrl !== initialUrl &&
+          !/(?:login|signin|sign-in|oauth|auth|accounts\.google|authorize)/i.test(currentUrl)
+        ) {
+          logInfo(options, `Detected navigation to post-login URL: ${redactUrl(currentUrl)}`);
+          done = true;
+          break;
+        }
+      }
+
+      // Check cookies growth
+      const currentCookieRes = await cdp.send('Network.getCookies').catch(() => ({ cookies: [] }));
+      const currentCookies = currentCookieRes.cookies ?? [];
+      const hasAuthCookie = currentCookies.some((c: any) =>
+        /session|auth|token|jwt|sid|login|user|logged/i.test(c.name),
+      );
+      if (currentCookies.length > initialCookieCount && hasAuthCookie) {
+        logInfo(options, 'Detected authenticated session cookies.');
+        done = true;
+        break;
+      }
+
+      // Check localStorage / sessionStorage for newly added auth tokens
+      const currentAuthStorageKeys = await readAuthStorageKeys();
+      if (currentAuthStorageKeys.some((k) => !initialAuthStorageKeys.has(k))) {
+        logInfo(options, 'Detected authentication tokens in web storage.');
+        done = true;
+        break;
+      }
+    }
+  } finally {
+    if (onData && stdin) {
+      try {
+        stdin.off('data', onData);
+        stdin.pause?.();
+      } catch {}
+    }
+  }
+
+  if (!done) {
+    warnings.push(`Interactive login timed out after ${timeoutMs}ms; proceeding with inspection.`);
+  } else {
+    await sleep(1_500, options.signal).catch(() => {});
+    await waitForLoad(state, options, warnings).catch(() => {});
+    await waitForNetworkIdle(state, options).catch(() => {});
+  }
+}
+
+export function detectAuthStatus({
+  targetUrl,
+  finalUrl,
+  httpStatus,
+  networkEntries,
+  probe,
+  cookies,
+}: {
+  targetUrl: URL;
+  finalUrl: string;
+  httpStatus: number | null;
+  networkEntries: any[];
+  probe: any;
+  cookies: any;
+}): { status: 'authenticated' | 'unauthenticated' | 'unknown'; reason?: string } {
+  // 1. Network Status Codes
+  if (httpStatus === 401 || httpStatus === 403) {
+    return {
+      status: 'unauthenticated',
+      reason: httpStatus === 401 ? 'HTTP 401 Unauthorized' : 'HTTP 403 Forbidden',
+    };
+  }
+  const docEntries = (networkEntries ?? []).filter(
+    (e: any) => e.resourceType === 'Document' || e.initiatorType === 'navigation',
+  );
+  const latestDoc = docEntries.length ? docEntries[docEntries.length - 1] : null;
+  if (latestDoc && (latestDoc.status === 401 || latestDoc.status === 403)) {
+    return {
+      status: 'unauthenticated',
+      reason: latestDoc.status === 401 ? 'HTTP 401 Unauthorized' : 'HTTP 403 Forbidden',
+    };
+  }
+
+  // 2. Behavioral Redirect Heuristics
+  let parsedFinal: URL | null = null;
+  try {
+    parsedFinal = new URL(finalUrl);
+  } catch {}
+
+  const targetPath = targetUrl.pathname;
+  const targetHost = targetUrl.hostname;
+  const finalPath = parsedFinal?.pathname ?? '';
+  const finalHost = parsedFinal?.hostname ?? '';
+
+  const isTargetLogin = /(?:login|signin|sign-in|auth)/i.test(targetPath);
+  const isFinalLogin =
+    /(?:^|\/)(login|signin|sign-in|auth|authenticate|sso|oauth|accounts)(?:\/|$|\.|\?)/i.test(
+      finalPath,
+    );
+  const isThirdPartyAuthHost =
+    /(?:accounts\.google\.com|login\.microsoftonline\.com|auth0\.com|okta\.com|clerk\.)/i.test(
+      finalHost,
+    );
+
+  if (!isTargetLogin && (isFinalLogin || (isThirdPartyAuthHost && finalHost !== targetHost))) {
+    return {
+      status: 'unauthenticated',
+      reason: `Redirected to authentication page: ${redactUrl(finalUrl)}`,
+    };
+  }
+
+  // 3. DOM / Form Heuristics (Password / Sign-in form detection on non-login targets)
+  const forms = probe?.forms?.items ?? [];
+  const isPasswordControl = (ctrl: any) =>
+    ctrl &&
+    ctrl.rendered !== false &&
+    (ctrl.type === 'password' || /password/i.test(ctrl.name ?? ''));
+  const hasPasswordInput = forms.some(
+    (f: any) => isPasswordControl(f) || (f?.inputs ?? []).some(isPasswordControl),
+  );
+  const interactiveHasPassword = (probe?.interactive?.items ?? []).some(isPasswordControl);
+
+  if (!isTargetLogin && (hasPasswordInput || interactiveHasPassword)) {
+    return {
+      status: 'unauthenticated',
+      reason: 'Unauthenticated sign-in form with password input detected',
+    };
+  }
+
+  // 4. Token & Storage Inspection
+  const localKeys = probe?.storage?.localStorage?.entries?.map((e: any) => e.key) ?? [];
+  const sessionKeys = probe?.storage?.sessionStorage?.entries?.map((e: any) => e.key) ?? [];
+  const allStorageKeys = [...localKeys, ...sessionKeys];
+  const hasAuthToken = allStorageKeys.some((k: string) =>
+    /token|auth|jwt|session|access_token|id_token/i.test(k),
+  );
+  const cookieList = cookies?.entries ?? cookies?.items ?? [];
+  const hasAuthCookie = cookieList.some((c: any) =>
+    /session|auth|token|jwt|sid|logged/i.test(c.name ?? ''),
+  );
+
+  if (hasAuthToken || hasAuthCookie) {
+    return { status: 'authenticated' };
+  }
+
+  return { status: 'unknown' };
+}
+
 export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: any): Promise<any> {
   const warnings: string[] = [];
   const startedAt = Date.now();
@@ -72,6 +283,10 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
     }
     state.mainFrameId = navigation.frameId || state.mainFrameId;
     await waitForLoad(state, options, warnings);
+
+    if (options.login) {
+      await waitForInteractiveLogin(cdp, targetUrl, state, options, warnings);
+    }
 
     if (options.waitFor) {
       const found = await waitForSelector(cdp, options.waitFor, options);
@@ -202,12 +417,33 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
     const mainDocument = state.mainDocumentResponse;
     const httpStatus = mainDocument?.status ?? null;
 
+    const auth = detectAuthStatus({
+      targetUrl,
+      finalUrl,
+      httpStatus,
+      networkEntries,
+      probe,
+      cookies,
+    });
+
+    if (auth.status === 'unauthenticated') {
+      const issueMessage = `Authentication required: ${auth.reason || 'Page requires active user session'}`;
+      probe.issues = probe.issues || [];
+      probe.issues.unshift({
+        code: 'AUTH_REQUIRED',
+        severity: 'warn',
+        message: issueMessage,
+      });
+      warnings.push(`${issueMessage}. Run with --login to authenticate interactively.`);
+    }
+
     const report: any = {
       ok: true,
       schemaVersion: SCHEMA_VERSION,
       tool: { name: TOOL_NAME, version: TOOL_VERSION },
       generatedAt: new Date().toISOString(),
       durationMs: null,
+      auth,
       target: {
         requestedUrl: targetUrl.toString(),
         finalUrl,

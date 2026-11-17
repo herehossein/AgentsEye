@@ -14,6 +14,8 @@ export function sanitizeOptionsForReport(options: any, finalUrl: string): any {
     headed: options.headed,
     private: Boolean(options.private),
     managed: Boolean(options.managed),
+    login: Boolean(options.login),
+    clearSession: Boolean(options.clearSession),
     temp: Boolean(options.temp),
     ephemeral: Boolean(options.ephemeral),
     viewport: options.viewport,
@@ -409,6 +411,14 @@ export function minimalSummary(report: any): any {
       finalUrl: shortText(report.target?.finalUrl, 240),
       title: shortText(report.target?.title, 120),
     },
+    ...(report.auth
+      ? {
+          auth: {
+            status: report.auth.status,
+            ...(report.auth.reason ? { reason: shortText(report.auth.reason, 200) } : {}),
+          },
+        }
+      : {}),
     run: report.run,
     ...(notice ? { details: notice } : {}),
     viewport: report.environment?.viewport,
