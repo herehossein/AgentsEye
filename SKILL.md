@@ -27,7 +27,7 @@ Requires **Node.js 22+** and installed Chrome, Edge, Brave or Chromium (or brows
   node agentsEye.mjs clean <run-id-1> <run-id-2>
   ```
 - Bare `clean` deletes nothing and exits `2`; concurrent cleanups may overcount. Removes report directories, never browser profiles; use `--clear-session` to wipe stored managed browser profile data.
-- Browser mode switches (--managed, --private, --incognito) are inspection-only; runs, show, diff, and clean reject them.
+- Browser mode switches (--managed, --private, --incognito, --login, --clear-session) are inspection-only; runs, show, diff, and clean reject them.
 
 ### 2. Focused Evidence
 Start with default budgeted summary:

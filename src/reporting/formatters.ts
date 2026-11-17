@@ -273,6 +273,9 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
     );
   }
   push(`Target: ${target.finalUrl || target.requestedUrl || '(unknown)'}`);
+  if (report.auth?.status === 'unauthenticated') {
+    push(`Auth: AUTH_REQUIRED - ${report.auth.reason || 'Authentication required'}`);
+  }
   if (run.id) push(`Run: ${run.id}`);
   if (notice) push(notice);
 

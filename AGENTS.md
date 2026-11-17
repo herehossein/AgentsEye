@@ -1,6 +1,6 @@
 # agentsEye repository instructions
 
-> **Project**: `agentsEye` v2.7.0
+> **Project**: `agentsEye` v2.7.1
 
 ## Development
 
@@ -30,7 +30,7 @@
 - Default CLI discovery attaches only to supported authorized personal loopback browser WebSockets; otherwise it uses a persistent managed profile with independent logins. Closed/unconfigured personal browsers are not forcibly launched. `--managed` skips personal discovery; `--managed --headed` leaves a newly launched browser running for manual login. Both shared modes own a new background tab, not an existing/active tab; cookies/localStorage are shared, existing tab sessionStorage/in-memory state is not. The default context is not necessarily the foreground GUI profile.
 - `--private` / `--incognito` uses empty disposable browser state and in-memory reports: no saved JSON/DOM or automatic screenshots, no `--out`/`--screenshot`, no later `show`/`diff`. Success/error/catchable-signal cleanup is best-effort, not secure erasure; forced exits/locks may leave data and stdout/transcripts remain. Neither `--temp` nor `--ephemeral` makes shared browser state private. See [browser profiles and retention](references/browser-profiles-and-retention.md).
 - Clean only task IDs with `node dist/agentsEye.mjs clean <id>`; broad modes include native user storage, shared OS-temp/legacy roots; concurrent deletions may overcount. Counts are removed report directories, never browser profiles. Bare `clean` deletes nothing and exits `2`.
-- Browser mode switches (--managed, --private, --incognito) are inspection-only; runs, show, diff, and clean reject them. For a busy managed `profiles/<profileId>/inspection.lock`, retry; after forced termination check its owner PID and remove only a stale lock, never browser state.
+- Browser mode switches (--managed, --private, --incognito, --login, --clear-session) are inspection-only; runs, show, diff, and clean reject them. For a busy managed `profiles/<profileId>/inspection.lock`, retry; after forced termination check its owner PID and remove only a stale lock, never browser state.
 - Exit `0`/`report.ok === true` means inspection completed, not a clean page. Inspect `issues`, `network.failures`, `errors.uncaught`. Exit `1`: runtime/DNS failure; `2`: usage/SSRF-policy rejection.
 - For web bugfixes, use before/after runs and `node dist/agentsEye.mjs diff <before-id> <after-id>`; require `summary.newErrors === 0` and `summary.newIssues === 0`, and check the original defect.
 - Avoid `--full` stdout; use `--focus` or `node dist/agentsEye.mjs show <id> <dotted.path>`. Slices available: `issues`, `forms`, `dom`, `network`, `perf`, `console`, `storage`, `interactive`.

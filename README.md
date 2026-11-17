@@ -4,7 +4,7 @@
 
 **An agent skill that helps your AI coding assistant inspect web apps, investigate bugs, and review fixes in a real browser.**
 
-[![Version](https://img.shields.io/badge/version-2.7.0-blue.svg)](package.json)
+[![Version](https://img.shields.io/badge/version-2.7.1-blue.svg)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen.svg)](package.json)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)
@@ -289,7 +289,7 @@ node agentsEye.mjs clean <run-id>
 ```
 
 Deleting an inspection also deletes its saved screenshots, never its browser profile or login; concurrent cleanups may overcount. `clean` without an ID or a cleanup option deletes nothing and exits `2`.
-Browser mode switches (--managed, --private, --incognito) are inspection-only; runs, show, diff, and clean reject them.
+Browser mode switches (--managed, --private, --incognito, --login, --clear-session) are inspection-only; runs, show, diff, and clean reject them.
 
 For a sensitive one-time check, use `--private` (alias `--incognito`), not just `--temp` or `--ephemeral`. Private output remains available in memory/stdout, but saved reports are not queryable after exit and explicit exports are rejected even with `--allow-outside-cwd`. Success, errors and catchable signals trigger best-effort cleanup of owned temporary artifacts and browser state. Forced exits, crashes, power loss or locked files can leave data; deletion is **not secure erasure**, and stdout, agent transcripts and backups cannot be retracted. See the [retention guide](references/browser-profiles-and-retention.md).
 

@@ -1010,6 +1010,9 @@ export function inPageProbe(config) {
         accessibleName: cleanName,
         text: cut(textOf(el), config.textLimit),
         type: el.getAttribute('type') || (el.tagName === 'INPUT' ? 'text' : null),
+        ...(el.tagName === 'INPUT' && el.getAttribute('autocomplete')
+          ? { autocomplete: el.getAttribute('autocomplete') }
+          : {}),
         placeholder: el.getAttribute('placeholder') || null,
         value:
           el.tagName === 'INPUT' || el.tagName === 'TEXTAREA'

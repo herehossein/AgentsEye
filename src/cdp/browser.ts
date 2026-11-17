@@ -189,6 +189,7 @@ export interface AttachToCdpOptions {
   connect?: (wsUrl: string, options?: any) => Promise<any>;
   getJson?: (url: string, options?: any) => Promise<any>;
   sharedProfile?: boolean;
+  background?: boolean;
   signal?: AbortSignal;
 }
 
@@ -201,6 +202,7 @@ export async function attachToCdp(
     connect = connectCdp,
     getJson = httpJson,
     sharedProfile = false,
+    background = true,
     signal,
   }: AttachToCdpOptions = {},
 ): Promise<AttachedCdpResult> {
@@ -361,7 +363,7 @@ export async function attachToCdp(
       {
         url: 'about:blank',
         browserContextId,
-        background: true,
+        background,
       },
       {
         onLateResult: (result: any) => {
@@ -591,6 +593,7 @@ async function launchProfile(
     attached = await attachToCdp(`http://127.0.0.1:${port}`, {
       timeoutMs: startTimeout,
       sharedProfile: persistent,
+      background: !options.login,
       signal: options.signal,
     });
     if (persistent && options.headed) {
@@ -684,6 +687,22 @@ export function getManagedProfileInfo(explicitBrowser?: string): {
   return { profileId, profileDirectory, executable };
 }
 
+function isLoopbackPortOpen(port: number, timeoutMs = 200): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host: '127.0.0.1', port });
+    let settled = false;
+    const finish = (open: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(open);
+    };
+    socket.setTimeout(timeoutMs, () => finish(false));
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+}
+
 export async function clearManagedSession(
   options: any = {},
   log: (msg: string) => void = () => {},
@@ -692,25 +711,70 @@ export async function clearManagedSession(
   const base = dataRoot();
   await assertDataPath(base, profileDirectory);
   const lockPath = path.join(base, 'profiles', profileId, 'inspection.lock');
-  if (fs.existsSync(lockPath)) {
-    throw new InspectorError(
-      `Cannot clear session: managed profile ${profileId} is currently in use. Retry after closing active browser or removing stale lock ${lockPath}.`,
-      'BROWSER_PROFILE_BUSY',
-    );
-  }
-  let cleared = false;
-  if (fs.existsSync(profileDirectory)) {
-    try {
-      await removeTempDir(profileDirectory);
-    } catch {
-      await fsp.rm(profileDirectory, {
-        recursive: true,
-        force: true,
-        maxRetries: 3,
-        retryDelay: 200,
-      });
+  await fsp.mkdir(path.dirname(lockPath), { recursive: true, mode: 0o700 });
+  const lock = await fsp.open(lockPath, 'wx', 0o600).catch((error: any) => {
+    if (error.code === 'EEXIST') {
+      throw new InspectorError(
+        `Cannot clear session: managed profile ${profileId} is currently in use. Retry after closing active browser or removing stale lock ${lockPath}.`,
+        'BROWSER_PROFILE_BUSY',
+      );
     }
-    cleared = true;
+    throw error;
+  });
+  let cleared = false;
+  try {
+    options.signal?.throwIfAborted();
+    await lock.writeFile(String(process.pid));
+    const endpoint = await readDevToolsEndpoint(profileDirectory);
+    if (endpoint) {
+      const connect = options.connect ?? connectCdp;
+      let wasOpen = false;
+      try {
+        const browserCdp = await connect(endpoint, {
+          commandTimeoutMs: Math.min(options.timeoutMs ?? 5_000, 3_000),
+          signal: options.signal,
+        });
+        wasOpen = true;
+        try {
+          await browserCdp.send('Browser.close', {}, { timeoutMs: 2_000 }).catch(() => {});
+        } finally {
+          browserCdp.close();
+        }
+      } catch {
+        options.signal?.throwIfAborted();
+      }
+      if (wasOpen) {
+        const port = Number(new URL(endpoint).port);
+        const deadline = Date.now() + 3_000;
+        while (Date.now() < deadline) {
+          if (!(await readDevToolsEndpoint(profileDirectory))) break;
+          if (!Number.isInteger(port) || port <= 0 || !(await isLoopbackPortOpen(port, 200))) {
+            break;
+          }
+          await sleep(100, options.signal);
+        }
+        await sleep(100, options.signal);
+      }
+    }
+    if (fs.existsSync(profileDirectory)) {
+      try {
+        await removeTempDir(profileDirectory);
+      } catch {
+        await fsp.rm(profileDirectory, {
+          recursive: true,
+          force: true,
+          maxRetries: 3,
+          retryDelay: 200,
+        });
+      }
+      cleared = true;
+    }
+  } finally {
+    try {
+      await lock.close();
+    } finally {
+      await fsp.unlink(lockPath).catch(() => {});
+    }
   }
   log(`Cleared session data for managed profile ${profileId}`);
   return { profileId, profileDirectory, cleared };
@@ -803,6 +867,7 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
       lease = await attachToCdp(endpoint, {
         ...options,
         sharedProfile: true,
+        background: !options.login,
         timeoutMs: Math.min(options.timeoutMs, 1_500),
       }).catch((error: any) => {
         if (error.cleanupIncomplete) throw error;

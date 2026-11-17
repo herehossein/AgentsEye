@@ -41,6 +41,8 @@ export interface InspectorOptions {
   viewports?: ViewportConfig[];
   matrix?: boolean;
   timeoutMs: number;
+  explicitTimeout?: boolean;
+  loginTimeoutMs?: number | null;
   waitMs: number;
   idleMs: number;
   networkIdle: boolean;
@@ -60,6 +62,8 @@ export interface InspectorOptions {
   extraBrowserArgs?: string[];
   private?: boolean;
   managed?: boolean;
+  login?: boolean;
+  clearSession?: boolean;
   profileId?: string;
   signal?: AbortSignal;
   selector?: string;

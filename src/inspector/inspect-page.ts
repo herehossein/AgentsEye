@@ -42,37 +42,99 @@ async function waitForInteractiveLogin(
   );
   logInfo(options, 'Interactive login active: waiting for user session...');
 
-  const rawCookies = await cdp.send('Network.getCookies').catch(() => ({ cookies: [] }));
-  const initialCookieCount = rawCookies.cookies?.length ?? 0;
-  const initialUrlRaw = await evaluate(cdp, 'location.href', options).catch(() =>
+  // Let initial client-side SPA redirects to the login screen settle before capturing baseline.
+  await waitForNetworkIdle(state, options).catch(() => {});
+  await sleep(1_500, options.signal);
+
+  const loginPageUrlRaw = await evaluate(cdp, 'location.href', options).catch(() =>
     targetUrl.toString(),
   );
-  const initialUrl = String(initialUrlRaw || targetUrl.toString());
-  const readAuthStorageKeys = async (): Promise<string[]> => {
+  const loginPageUrl = String(loginPageUrlRaw || targetUrl.toString());
+
+  const readTargetCookies = async (): Promise<Map<string, string>> => {
+    const res = await cdp
+      .send('Network.getCookies', { urls: [targetUrl.origin] })
+      .catch(() => ({ cookies: [] }));
+    const map = new Map<string, string>();
+    for (const c of res?.cookies ?? []) {
+      if (c && typeof c.name === 'string') {
+        map.set(c.name, String(c.value ?? ''));
+      }
+    }
+    return map;
+  };
+
+  const readTargetStorage = async (): Promise<Map<string, string>> => {
     const res = await evaluate(
       cdp,
       `(() => {
         try {
-          const keys = [...Object.keys(localStorage), ...Object.keys(sessionStorage)];
-          return keys.filter((k) => /token|auth|jwt|session|user|id_token|access_token/i.test(k));
+          if (location.origin !== ${JSON.stringify(targetUrl.origin)}) return [];
+          const entries = [];
+          try {
+            for (let i = 0; i < localStorage.length; i += 1) {
+              const k = localStorage.key(i);
+              if (k != null) entries.push(['local:' + k, String(localStorage.getItem(k) ?? '')]);
+            }
+          } catch {}
+          try {
+            for (let i = 0; i < sessionStorage.length; i += 1) {
+              const k = sessionStorage.key(i);
+              if (k != null) entries.push(['session:' + k, String(sessionStorage.getItem(k) ?? '')]);
+            }
+          } catch {}
+          return entries;
         } catch { return []; }
       })()`,
       options,
     ).catch(() => []);
-    return Array.isArray(res) ? res.map(String) : [];
+    const map = new Map<string, string>();
+    if (Array.isArray(res)) {
+      for (const item of res) {
+        if (Array.isArray(item) && typeof item[0] === 'string') {
+          map.set(item[0], String(item[1] ?? ''));
+        }
+      }
+    }
+    return map;
   };
-  const initialAuthStorageKeys = new Set(await readAuthStorageKeys());
+
+  const hasActivePasswordInput = async (): Promise<boolean> => {
+    const res = await evaluate(
+      cdp,
+      `(() => {
+        try {
+          const inputs = document.querySelectorAll('input[type="password"]');
+          for (const el of inputs) {
+            if (el.disabled || el.hidden) continue;
+            const style = getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden') continue;
+            const rect = el.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) return true;
+          }
+          return false;
+        } catch { return false; }
+      })()`,
+      options,
+    ).catch(() => false);
+    return Boolean(res);
+  };
+
+  const baselineCookies = await readTargetCookies();
+  const baselineStorage = await readTargetStorage();
 
   const startTime = Date.now();
-  const timeoutMs = options.timeoutMs;
+  const timeoutMs = options.loginTimeoutMs ?? options.timeoutMs;
   let done = false;
+  let manualEnter = false;
 
   const stdin = process.stdin;
   let onData: ((chunk: Buffer) => void) | undefined;
-  if (stdin && typeof stdin.on === 'function') {
+  if (stdin && typeof stdin.on === 'function' && !stdin.destroyed && !stdin.readableEnded) {
     onData = (chunk: Buffer) => {
       const str = chunk.toString();
       if (str.includes('\r') || str.includes('\n')) {
+        manualEnter = true;
         done = true;
         logInfo(options, 'User signaled login completion via terminal Enter key.');
       }
@@ -81,7 +143,7 @@ async function waitForInteractiveLogin(
       stdin.on('data', onData);
       stdin.resume?.();
     } catch {
-      // stdin might not be resumeable in some non-interactive environments
+      // stdin might not be resumable in some non-interactive environments
     }
   }
 
@@ -89,38 +151,72 @@ async function waitForInteractiveLogin(
     while (!done && Date.now() - startTime < timeoutMs) {
       options.signal?.throwIfAborted();
       await sleep(1_000, options.signal);
+      if (done || manualEnter) break;
       options.signal?.throwIfAborted();
 
-      // Check URL change away from auth/login
       const currentUrlRaw = await evaluate(cdp, 'location.href', options).catch(() => null);
-      if (currentUrlRaw) {
-        const currentUrl = String(currentUrlRaw);
+      if (!currentUrlRaw) continue;
+      const currentUrl = String(currentUrlRaw);
+      let currentParsed: URL;
+      try {
+        currentParsed = new URL(currentUrl);
+      } catch {
+        continue;
+      }
+      if (currentParsed.origin !== targetUrl.origin) {
+        continue;
+      }
+
+      let autoReason: string | null = null;
+
+      // 1. New or modified target-origin auth cookie
+      const currentCookies = await readTargetCookies();
+      for (const [name, value] of currentCookies) {
         if (
-          currentUrl !== initialUrl &&
-          !/(?:login|signin|sign-in|oauth|auth|accounts\.google|authorize)/i.test(currentUrl)
+          /session|auth|token|jwt|sid|user|logged/i.test(name) &&
+          !/csrf|xsrf|state|nonce|captcha/i.test(name) &&
+          (!baselineCookies.has(name) || baselineCookies.get(name) !== value)
         ) {
-          logInfo(options, `Detected navigation to post-login URL: ${redactUrl(currentUrl)}`);
-          done = true;
+          autoReason = 'Detected authenticated session cookies.';
           break;
         }
       }
 
-      // Check cookies growth
-      const currentCookieRes = await cdp.send('Network.getCookies').catch(() => ({ cookies: [] }));
-      const currentCookies = currentCookieRes.cookies ?? [];
-      const hasAuthCookie = currentCookies.some((c: any) =>
-        /session|auth|token|jwt|sid|login|user|logged/i.test(c.name),
-      );
-      if (currentCookies.length > initialCookieCount && hasAuthCookie) {
-        logInfo(options, 'Detected authenticated session cookies.');
-        done = true;
-        break;
+      // 2. New or updated auth key in localStorage / sessionStorage
+      if (!autoReason) {
+        const currentStorage = await readTargetStorage();
+        for (const [prefixedKey, value] of currentStorage) {
+          const rawKey = prefixedKey.slice(prefixedKey.indexOf(':') + 1);
+          if (
+            /token|auth|jwt|session|user|id_token|access_token/i.test(rawKey) &&
+            !/csrf|xsrf|state|nonce|captcha/i.test(rawKey) &&
+            (!baselineStorage.has(prefixedKey) || baselineStorage.get(prefixedKey) !== value)
+          ) {
+            autoReason = 'Detected authentication tokens in web storage.';
+            break;
+          }
+        }
       }
 
-      // Check localStorage / sessionStorage for newly added auth tokens
-      const currentAuthStorageKeys = await readAuthStorageKeys();
-      if (currentAuthStorageKeys.some((k) => !initialAuthStorageKeys.has(k))) {
-        logInfo(options, 'Detected authentication tokens in web storage.');
+      // 3. URL transition away from loginPageUrl to a non-auth/non-2FA path
+      if (!autoReason) {
+        const pathAndQuery = currentParsed.pathname + currentParsed.search + currentParsed.hash;
+        if (
+          currentUrl !== loginPageUrl &&
+          !/(?:login|signin|sign-in|auth|oauth|sso|2fa|mfa|otp|verify|challenge|step-)/i.test(
+            pathAndQuery,
+          )
+        ) {
+          autoReason = `Detected navigation to post-login URL: ${redactUrl(currentUrl)}`;
+        }
+      }
+
+      if (manualEnter) break;
+      if (autoReason) {
+        if (await hasActivePasswordInput()) {
+          continue;
+        }
+        logInfo(options, autoReason);
         done = true;
         break;
       }
@@ -137,7 +233,29 @@ async function waitForInteractiveLogin(
   if (!done) {
     warnings.push(`Interactive login timed out after ${timeoutMs}ms; proceeding with inspection.`);
   } else {
-    await sleep(1_500, options.signal).catch(() => {});
+    state.network.entries.length = 0;
+    state.network.requests.clear();
+    state.network.activeRequests.clear();
+    state.network.dropped = 0;
+    state.network.truncated = false;
+    state.inflight = 0;
+    state.lastNetworkActivity = Date.now();
+    state.console.entries.length = 0;
+    state.console.counts = {};
+    state.console.truncated = false;
+    state.errors.uncaught.length = 0;
+    state.errors.logErrors.length = 0;
+    state.dialogs.length = 0;
+    state.mainDocumentResponse = null;
+    state.loadFired = false;
+
+    const afterUrl = await evaluate(cdp, 'location.href', options).catch(() => null);
+    if (String(afterUrl || '') === targetUrl.toString()) {
+      await cdp.send('Page.reload', {});
+    } else {
+      const nav = await cdp.send('Page.navigate', { url: targetUrl.toString() });
+      if (nav?.frameId) state.mainFrameId = nav.frameId;
+    }
     await waitForLoad(state, options, warnings).catch(() => {});
     await waitForNetworkIdle(state, options).catch(() => {});
   }
@@ -158,6 +276,17 @@ export function detectAuthStatus({
   probe: any;
   cookies: any;
 }): { status: 'authenticated' | 'unauthenticated' | 'unknown'; reason?: string } {
+  let parsedFinal: URL | null = null;
+  try {
+    parsedFinal = new URL(finalUrl);
+  } catch {}
+
+  const targetPath = targetUrl.pathname;
+  const targetHost = targetUrl.hostname;
+  const finalPath = parsedFinal?.pathname ?? '';
+  const finalHost = parsedFinal?.hostname ?? '';
+  const isTargetLogin = /(?:login|signin|sign-in|auth)/i.test(targetPath);
+
   // 1. Network Status Codes
   if (httpStatus === 401 || httpStatus === 403) {
     return {
@@ -176,18 +305,23 @@ export function detectAuthStatus({
     };
   }
 
+  const hasSameOriginApiAuthFailure = (networkEntries ?? []).some((e: any) => {
+    if (e?.resourceType !== 'Fetch' && e?.resourceType !== 'XHR') return false;
+    if (e.status !== 401 && e.status !== 403) return false;
+    try {
+      return new URL(e.url).origin === targetUrl.origin;
+    } catch {
+      return false;
+    }
+  });
+  if (!isTargetLogin && hasSameOriginApiAuthFailure) {
+    return {
+      status: 'unauthenticated',
+      reason: 'Same-origin API request returned HTTP 401/403',
+    };
+  }
+
   // 2. Behavioral Redirect Heuristics
-  let parsedFinal: URL | null = null;
-  try {
-    parsedFinal = new URL(finalUrl);
-  } catch {}
-
-  const targetPath = targetUrl.pathname;
-  const targetHost = targetUrl.hostname;
-  const finalPath = parsedFinal?.pathname ?? '';
-  const finalHost = parsedFinal?.hostname ?? '';
-
-  const isTargetLogin = /(?:login|signin|sign-in|auth)/i.test(targetPath);
   const isFinalLogin =
     /(?:^|\/)(login|signin|sign-in|auth|authenticate|sso|oauth|accounts)(?:\/|$|\.|\?)/i.test(
       finalPath,
@@ -206,16 +340,61 @@ export function detectAuthStatus({
 
   // 3. DOM / Form Heuristics (Password / Sign-in form detection on non-login targets)
   const forms = probe?.forms?.items ?? [];
-  const isPasswordControl = (ctrl: any) =>
-    ctrl &&
-    ctrl.rendered !== false &&
-    (ctrl.type === 'password' || /password/i.test(ctrl.name ?? ''));
-  const hasPasswordInput = forms.some(
-    (f: any) => isPasswordControl(f) || (f?.inputs ?? []).some(isPasswordControl),
-  );
-  const interactiveHasPassword = (probe?.interactive?.items ?? []).some(isPasswordControl);
+  const isRawPasswordControl = (ctrl: any) =>
+    Boolean(
+      ctrl &&
+      ctrl.rendered !== false &&
+      (ctrl.type === 'password' || /password/i.test(ctrl.name ?? '')),
+    );
+  const isNewPasswordControl = (ctrl: any) =>
+    Boolean(ctrl && /\bnew-password\b/i.test(String(ctrl.autocomplete ?? '')));
+  const isSignInPasswordControl = (ctrl: any) =>
+    isRawPasswordControl(ctrl) && !isNewPasswordControl(ctrl);
 
-  if (!isTargetLogin && (hasPasswordInput || interactiveHasPassword)) {
+  const formControls: any[] = [];
+  for (const f of forms) {
+    if (!f) continue;
+    if (Array.isArray(f.inputs)) {
+      formControls.push(...f.inputs);
+    } else {
+      formControls.push(f);
+    }
+  }
+  const rawFormPasswords = formControls.filter(isRawPasswordControl);
+  const hasSignInFormPassword = rawFormPasswords.some((ctrl) => !isNewPasswordControl(ctrl));
+  const allFormPasswordsAreNew =
+    rawFormPasswords.length > 0 && rawFormPasswords.every(isNewPasswordControl);
+
+  const interactiveItems = probe?.interactive?.items ?? [];
+  const interactiveHasPassword =
+    !allFormPasswordsAreNew && interactiveItems.some(isSignInPasswordControl);
+
+  const landmarkCount = (entry: any): number =>
+    typeof entry?.count === 'number'
+      ? entry.count
+      : Array.isArray(entry?.items)
+        ? entry.items.length
+        : 0;
+  const mainCount = landmarkCount(probe?.landmarks?.main);
+  const navCount =
+    landmarkCount(probe?.landmarks?.navigation) + landmarkCount(probe?.landmarks?.nav);
+  const asideCount =
+    landmarkCount(probe?.landmarks?.complementary) + landmarkCount(probe?.landmarks?.aside);
+  const totalInteractiveCount =
+    typeof probe?.interactive?.count === 'number'
+      ? probe.interactive.count
+      : interactiveItems.length;
+  const nonPasswordInteractiveCount = interactiveItems.filter(
+    (ctrl: any) => !isRawPasswordControl(ctrl),
+  ).length;
+  const didNotRedirect = parsedFinal !== null && parsedFinal.pathname === targetUrl.pathname;
+  const hasRichAppShell =
+    didNotRedirect &&
+    mainCount > 0 &&
+    (navCount > 0 || asideCount > 0) &&
+    (totalInteractiveCount >= 5 || nonPasswordInteractiveCount >= 4);
+
+  if (!isTargetLogin && !hasRichAppShell && (hasSignInFormPassword || interactiveHasPassword)) {
     return {
       status: 'unauthenticated',
       reason: 'Unauthenticated sign-in form with password input detected',
@@ -226,15 +405,23 @@ export function detectAuthStatus({
   const localKeys = probe?.storage?.localStorage?.entries?.map((e: any) => e.key) ?? [];
   const sessionKeys = probe?.storage?.sessionStorage?.entries?.map((e: any) => e.key) ?? [];
   const allStorageKeys = [...localKeys, ...sessionKeys];
-  const hasAuthToken = allStorageKeys.some((k: string) =>
-    /token|auth|jwt|session|access_token|id_token/i.test(k),
+  const hasAuthToken = allStorageKeys.some(
+    (k: string) =>
+      /token|auth|jwt|session|access_token|id_token/i.test(k) && !/csrf|xsrf|state|nonce/i.test(k),
   );
   const cookieList = cookies?.entries ?? cookies?.items ?? [];
-  const hasAuthCookie = cookieList.some((c: any) =>
-    /session|auth|token|jwt|sid|logged/i.test(c.name ?? ''),
-  );
+  const hasAuthCookie = cookieList.some((c: any) => {
+    const name = c?.name ?? '';
+    return /session|auth|token|jwt|sid|logged/i.test(name) && !/csrf|xsrf|state|nonce/i.test(name);
+  });
+  const redirectedProtectedToRoot =
+    targetUrl.pathname !== '/' && parsedFinal !== null && parsedFinal.pathname === '/';
 
-  if (hasAuthToken || hasAuthCookie) {
+  if (
+    !redirectedProtectedToRoot &&
+    !hasSameOriginApiAuthFailure &&
+    (hasAuthToken || hasAuthCookie)
+  ) {
     return { status: 'authenticated' };
   }
 
@@ -273,6 +460,9 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
       signal: options.signal,
     });
     logInfo(options, `Navigating to ${redactUrl(targetUrl.toString())}`);
+    if (options.login) {
+      await cdp.send('Page.bringToFront').catch(() => {});
+    }
     const navigation = await cdp.send('Page.navigate', { url: targetUrl.toString() });
     if (navigation.errorText) {
       if (navigation.errorText.includes('ERR_HTTP_RESPONSE_CODE_FAILURE')) {

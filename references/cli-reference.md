@@ -1,6 +1,6 @@
 # agentsEye CLI Reference
 
-> **Tool**: `agentsEye` v2.7.0  
+> **Tool**: `agentsEye` v2.7.1  
 > **Node.js**: `>= 22.0.0` (native WebSocket, `node:fs/promises`, `node:crypto`)  
 > **Protocol**: Chromium DevTools Protocol (CDP) over native loopback WebSocket  
 
@@ -68,7 +68,7 @@ node agentsEye.mjs --diff <before-run-id> <after-run-id>
 | `--no-proxy` | boolean | `false` | Disables system proxy configurations for direct loopback connections. |
 | `--disable-cache` | boolean | `false` | Bypasses Chromium HTTP network cache on all requests. |
 
-Browser mode switches (--managed, --private, --incognito) are inspection-only; runs, show, diff, and clean reject them. Mode flags `--login` and `--clear-session` are likewise restricted to inspection mode.
+Browser mode switches (--managed, --private, --incognito, --login, --clear-session) are inspection-only; runs, show, diff, and clean reject them.
 
 Default discovery reads only supported `DevToolsActivePort` files in known personal Chromium roots and connects directly to their strict loopback browser WebSockets. In Chrome 144+, enable `chrome://inspect/#remote-debugging` and approve the native prompt; current Edge has native opt-in without a promised minimum version. Closed/unconfigured personal browsers are not forcibly launched. No preference changes, permission bypass, profile copying or forced restart is attempted; unavailable/unauthorized endpoints fall back to the dedicated managed profile.
 

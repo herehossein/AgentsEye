@@ -171,6 +171,8 @@ export interface ParsedArgs {
   locale: string | null;
   headers: Array<{ name: string; value: string }>;
   timeoutMs: number;
+  explicitTimeout: boolean;
+  loginTimeoutMs: number | null;
   waitFor: string | null;
   waitAfter: string | null;
   waitMs: number;
@@ -263,6 +265,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
     locale: null,
     headers: [],
     timeoutMs: DEFAULTS.timeoutMs,
+    explicitTimeout: false,
+    loginTimeoutMs: null,
     waitFor: null,
     waitAfter: null,
     waitMs: DEFAULTS.waitMs,
@@ -513,6 +517,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
         break;
       case 'timeout':
         options.timeoutMs = parseInteger(take(), '--timeout', { min: 100, max: 600_000 });
+        options.explicitTimeout = true;
         break;
       case 'wait-for':
         options.waitFor = take();
@@ -802,12 +807,13 @@ export function parseArgs(argv: string[]): ParsedArgs {
   if (options.clearSession && (options.private || options.cdp)) {
     throw new UsageError('--clear-session cannot be combined with --private/--incognito or --cdp');
   }
+  if (options.clearSession) {
+    options.managed = true;
+  }
   if (options.login) {
     options.managed = true;
     options.headed = true;
-    if (options.timeoutMs === DEFAULTS.timeoutMs) {
-      options.timeoutMs = DEFAULT_LOGIN_TIMEOUT_MS;
-    }
+    options.loginTimeoutMs = options.explicitTimeout ? options.timeoutMs : DEFAULT_LOGIN_TIMEOUT_MS;
   }
   if (options.managed && (options.private || options.cdp)) {
     throw new UsageError('--managed cannot be combined with --private/--incognito or --cdp');

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -10,7 +11,10 @@ import {
   detectAuthStatus,
   clearManagedSession,
   getManagedProfileInfo,
+  attachToCdp,
   minimalSummary,
+  focusReport,
+  selectSections,
   formatText,
 } from '../../dist/agentsEye.mjs';
 
@@ -36,20 +40,28 @@ test('parseArgs: --interactive-login alias sets login: true, implies managed: tr
   assert.equal(parsed.url, 'https://example.com');
 });
 
-test('parseArgs: --login sets default timeoutMs to 120,000ms when not explicitly specified', () => {
+test('parseArgs: --login keeps default timeoutMs at 30,000ms and sets loginTimeoutMs to 120,000ms', () => {
   const parsedLogin = parseArgs(['https://example.com', '--login']);
-  assert.equal(parsedLogin.timeoutMs, 120000);
+  assert.equal(parsedLogin.timeoutMs, 30000);
+  assert.equal(parsedLogin.loginTimeoutMs, 120000);
+  assert.equal(parsedLogin.explicitTimeout, false);
 
   const parsedInteractive = parseArgs(['https://example.com', '--interactive-login']);
-  assert.equal(parsedInteractive.timeoutMs, 120000);
+  assert.equal(parsedInteractive.timeoutMs, 30000);
+  assert.equal(parsedInteractive.loginTimeoutMs, 120000);
+  assert.equal(parsedInteractive.explicitTimeout, false);
 });
 
-test('parseArgs: --login preserves explicit --timeout value', () => {
+test('parseArgs: --login applies explicit --timeout to both timeoutMs and loginTimeoutMs', () => {
   const parsedAfter = parseArgs(['https://example.com', '--login', '--timeout', '45000']);
   assert.equal(parsedAfter.timeoutMs, 45000);
+  assert.equal(parsedAfter.loginTimeoutMs, 45000);
+  assert.equal(parsedAfter.explicitTimeout, true);
 
   const parsedBefore = parseArgs(['https://example.com', '--timeout', '45000', '--login']);
   assert.equal(parsedBefore.timeoutMs, 45000);
+  assert.equal(parsedBefore.loginTimeoutMs, 45000);
+  assert.equal(parsedBefore.explicitTimeout, true);
 
   const parsedInteractive = parseArgs([
     'https://example.com',
@@ -58,6 +70,8 @@ test('parseArgs: --login preserves explicit --timeout value', () => {
     '45000',
   ]);
   assert.equal(parsedInteractive.timeoutMs, 45000);
+  assert.equal(parsedInteractive.loginTimeoutMs, 45000);
+  assert.equal(parsedInteractive.explicitTimeout, true);
 });
 
 test('parseArgs: rejects --login combined with --private, --incognito, or --cdp', () => {
@@ -156,15 +170,17 @@ test('CLI subprocess exits with code 2 when --login is combined with --private o
 // 2. CLI parser for --clear-session
 // ---------------------------------------------------------------------------
 
-test('parseArgs: --clear-session with target URL sets clearSession: true and url', () => {
+test('parseArgs: --clear-session with target URL sets clearSession: true, managed: true, and url', () => {
   const parsed = parseArgs(['https://example.com', '--clear-session']);
   assert.equal(parsed.clearSession, true);
+  assert.equal(parsed.managed, true);
   assert.equal(parsed.url, 'https://example.com');
 });
 
-test('parseArgs: standalone --clear-session without URL sets url: null and does not throw', () => {
+test('parseArgs: standalone --clear-session without URL sets managed: true, url: null, and does not throw', () => {
   const parsed = parseArgs(['--clear-session']);
   assert.equal(parsed.clearSession, true);
+  assert.equal(parsed.managed, true);
   assert.equal(parsed.url, null);
 });
 
@@ -546,6 +562,169 @@ test('detectAuthStatus: returns status: "unknown" for standard content without a
   assert.equal(result.reason, undefined);
 });
 
+test('detectAuthStatus: flags same-origin Fetch/XHR 401/403 as unauthenticated and ignores cross-origin', () => {
+  for (const [resourceType, status] of [
+    ['Fetch', 401],
+    ['XHR', 403],
+  ]) {
+    const res = detectAuthStatus({
+      targetUrl: new URL('https://example.com/dashboard'),
+      finalUrl: 'https://example.com/dashboard',
+      httpStatus: 200,
+      networkEntries: [{ resourceType, status, url: 'https://example.com/api/me' }],
+      probe: {},
+      cookies: { entries: [{ name: 'session_id', value: 'expired' }] },
+    });
+    assert.equal(res.status, 'unauthenticated', `Expected unauthenticated for ${resourceType} ${status}`);
+    assert.equal(res.reason, 'Same-origin API request returned HTTP 401/403');
+  }
+
+  const crossOrigin = detectAuthStatus({
+    targetUrl: new URL('https://example.com/dashboard'),
+    finalUrl: 'https://example.com/dashboard',
+    httpStatus: 200,
+    networkEntries: [
+      { resourceType: 'Fetch', status: 401, url: 'https://telemetry.other.example/collect' },
+      { resourceType: 'XHR', status: 403, url: 'https://api.thirdparty.example/check' },
+    ],
+    probe: {},
+    cookies: {},
+  });
+  assert.equal(crossOrigin.status, 'unknown');
+});
+
+test('detectAuthStatus: ignores autocomplete="new-password" inputs in forms and interactive items', () => {
+  const inForms = detectAuthStatus({
+    targetUrl: new URL('https://example.com/settings/password'),
+    finalUrl: 'https://example.com/settings/password',
+    httpStatus: 200,
+    networkEntries: [],
+    probe: {
+      forms: {
+        items: [
+          {
+            tag: 'input',
+            type: 'password',
+            name: 'new_password',
+            autocomplete: 'new-password',
+            rendered: true,
+          },
+        ],
+      },
+    },
+    cookies: { entries: [{ name: 'session_id', httpOnly: true }] },
+  });
+  assert.equal(inForms.status, 'authenticated');
+
+  const inInteractive = detectAuthStatus({
+    targetUrl: new URL('https://example.com/settings/password'),
+    finalUrl: 'https://example.com/settings/password',
+    httpStatus: 200,
+    networkEntries: [],
+    probe: {
+      forms: { items: [] },
+      interactive: {
+        items: [
+          {
+            tag: 'input',
+            type: 'password',
+            name: 'password',
+            autocomplete: 'new-password',
+            rendered: true,
+          },
+        ],
+      },
+    },
+    cookies: {},
+  });
+  assert.equal(inInteractive.status, 'unknown');
+});
+
+test('detectAuthStatus: does not flag logged-in settings/profile page with rich app landmarks and password input', () => {
+  const richSettingsProbe = {
+    landmarks: {
+      main: { count: 1 },
+      navigation: { count: 1 },
+      complementary: { count: 1 },
+    },
+    forms: {
+      items: [{ tag: 'input', type: 'password', name: 'current_password', rendered: true }],
+    },
+    interactive: {
+      count: 6,
+      items: [
+        { tag: 'a', name: 'Overview' },
+        { tag: 'a', name: 'Security' },
+        { tag: 'a', name: 'Billing' },
+        { tag: 'button', name: 'Save changes' },
+        { tag: 'button', name: 'Sign out' },
+        { tag: 'input', type: 'password', name: 'current_password', rendered: true },
+      ],
+    },
+  };
+
+  const withCookie = detectAuthStatus({
+    targetUrl: new URL('https://example.com/settings/security'),
+    finalUrl: 'https://example.com/settings/security',
+    httpStatus: 200,
+    networkEntries: [],
+    probe: richSettingsProbe,
+    cookies: { entries: [{ name: 'session_id', httpOnly: true }] },
+  });
+  assert.equal(withCookie.status, 'authenticated');
+
+  const withoutCookie = detectAuthStatus({
+    targetUrl: new URL('https://example.com/settings/security'),
+    finalUrl: 'https://example.com/settings/security',
+    httpStatus: 200,
+    networkEntries: [],
+    probe: richSettingsProbe,
+    cookies: { entries: [] },
+  });
+  assert.equal(withoutCookie.status, 'unknown');
+});
+
+test('detectAuthStatus: ignores guest/CSRF cookies and CSRF storage keys', () => {
+  for (const name of ['csrf_token', 'xsrf-token', 'oauth_state', 'auth_nonce']) {
+    const cookieRes = detectAuthStatus({
+      targetUrl: new URL('https://example.com/dashboard'),
+      finalUrl: 'https://example.com/dashboard',
+      httpStatus: 200,
+      networkEntries: [],
+      probe: {},
+      cookies: { entries: [{ name, value: 'v' }] },
+    });
+    assert.equal(cookieRes.status, 'unknown', `Unexpected authenticated for cookie ${name}`);
+
+    const storageRes = detectAuthStatus({
+      targetUrl: new URL('https://example.com/dashboard'),
+      finalUrl: 'https://example.com/dashboard',
+      httpStatus: 200,
+      networkEntries: [],
+      probe: {
+        storage: {
+          localStorage: { entries: [{ key: name, value: 'v' }] },
+          sessionStorage: { entries: [{ key: name, value: 'v' }] },
+        },
+      },
+      cookies: {},
+    });
+    assert.equal(storageRes.status, 'unknown', `Unexpected authenticated for storage key ${name}`);
+  }
+});
+
+test('detectAuthStatus: does not mark redirect from protected path to root / as authenticated', () => {
+  const result = detectAuthStatus({
+    targetUrl: new URL('https://example.com/dashboard'),
+    finalUrl: 'https://example.com/',
+    httpStatus: 200,
+    networkEntries: [],
+    probe: {},
+    cookies: { entries: [{ name: 'session_id', value: 'guest-or-stale' }] },
+  });
+  assert.equal(result.status, 'unknown');
+});
+
 // ---------------------------------------------------------------------------
 // 4. clearManagedSession from src/cdp/browser.ts
 // ---------------------------------------------------------------------------
@@ -565,6 +744,7 @@ test('clearManagedSession: clears profile directory when it exists and handles n
   });
 
   const profileInfo = getManagedProfileInfo();
+  const lockPath = path.join(tempBase, 'profiles', profileInfo.profileId, 'inspection.lock');
   assert.ok(profileInfo.profileDirectory.startsWith(tempBase));
 
   // Case 1: When profile directory does not exist yet
@@ -572,6 +752,7 @@ test('clearManagedSession: clears profile directory when it exists and handles n
   assert.equal(resNonExistent.cleared, false);
   assert.equal(resNonExistent.profileId, profileInfo.profileId);
   assert.equal(resNonExistent.profileDirectory, profileInfo.profileDirectory);
+  assert.equal(fs.existsSync(lockPath), false);
 
   // Case 2: When profile directory exists with mock session data
   fs.mkdirSync(profileInfo.profileDirectory, { recursive: true });
@@ -589,6 +770,107 @@ test('clearManagedSession: clears profile directory when it exists and handles n
   assert.equal(resExistent.cleared, true);
   assert.equal(resExistent.profileId, profileInfo.profileId);
   assert.equal(fs.existsSync(profileInfo.profileDirectory), false);
+  assert.equal(fs.existsSync(lockPath), false);
+});
+
+test('clearManagedSession: gracefully closes active managed browser endpoint before deleting profile', async (t) => {
+  const tempBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-auth-active-test-'));
+  const origDataDir = process.env.AGENTSEYE_DATA_DIR;
+  process.env.AGENTSEYE_DATA_DIR = tempBase;
+
+  const server = net.createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+
+  t.after(async () => {
+    if (server.listening) {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    if (origDataDir !== undefined) {
+      process.env.AGENTSEYE_DATA_DIR = origDataDir;
+    } else {
+      delete process.env.AGENTSEYE_DATA_DIR;
+    }
+    fs.rmSync(tempBase, { recursive: true, force: true });
+  });
+
+  const profileInfo = getManagedProfileInfo();
+  const lockPath = path.join(tempBase, 'profiles', profileInfo.profileId, 'inspection.lock');
+  fs.mkdirSync(profileInfo.profileDirectory, { recursive: true });
+  fs.writeFileSync(path.join(profileInfo.profileDirectory, 'Cookies'), 'active-session');
+  fs.writeFileSync(
+    path.join(profileInfo.profileDirectory, 'DevToolsActivePort'),
+    `${port}\n/devtools/browser/managed-test\n`,
+  );
+
+  let connectedEndpoint = null;
+  const sentMethods = [];
+  let cdpClosed = false;
+
+  const res = await clearManagedSession({
+    connect: async (endpoint) => {
+      connectedEndpoint = endpoint;
+      return {
+        send: async (method) => {
+          sentMethods.push(method);
+          if (method === 'Browser.close') {
+            await new Promise((resolve) => server.close(resolve));
+          }
+          return {};
+        },
+        close: () => {
+          cdpClosed = true;
+        },
+      };
+    },
+  });
+
+  assert.equal(connectedEndpoint, `ws://127.0.0.1:${port}/devtools/browser/managed-test`);
+  assert.deepEqual(sentMethods, ['Browser.close']);
+  assert.equal(cdpClosed, true);
+  assert.equal(server.listening, false);
+  assert.equal(res.cleared, true);
+  assert.equal(res.profileId, profileInfo.profileId);
+  assert.equal(fs.existsSync(profileInfo.profileDirectory), false);
+  assert.equal(fs.existsSync(lockPath), false);
+});
+
+test('attachToCdp: defaults Target.createTarget to background: true and honors background: false', async () => {
+  const runAttach = async (extraOpts = {}) => {
+    let createTargetParams = null;
+    const attached = await attachToCdp('http://127.0.0.1:9222', {
+      ...extraOpts,
+      lookup: async () => [{ address: '127.0.0.1', family: 4 }],
+      getJson: async () => ({
+        Browser: 'Chrome/130',
+        'Protocol-Version': '1.3',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/browser/test-id',
+      }),
+      connect: async () => ({
+        send: async (method, params) => {
+          if (method === 'Target.createBrowserContext') return { browserContextId: 'ctx-1' };
+          if (method === 'Target.createTarget') {
+            createTargetParams = params;
+            return { targetId: 'tgt-1' };
+          }
+          if (method === 'Target.attachToTarget') return { sessionId: 'sess-1' };
+          if (method === 'Target.closeTarget') return { success: true };
+          return {};
+        },
+        on: () => () => {},
+        close: () => {},
+        socket: {},
+      }),
+    });
+    await attached.cleanup();
+    return createTargetParams;
+  };
+
+  const defaultParams = await runAttach();
+  assert.equal(defaultParams.background, true);
+
+  const foregroundParams = await runAttach({ background: false });
+  assert.equal(foregroundParams.background, false);
 });
 
 test('clearManagedSession: throws BROWSER_PROFILE_BUSY if inspection.lock is present', async (t) => {
@@ -834,4 +1116,48 @@ test('formatText(minimalSummary): renders Auth line in default summary text outp
   });
   const textUnauth = formatText(summaryUnauth);
   assert.match(textUnauth, /Auth:\s+AUTH_REQUIRED\s+-\s+Redirected to authentication page/);
+});
+
+test('focusReport, selectSections, and formatText preserve report.auth', () => {
+  const unauthReport = {
+    ok: true,
+    schemaVersion: '1.0',
+    target: {
+      requestedUrl: 'https://example.com/dashboard',
+      finalUrl: 'https://example.com/login',
+    },
+    run: { id: 'run-focus-auth-1' },
+    auth: {
+      status: 'unauthenticated',
+      reason: 'Redirected to authentication page: https://example.com/login',
+    },
+    issues: [],
+    network: { summary: { total: 1, failed: 0 }, requests: [] },
+    forms: { items: [] },
+    interactive: { items: [] },
+    dom: { stats: { elementNodes: 10 }, tree: { tag: 'body' } },
+  };
+
+  for (const slice of ['issues', 'network', 'forms', 'interactive']) {
+    const focused = focusReport(unauthReport, slice);
+    assert.deepEqual(focused.auth, unauthReport.auth, `Missing auth on ${slice} slice`);
+  }
+
+  const { auth: _omitted, ...reportWithoutAuth } = unauthReport;
+  const focusedNoAuth = focusReport(reportWithoutAuth, 'issues');
+  assert.equal('auth' in focusedNoAuth, false);
+
+  const included = selectSections(unauthReport, { include: ['dom'] });
+  assert.deepEqual(included.auth, unauthReport.auth);
+  assert.ok(included.dom);
+  assert.equal(included.network, undefined);
+
+  const excluded = selectSections(unauthReport, { exclude: ['auth'] });
+  assert.deepEqual(excluded.auth, unauthReport.auth);
+
+  const focusText = formatText(focusReport(unauthReport, 'issues'));
+  assert.match(
+    focusText,
+    /Auth:\s+AUTH_REQUIRED\s+-\s+Redirected to authentication page: https:\/\/example\.com\/login/,
+  );
 });

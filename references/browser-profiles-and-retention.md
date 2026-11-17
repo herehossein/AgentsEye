@@ -1,6 +1,6 @@
 # Browser Profiles, Consent & Report Retention
 
-> **Tool**: `agentsEye` v2.7.0 · **Schema**: `1.0`
+> **Tool**: `agentsEye` v2.7.1 · **Schema**: `1.0`
 
 Browser state and saved inspection reports have different lifetimes. Choose the browser mode before inspecting an authenticated or sensitive page.
 
@@ -14,7 +14,7 @@ By default, the CLI looks only for supported `DevToolsActivePort` files in known
 - **`--managed`**: Bypasses personal discovery and always uses that dedicated profile; --managed is incompatible with --private, --incognito, and --cdp. For ordinary manual sign-in/profile management, run `node agentsEye.mjs <url> --managed --headed`; a newly launched window is left running after inspection. Later managed checks can reuse its login.
 - **`--login` / `--interactive-login`**: Launches a headed managed browser for interactive human sign-in (skipping personal discovery); sets the default timeout to 120 seconds (`DEFAULT_LOGIN_TIMEOUT_MS`). The window is displayed so the user can enter credentials, complete two-factor authentication (2FA/MFA), or pass interactive security challenges. Once session cookies or authentication tokens are detected (or the user presses Enter in the terminal), session state is saved in `profiles/<profileId>/browser/` so subsequent headless inspections can reuse the authenticated session. Incompatible with `--private`, `--incognito`, and `--cdp`.
 - **`--clear-session`**: Wipes stored session cookies, tokens, and browser profile data from `profiles/<profileId>/browser/` for the active managed profile. Can run standalone (`node agentsEye.mjs --clear-session`) or alongside an inspection URL. If the profile is actively locked by another process (`inspection.lock`), it aborts with `BROWSER_PROFILE_BUSY`.
-- Browser mode switches (--managed, --private, --incognito) are inspection-only; runs, show, diff, and clean reject them. Mode flags `--login` and `--clear-session` are likewise restricted to inspection mode.
+- Browser mode switches (--managed, --private, --incognito, --login, --clear-session) are inspection-only; runs, show, diff, and clean reject them.
 
 There is no permission bypass, preference editing, profile copying or forced restart. Since **Chrome 136**, `--remote-debugging-port` and `--remote-debugging-pipe` startup switches are not respected for the default Chrome data root; they require a non-default data directory. See [Chrome's startup restriction](https://developer.chrome.com/blog/remote-debugging-port). agentsEye does not force-launch your personal profile to work around it.
 
