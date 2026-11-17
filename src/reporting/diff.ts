@@ -185,13 +185,25 @@ export function diffReports(before: any, after: any): any {
   };
 }
 
+const MAX_INTERACTIVE_DIFF_LINES = 80;
+
+function normalizeInteractiveRefTokens(line: string): string {
+  return line.replace(/(^|[\s=[(,])@e\d+\b/g, '$1@e_');
+}
+
+export interface UnifiedTextDiffOptions {
+  normalizeLine?: (line: string) => string;
+  maxDiffLines?: number;
+}
+
 /**
  * Computes unified text line diffs with configurable context radius.
  */
 export function computeUnifiedTextDiff(
   beforeText: string,
   afterText: string,
-  _contextRadius = 3,
+  contextRadius = 3,
+  options: UnifiedTextDiffOptions = {},
 ): { diff: string; additions: number; removals: number; unchanged: number; changed: boolean } {
   if (beforeText === afterText) {
     return {
@@ -205,40 +217,45 @@ export function computeUnifiedTextDiff(
 
   const beforeLines = beforeText ? beforeText.split('\n') : [];
   const afterLines = afterText ? afterText.split('\n') : [];
+  const normalize = options.normalizeLine;
+  const beforeKeys = normalize ? beforeLines.map(normalize) : beforeLines;
+  const afterKeys = normalize ? afterLines.map(normalize) : afterLines;
 
   let prefix = 0;
   while (
-    prefix < beforeLines.length &&
-    prefix < afterLines.length &&
-    beforeLines[prefix] === afterLines[prefix]
+    prefix < beforeKeys.length &&
+    prefix < afterKeys.length &&
+    beforeKeys[prefix] === afterKeys[prefix]
   ) {
     prefix++;
   }
 
   let suffix = 0;
   while (
-    suffix < beforeLines.length - prefix &&
-    suffix < afterLines.length - prefix &&
-    beforeLines[beforeLines.length - 1 - suffix] === afterLines[afterLines.length - 1 - suffix]
+    suffix < beforeKeys.length - prefix &&
+    suffix < afterKeys.length - prefix &&
+    beforeKeys[beforeKeys.length - 1 - suffix] === afterKeys[afterKeys.length - 1 - suffix]
   ) {
     suffix++;
   }
 
-  const bMid = beforeLines.slice(prefix, beforeLines.length - suffix);
-  const aMid = afterLines.slice(prefix, afterLines.length - suffix);
+  const bMidKeys = beforeKeys.slice(prefix, beforeKeys.length - suffix);
+  const aMidKeys = afterKeys.slice(prefix, afterKeys.length - suffix);
+  const bMidLines = beforeLines.slice(prefix, beforeLines.length - suffix);
+  const aMidLines = afterLines.slice(prefix, afterLines.length - suffix);
 
   const diffLines: string[] = ['--- before', '+++ after'];
   let additions = 0;
   let removals = 0;
   let unchanged = prefix + suffix;
 
-  const n = bMid.length;
-  const m = aMid.length;
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  const n = bMidKeys.length;
+  const m = aMidKeys.length;
+  const dp: Int32Array[] = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
 
   for (let i = 1; i <= n; i++) {
     for (let j = 1; j <= m; j++) {
-      if (bMid[i - 1] === aMid[j - 1]) {
+      if (bMidKeys[i - 1] === aMidKeys[j - 1]) {
         dp[i][j] = dp[i - 1][j - 1] + 1;
       } else {
         dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
@@ -248,35 +265,71 @@ export function computeUnifiedTextDiff(
 
   let i = n;
   let j = m;
-  const midDiff: string[] = [];
+  const midOps: Array<{ kind: 'same' | 'add' | 'remove'; text: string }> = [];
   while (i > 0 || j > 0) {
-    if (i > 0 && j > 0 && bMid[i - 1] === aMid[j - 1]) {
-      midDiff.push(`  ${bMid[i - 1]}`);
+    if (i > 0 && j > 0 && bMidKeys[i - 1] === aMidKeys[j - 1]) {
+      midOps.push({ kind: 'same', text: aMidLines[j - 1] });
       unchanged++;
       i--;
       j--;
     } else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) {
-      midDiff.push(`+ ${aMid[j - 1]}`);
+      midOps.push({ kind: 'add', text: aMidLines[j - 1] });
       additions++;
       j--;
     } else {
-      midDiff.push(`- ${bMid[i - 1]}`);
+      midOps.push({ kind: 'remove', text: bMidLines[i - 1] });
       removals++;
       i--;
     }
   }
-  midDiff.reverse();
+  midOps.reverse();
 
   const changed = additions > 0 || removals > 0;
   if (changed) {
-    const preContext = beforeLines.slice(Math.max(0, prefix - _contextRadius), prefix);
+    const radius = Math.max(0, Math.floor(contextRadius));
+    const preContext = afterLines.slice(Math.max(0, prefix - radius), prefix);
     for (const line of preContext) diffLines.push(`  ${line}`);
-    diffLines.push(...midDiff);
-    const postContext = beforeLines.slice(
-      beforeLines.length - suffix,
-      Math.min(beforeLines.length, beforeLines.length - suffix + _contextRadius),
+
+    let idx = 0;
+    while (idx < midOps.length) {
+      const op = midOps[idx];
+      if (op.kind !== 'same') {
+        diffLines.push(`${op.kind === 'add' ? '+' : '-'} ${op.text}`);
+        idx++;
+        continue;
+      }
+      let end = idx;
+      while (end < midOps.length && midOps[end].kind === 'same') end++;
+      const runLen = end - idx;
+      if (runLen <= radius * 2) {
+        for (let k = idx; k < end; k++) diffLines.push(`  ${midOps[k].text}`);
+      } else {
+        for (let k = idx; k < idx + radius; k++) diffLines.push(`  ${midOps[k].text}`);
+        const omittedUnchanged = runLen - radius * 2;
+        diffLines.push(
+          `... (${omittedUnchanged} unchanged ${omittedUnchanged === 1 ? 'line' : 'lines'} omitted)`,
+        );
+        for (let k = end - radius; k < end; k++) diffLines.push(`  ${midOps[k].text}`);
+      }
+      idx = end;
+    }
+
+    const postContext = afterLines.slice(
+      afterLines.length - suffix,
+      Math.min(afterLines.length, afterLines.length - suffix + radius),
     );
     for (const line of postContext) diffLines.push(`  ${line}`);
+
+    const maxLines = options.maxDiffLines;
+    if (typeof maxLines === 'number' && maxLines > 0 && diffLines.length > maxLines) {
+      const keep = Math.max(2, maxLines - 1);
+      const omitted = diffLines.length - keep;
+      diffLines.splice(
+        keep,
+        omitted,
+        `... (${omitted} more diff ${omitted === 1 ? 'line' : 'lines'} omitted)`,
+      );
+    }
   }
 
   return {
@@ -377,7 +430,10 @@ export function diffInteractiveSnapshots(
     }
   }
 
-  const textDiff = computeUnifiedTextDiff(beforeTreeText, afterTreeText);
+  const textDiff = computeUnifiedTextDiff(beforeTreeText, afterTreeText, 3, {
+    normalizeLine: normalizeInteractiveRefTokens,
+    maxDiffLines: MAX_INTERACTIVE_DIFF_LINES,
+  });
 
   return {
     kind: changes.length === 0 && !textDiff.changed ? 'unchanged' : 'delta',

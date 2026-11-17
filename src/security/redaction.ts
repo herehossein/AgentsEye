@@ -179,10 +179,15 @@ export function redactCookieSection(section: any, mode: string): any {
   return out;
 }
 
+const STRUCTURAL_CORRELATION_KEYS = new Set(['documentToken', 'navigationToken']);
+
 export function redactReport(value: any, mode: string, parentKey: string | null = null): any {
   if (mode === 'none') return value;
   if (Array.isArray(value)) return value.map((item) => redactReport(item, mode, parentKey));
   if (typeof value === 'string') {
+    if (parentKey && STRUCTURAL_CORRELATION_KEYS.has(parentKey)) {
+      return value;
+    }
     if (parentKey && URL_KEYS.has(parentKey)) {
       return redactUrl(value, mode);
     }
@@ -195,6 +200,10 @@ export function redactReport(value: any, mode: string, parentKey: string | null 
 
   const out: Record<string, any> = {};
   for (const [key, item] of Object.entries(value)) {
+    if (STRUCTURAL_CORRELATION_KEYS.has(key) && typeof item === 'string') {
+      out[key] = item;
+      continue;
+    }
     if (key === 'attributes' && item && typeof item === 'object' && !Array.isArray(item)) {
       const attrs: Record<string, unknown> = {};
       for (const [attrName, attrValue] of Object.entries(item as Record<string, unknown>)) {

@@ -572,6 +572,7 @@ test('truncateOutput: truncates output exceeding character budget and appends hi
   const truncated = truncateOutput(content, 20);
   assert.ok(truncated.startsWith('a'.repeat(20)));
   assert.ok(truncated.includes('[truncated: showing 20 of 50 chars. Use --max-output or --focus <slice> to narrow]'));
+  assert.ok(truncated.includes('--no-max-output'));
 
   // No truncation when within budget or non-positive
   assert.equal(truncateOutput(content, 100), content);

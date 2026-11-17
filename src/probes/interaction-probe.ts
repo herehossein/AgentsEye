@@ -40,7 +40,7 @@ export function inPageInteractionProbe(command, safety) {
       ids: new WeakMap(),
       targets: new Map(),
       nextId: 0,
-      token: `${performance.timeOrigin}:${Math.random()}`,
+      token: `doc_${Math.round(performance.timeOrigin).toString(36)}_${Math.random().toString(36).slice(2, 10)}`,
       href: location.href,
       navigation: 0,
     };

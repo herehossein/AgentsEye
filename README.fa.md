@@ -4,7 +4,7 @@
 
 **اسکیلی که به ایجنت کدنویسی کمک می‌کند وب‌سایت را در مرورگر بررسی کند، علت خطاها را پیدا کند و نتیجهٔ اصلاحات را ارزیابی کند.**
 
-[![Version](https://img.shields.io/badge/version-2.7.2-blue.svg)](package.json)
+[![Version](https://img.shields.io/badge/version-2.7.3-blue.svg)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen.svg)](package.json)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)

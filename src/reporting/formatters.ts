@@ -436,6 +436,13 @@ export function formatInteractiveDeltaText(delta: any): string {
   lines.push(`  Removals: ${delta.removals ?? 0}`);
   if (delta.replacements !== undefined) lines.push(`  Replacements: ${delta.replacements}`);
   lines.push(`  Unchanged: ${delta.unchanged ?? 0}`);
+  if (delta.scrollChanged) {
+    lines.push(
+      delta.kind === 'unchanged'
+        ? '  Scroll: changed (interactive elements unchanged)'
+        : '  Scroll: changed',
+    );
+  }
   if (delta.changes?.length) {
     lines.push('  Changes:');
     for (const c of delta.changes.slice(0, 20)) {
@@ -443,6 +450,16 @@ export function formatInteractiveDeltaText(delta: any): string {
     }
     if (delta.changes.length > 20) {
       lines.push(`    ... (${delta.changes.length - 20} more changes)`);
+    }
+  }
+  if (Array.isArray(delta.actions) && delta.actions.length) {
+    lines.push('Actions:');
+    for (const action of delta.actions) {
+      const type = action?.type ?? 'action';
+      const target = action?.target ? ` ${action.target}` : '';
+      const status = action?.status ?? 'unknown';
+      const reason = action?.reason ? ` (${action.reason})` : '';
+      lines.push(`  - ${type}${target}: ${status}${reason}`);
     }
   }
   if (delta.diff) {
@@ -662,7 +679,7 @@ export function truncateOutput(content: string, maxOutput?: number): string {
   const sliced = content.slice(0, maxOutput);
   const totalChars = content.length;
 
-  return `${sliced}\n[truncated: showing ${maxOutput} of ${totalChars} chars. Use --max-output or --focus <slice> to narrow]\n`;
+  return `${sliced}\n[truncated: showing ${maxOutput} of ${totalChars} chars. Use --max-output or --focus <slice> to narrow] (or --no-max-output to disable output cap)\n`;
 }
 
 export function serializeOutput(report: any, options: any = {}): string {

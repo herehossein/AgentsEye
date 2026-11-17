@@ -402,18 +402,68 @@ export function detectAuthStatus({
   }
 
   // 4. Token & Storage Inspection
-  const localKeys = probe?.storage?.localStorage?.entries?.map((e: any) => e.key) ?? [];
-  const sessionKeys = probe?.storage?.sessionStorage?.entries?.map((e: any) => e.key) ?? [];
-  const allStorageKeys = [...localKeys, ...sessionKeys];
-  const hasAuthToken = allStorageKeys.some(
-    (k: string) =>
-      /token|auth|jwt|session|access_token|id_token/i.test(k) && !/csrf|xsrf|state|nonce/i.test(k),
+  const AUTH_EXCLUDED_KEY_RE =
+    /(?:anon|anonymous|guest|visitor|public|csrf|xsrf|state|nonce|captcha|pkce|centralauthanon|mwuser-sessionid|analytics|telemetry|consent|theme|lang|pref|device[_-]?id|client[_-]?id|session[_-]?start|session[_-]?count|session[_-]?depth)/i;
+  const AUTH_EXPLICIT_KEY_RE =
+    /^(?:__(?:secure|host)-)?(?:(?:user|account|member|app|api|auth|login|next[_-]?auth)[_.-]*)?(?:access[_-]?token|id[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|session[_-]?id|session|sid|jwt|bearer|phpsessid|jsessionid|connect\.sid|logged[_-]?in)$/i;
+  const STORAGE_FALSY_VALUES = new Set([
+    'false',
+    '0',
+    'null',
+    'undefined',
+    'guest',
+    'anon',
+    '{}',
+    '[]',
+  ]);
+  const COOKIE_FALSY_VALUES = new Set(['false', '0', 'null', 'deleted', 'guest', 'anon']);
+
+  const isAuthKeyName = (rawName: unknown): boolean => {
+    const name = String(rawName ?? '').trim();
+    if (!name || AUTH_EXCLUDED_KEY_RE.test(name)) return false;
+    return AUTH_EXPLICIT_KEY_RE.test(name);
+  };
+
+  const hasNonTrivialStorageValue = (entry: any): boolean => {
+    if (!entry || typeof entry !== 'object') return false;
+    const rawLength =
+      typeof entry.length === 'number' ? entry.length : String(entry.value ?? '').length;
+    if (rawLength < 8) return false;
+    if (typeof entry.value === 'string' && entry.value !== '[REDACTED]') {
+      const normalized = entry.value.trim().toLowerCase();
+      if (!normalized || STORAGE_FALSY_VALUES.has(normalized)) return false;
+    }
+    return true;
+  };
+
+  const hasNonTrivialCookieValue = (c: any): boolean => {
+    if (!c || typeof c !== 'object') return false;
+    if (typeof c.value === 'string' && c.value !== '[REDACTED]') {
+      const trimmed = c.value.trim();
+      if (trimmed.length < 4) return false;
+      if (COOKIE_FALSY_VALUES.has(trimmed.toLowerCase())) return false;
+      return true;
+    }
+    if (typeof c.size === 'number') {
+      return c.size - String(c.name ?? '').length >= 6;
+    }
+    return true;
+  };
+
+  const localEntries = Array.isArray(probe?.storage?.localStorage?.entries)
+    ? probe.storage.localStorage.entries
+    : [];
+  const sessionEntries = Array.isArray(probe?.storage?.sessionStorage?.entries)
+    ? probe.storage.sessionStorage.entries
+    : [];
+  const allStorageEntries = [...localEntries, ...sessionEntries];
+  const hasAuthToken = allStorageEntries.some(
+    (entry: any) => isAuthKeyName(entry?.key) && hasNonTrivialStorageValue(entry),
   );
   const cookieList = cookies?.entries ?? cookies?.items ?? [];
-  const hasAuthCookie = cookieList.some((c: any) => {
-    const name = c?.name ?? '';
-    return /session|auth|token|jwt|sid|logged/i.test(name) && !/csrf|xsrf|state|nonce/i.test(name);
-  });
+  const hasAuthCookie = cookieList.some(
+    (c: any) => isAuthKeyName(c?.name) && hasNonTrivialCookieValue(c),
+  );
   const redirectedProtectedToRoot =
     targetUrl.pathname !== '/' && parsedFinal !== null && parsedFinal.pathname === '/';
 

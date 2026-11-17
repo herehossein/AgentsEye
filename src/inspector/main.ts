@@ -20,6 +20,32 @@ import { acquireBrowser, clearManagedSession } from '../cdp/browser.js';
 import { inspectPage } from './inspect-page.js';
 import { InspectorError } from '../errors/errors.js';
 
+function buildInteractionDeltaPayload(report: any): any {
+  const interactions = report.interactions;
+  const delta: any = diffInteractiveSnapshots(
+    interactions?.beforeSnapshot?.interactive?.items ?? [],
+    interactions?.afterSnapshot?.interactive?.items ?? report.interactive?.items ?? [],
+    interactions?.beforeSnapshot?.interactiveTreeText ?? '',
+    interactions?.afterSnapshot?.interactiveTreeText ?? report.interactiveTreeText ?? '',
+  );
+  const rawActions = interactions?.actions;
+  const hasActions = Array.isArray(rawActions) && rawActions.length > 0;
+  if (hasActions) {
+    delta.actions = rawActions.map((a: any) => ({
+      type: a.type,
+      target: a.value || a.target?.name || a.target?.id || '@ref',
+      status: a.status,
+      ...(a.reason ? { reason: a.reason } : {}),
+    }));
+  }
+  const hasNonPerformed =
+    hasActions && rawActions.some((a: any) => a.status === 'skipped' || a.status === 'failed');
+  if (hasNonPerformed || interactions?.diff?.scrollChanged === true) {
+    delta.scrollChanged = Boolean(interactions?.diff?.scrollChanged);
+  }
+  return delta;
+}
+
 export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
   let options: any;
   try {
@@ -111,12 +137,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
         options.delta &&
         (saved.interactions?.beforeSnapshot || saved.interactions?.afterSnapshot)
       ) {
-        const delta = diffInteractiveSnapshots(
-          saved.interactions?.beforeSnapshot?.interactive?.items ?? [],
-          saved.interactions?.afterSnapshot?.interactive?.items ?? saved.interactive?.items ?? [],
-          saved.interactions?.beforeSnapshot?.interactiveTreeText ?? '',
-          saved.interactions?.afterSnapshot?.interactiveTreeText ?? saved.interactiveTreeText ?? '',
-        );
+        const delta = buildInteractionDeltaPayload(saved);
         process.stdout.write(serializeOutput(delta, options));
         return;
       }
@@ -331,12 +352,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       options.delta &&
       (report.interactions?.beforeSnapshot || report.interactions?.afterSnapshot)
     ) {
-      const delta = diffInteractiveSnapshots(
-        report.interactions?.beforeSnapshot?.interactive?.items ?? [],
-        report.interactions?.afterSnapshot?.interactive?.items ?? report.interactive?.items ?? [],
-        report.interactions?.beforeSnapshot?.interactiveTreeText ?? '',
-        report.interactions?.afterSnapshot?.interactiveTreeText ?? report.interactiveTreeText ?? '',
-      );
+      const delta = buildInteractionDeltaPayload(report);
       process.stdout.write(serializeOutput(delta, options));
       if (!report.ok) process.exitCode = 1;
       return;

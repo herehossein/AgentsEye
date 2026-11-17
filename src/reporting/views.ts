@@ -345,6 +345,27 @@ function compactErrorEntry(entry: any, maxLen = 120): any {
   };
 }
 
+function selectDiverseIssues(issues: any[], limit = 8): any[] {
+  const selected: any[] = [];
+  const seenCodes = new Set<string>();
+  const pickedIndices = new Set<number>();
+  for (let i = 0; i < issues.length && selected.length < limit; i += 1) {
+    const issue = issues[i];
+    const code = String(issue?.code ?? '');
+    if (!seenCodes.has(code)) {
+      seenCodes.add(code);
+      pickedIndices.add(i);
+      selected.push(issue);
+    }
+  }
+  for (let i = 0; i < issues.length && selected.length < limit; i += 1) {
+    if (!pickedIndices.has(i)) {
+      selected.push(issues[i]);
+    }
+  }
+  return selected;
+}
+
 export function minimalSummary(report: any): any {
   report = report ?? {};
   const notice = retentionNotice(report);
@@ -389,7 +410,7 @@ export function minimalSummary(report: any): any {
     report.meta?.truncation && typeof report.meta.truncation === 'object'
       ? { ...report.meta.truncation }
       : undefined;
-  const initialWarnings = allWarnings.slice(0, 4).map((warning: any) => shortText(warning, 180));
+  const initialWarnings = allWarnings.slice(0, 4).map((warning: any) => shortText(warning, 220));
   if (allWarnings.length > initialWarnings.length) {
     if (truncatedObj) truncatedObj.warnings = true;
   }
@@ -436,7 +457,7 @@ export function minimalSummary(report: any): any {
       nodes: report.dom?.stats?.elementNodes,
       issueCounts,
     },
-    issues: issues.slice(0, 8).map((issue: any) => ({
+    issues: selectDiverseIssues(issues, 8).map((issue: any) => ({
       code: issue.code,
       severity: issue.severity,
       message: shortText(issue.message, 140),
@@ -572,7 +593,7 @@ export function minimalSummary(report: any): any {
       summary.truncated = { ...(summary.truncated ?? {}), warnings: true };
     }
     if (report.dom?.selector) {
-      summary.dom = compactSelectorDom(report.dom, 10, 3, { stripStyles: true });
+      summary.dom = compactSelectorDom(report.dom, 10, 3);
     }
     summary.details ??= 'Additional telemetry is in run.report; use show or --focus';
   }
@@ -595,9 +616,6 @@ export function minimalSummary(report: any): any {
       field: shortText(f?.field, 80),
     }));
   }
-  if (byteSize() >= 5950 && report.dom?.selector) {
-    summary.dom = compactSelectorDom(report.dom, 3, 2, { stripStyles: true, stripRect: true });
-  }
   if (byteSize() >= 5950 && summary.interactive?.items) {
     summary.interactive.items = [];
     summary.interactive.showing = 0;
@@ -612,6 +630,12 @@ export function minimalSummary(report: any): any {
     if (summary.interactions?.actions) {
       summary.interactions.actions = summary.interactions.actions.slice(0, 3);
     }
+  }
+  if (byteSize() >= 5950 && report.dom?.selector) {
+    summary.dom = compactSelectorDom(report.dom, 3, 2, { stripRect: true });
+  }
+  if (byteSize() >= 5950 && report.dom?.selector) {
+    summary.dom = compactSelectorDom(report.dom, 3, 2, { stripStyles: true, stripRect: true });
   }
   if (byteSize() >= 5950) {
     if (summary.security?.findings) {

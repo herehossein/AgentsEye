@@ -471,6 +471,13 @@ export interface DeltaOperation {
   tag?: string;
 }
 
+export interface InteractiveDeltaActionSummary {
+  type: string;
+  target: string;
+  status: string;
+  reason?: string;
+}
+
 export interface InteractiveDelta {
   kind: 'unchanged' | 'delta' | 'full';
   changed: boolean;
@@ -481,4 +488,6 @@ export interface InteractiveDelta {
   changes?: DeltaOperation[];
   diff?: string;
   tree?: string;
+  actions?: InteractiveDeltaActionSummary[];
+  scrollChanged?: boolean;
 }
