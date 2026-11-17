@@ -193,6 +193,79 @@ test('2. Local and Session Storage Inspection', async (t) => {
   }
 });
 
+test('2b. Reserved storage keys do not overwrite metadata and are redacted', async (t) => {
+  if (!hasBrowser()) {
+    t.skip('SKIPPED: No installed Chromium browser found on system');
+    return;
+  }
+
+  const testCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-storage-reserved-'));
+
+  const server = http.createServer((req, res) => {
+    if (req.url === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!DOCTYPE html>
+<html>
+<head><title>Reserved Storage Keys</title></head>
+<body>
+  <script>
+    localStorage.setItem('error', 'Bearer secret-token-12345');
+    localStorage.setItem('available', 'false');
+    localStorage.setItem('count', '999');
+    localStorage.setItem('entries', 'evil-overwrite');
+    localStorage.setItem('truncated', 'true');
+  </script>
+</body>
+</html>`);
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const testUrl = `http://127.0.0.1:${port}/`;
+
+  try {
+    const { status, stdout, stderr } = await runCli([
+      testUrl,
+      '--focus', 'storage',
+      '--no-max-output',
+      '--no-network-idle',
+      '--wait-ms', '0',
+      '--quiet',
+      '--ephemeral',
+      '--timeout', '10000',
+    ], testCwd);
+
+    assert.equal(status, 0, `Expected exit 0, got ${status}. Stderr: ${stderr}`);
+    const output = JSON.parse(stdout);
+    const local = output.storage?.localStorage;
+    assert.ok(local, 'Expected storage.localStorage');
+    assert.equal(local.available, true, 'localStorage.available must stay boolean true');
+    assert.equal(local.count, 5, 'localStorage.count must stay numeric storage length');
+    assert.equal(local.truncated, false, 'localStorage.truncated must stay boolean false');
+    assert.equal(local.error, undefined, 'localStorage.error must not be populated by a page storage key');
+    assert.ok(Array.isArray(local.entries), 'localStorage.entries must remain an array');
+
+    const errorEntry = local.entries.find((e) => e.key === 'error');
+    assert.ok(errorEntry, 'Expected reserved key "error" to remain in localStorage.entries');
+    assert.doesNotMatch(errorEntry.value, /secret-token-12345/);
+    assert.ok(errorEntry.value.includes('[REDACTED]'), `Expected redacted token in error entry, got ${errorEntry.value}`);
+
+    for (const reservedKey of ['available', 'count', 'entries', 'truncated']) {
+      assert.ok(
+        local.entries.some((e) => e.key === reservedKey),
+        `Expected reserved key "${reservedKey}" to remain in localStorage.entries`,
+      );
+    }
+  } finally {
+    server.close();
+    fs.rmSync(testCwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});
+
 // ============================================================================
 // 3. Targeted Element Inspection (--selector)
 // ============================================================================

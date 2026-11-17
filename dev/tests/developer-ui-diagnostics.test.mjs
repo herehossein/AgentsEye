@@ -266,3 +266,175 @@ test('5. Form Inputs and Small Touch Targets on Mobile', async (t) => {
   assert.ok(touchIssue, 'Expected issues to contain "small-touch-target"');
   assert.ok(touchIssue.message?.includes('20x20') || touchIssue.cssPath?.includes('btn'), 'Expected touch target issue to reference 20x20 or btn');
 });
+
+test('6. Interactive control states (checked, expanded, selected, required)', async (t) => {
+  if (!getBrowserOrSkip(t)) return;
+
+  const html = `<!DOCTYPE html>
+<html>
+<head><meta name="viewport" content="width=device-width"></head>
+<body>
+  <input id="cb-on" type="checkbox" checked required aria-label="Accept terms" />
+  <input id="cb-off" type="checkbox" aria-label="Newsletter" />
+  <input id="rd-on" type="radio" name="plan" checked aria-label="Pro plan" />
+  <div id="cb-mixed" role="checkbox" aria-checked="mixed" tabindex="0" style="display: inline-block; width: 80px; height: 24px;">Partial</div>
+  <button id="exp-on" type="button" aria-expanded="true">Menu Open</button>
+  <button id="exp-off" type="button" aria-expanded="false">Menu Closed</button>
+  <details open><summary id="sum-open">Open Details</summary><p>Visible</p></details>
+  <details><summary id="sum-closed">Closed Details</summary><p>Hidden</p></details>
+  <button id="tab-on" type="button" role="tab" aria-selected="true">Tab One</button>
+  <button id="tab-off" type="button" role="tab" aria-selected="false">Tab Two</button>
+  <select id="opts" size="2" style="width: 160px; height: 60px;" aria-label="Options">
+    <option id="opt-on" value="a" selected tabindex="0">Alpha</option>
+    <option id="opt-off" value="b" tabindex="0">Beta</option>
+  </select>
+  <input id="req-text" type="text" required aria-label="Username" />
+</body>
+</html>`;
+
+  const { status, stderr, report } = await runInspectWithServer(html, [
+    '--focus', 'interactive',
+    '--no-max-output',
+    '--no-network-idle',
+    '--wait-ms', '0',
+    '--quiet',
+  ]);
+
+  assert.equal(status, 0, `Expected exit code 0, got ${status}. Stderr: ${stderr}`);
+  assert.ok(report?.interactive?.items, 'Expected interactive.items array');
+
+  const byId = (id) => report.interactive.items.find((item) => item.cssPath?.includes(`#${id}`));
+
+  assert.equal(byId('cb-on')?.checked, true);
+  assert.equal(byId('cb-on')?.required, true);
+  assert.equal(byId('cb-off')?.checked, false);
+  assert.equal(byId('rd-on')?.checked, true);
+  assert.equal(byId('cb-mixed')?.checked, 'mixed');
+
+  assert.equal(byId('exp-on')?.expanded, true);
+  assert.equal(byId('exp-off')?.expanded, false);
+  assert.equal(byId('sum-open')?.expanded, true);
+  assert.equal(byId('sum-closed')?.expanded, false);
+
+  assert.equal(byId('tab-on')?.selected, true);
+  assert.equal(byId('tab-off')?.selected, false);
+  assert.equal(byId('opt-on')?.selected, true);
+  assert.equal(byId('opt-off')?.selected, undefined);
+
+  assert.equal(byId('req-text')?.required, true);
+});
+
+test('7. Wide-gamut oklch() and color(srgb) backgrounds do not trigger false-positive low-text-contrast', async (t) => {
+  if (!getBrowserOrSkip(t)) return;
+
+  const html = `<!DOCTYPE html>
+<html>
+<body style="background-color: rgb(255, 255, 255); margin: 0;">
+  <div id="oklch-card" style="background-color: oklch(0.22 0.04 250); padding: 16px;">
+    <p id="oklch-text" style="color: rgb(255, 255, 255); font-size: 16px;">White on dark oklch</p>
+  </div>
+  <div id="srgb-card" style="background-color: color(srgb 0.12 0.12 0.18); padding: 16px;">
+    <p id="srgb-text" style="color: rgb(255, 255, 255); font-size: 16px;">White on dark srgb</p>
+  </div>
+  <div style="background-color: rgb(245, 245, 245); padding: 16px;">
+    <p id="real-low" style="color: rgb(225, 225, 225); font-size: 16px;">Actual low contrast</p>
+  </div>
+</body>
+</html>`;
+
+  const { status, stderr, report } = await runInspectWithServer(html, [
+    '--focus', 'issues',
+    '--no-max-output',
+    '--no-network-idle',
+    '--wait-ms', '0',
+    '--quiet',
+  ]);
+
+  assert.equal(status, 0, `Expected exit code 0, got ${status}. Stderr: ${stderr}`);
+  const contrastIssues = (report.issues || []).filter((i) => i.code === 'low-text-contrast');
+  assert.equal(
+    contrastIssues.some((i) => i.cssPath?.includes('oklch-text')),
+    false,
+    `Unexpected low-text-contrast on oklch() card: ${JSON.stringify(contrastIssues)}`,
+  );
+  assert.equal(
+    contrastIssues.some((i) => i.cssPath?.includes('srgb-text')),
+    false,
+    `Unexpected low-text-contrast on color(srgb) card: ${JSON.stringify(contrastIssues)}`,
+  );
+  assert.equal(
+    contrastIssues.some((i) => i.cssPath?.includes('real-low')),
+    true,
+    'Expected genuine low-contrast rgb text to still emit low-text-contrast',
+  );
+});
+
+test('8. Off-canvas left drawer and clipped html/body overflow-x do not trigger false horizontal-document-overflow', async (t) => {
+  if (!getBrowserOrSkip(t)) return;
+
+  const fixtures = [
+    {
+      name: 'off-canvas left drawer',
+      html: `<!DOCTYPE html>
+<html>
+<head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="margin: 0;">
+  <aside id="left-drawer" style="position: fixed; top: 0; left: 0; width: 260px; height: 100vh; transform: translateX(-100%); background: #111; color: #fff;">
+    Drawer Menu
+  </aside>
+  <main style="padding: 16px;">Main Content</main>
+</body>
+</html>`,
+    },
+    {
+      name: 'html/body overflow-x: hidden with non-scrolling scrollWidth',
+      html: `<!DOCTYPE html>
+<html style="overflow-x: hidden;">
+<head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="margin: 0; overflow-x: hidden;">
+  <div id="fixed-bleed-hidden" style="position: fixed; top: 10px; right: -40px; width: 120px; height: 40px; background: #0a84ff;">Bleed</div>
+  <main style="padding: 16px;">Main Content</main>
+</body>
+</html>`,
+    },
+    {
+      name: 'html/body overflow-x: clip with non-scrolling scrollWidth',
+      html: `<!DOCTYPE html>
+<html style="overflow-x: clip;">
+<head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="margin: 0; overflow-x: clip;">
+  <div id="fixed-bleed-clip" style="position: fixed; top: 10px; right: -40px; width: 120px; height: 40px; background: #0a84ff;">Bleed</div>
+  <main style="padding: 16px;">Main Content</main>
+</body>
+</html>`,
+    },
+  ];
+
+  for (const fixture of fixtures) {
+    const { status, stderr, report } = await runInspectWithServer(fixture.html, [
+      '--viewport', '375x667',
+      '--mobile',
+      '--focus', 'issues',
+      '--no-max-output',
+      '--no-network-idle',
+      '--wait-ms', '0',
+      '--quiet',
+    ]);
+
+    assert.equal(status, 0, `${fixture.name}: expected exit 0, got ${status}. Stderr: ${stderr}`);
+    assert.ok(
+      (report.layout?.documentScrollWidth ?? 0) <= 376,
+      `${fixture.name}: expected non-scrolling documentScrollWidth <= 376, got ${report.layout?.documentScrollWidth}`,
+    );
+    assert.equal(
+      report.layout?.horizontalOverflow,
+      false,
+      `${fixture.name}: expected horizontalOverflow=false, got ${JSON.stringify(report.layout)}`,
+    );
+    assert.equal(
+      (report.issues || []).some((i) => i.code === 'horizontal-document-overflow'),
+      false,
+      `${fixture.name}: unexpected horizontal-document-overflow issue: ${JSON.stringify(report.issues)}`,
+    );
+  }
+});

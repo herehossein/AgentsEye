@@ -152,3 +152,329 @@ test('diffReports: role and accessibleName semantic keying is stable against sib
   assert.equal(diff.summary.removed, 0);
   assert.equal(diff.summary.layoutChanged, 0);
 });
+
+test('diffReports: traverses fragment wrappers from --visible-only instead of dropping visible descendants', () => {
+  const rect1 = { left: 10, top: 10, right: 110, bottom: 40, width: 100, height: 30 };
+  const rect2 = { left: 10, top: 60, right: 110, bottom: 90, width: 100, height: 30 };
+
+  const before = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    run: { id: 'frag-before' },
+    issues: [],
+    errors: { uncaught: [], logErrors: [] },
+    dom: {
+      tree: {
+        tag: 'body',
+        children: [
+          {
+            type: 'fragment',
+            children: [
+              {
+                tag: 'button',
+                id: 'visible-kept',
+                selector: 'button#visible-kept',
+                rect: { viewport: rect1 },
+                styles: { color: 'rgb(0, 0, 0)' },
+              },
+              {
+                tag: 'span',
+                id: 'visible-removed',
+                selector: 'span#visible-removed',
+                rect: { viewport: rect1 },
+                styles: { color: 'rgb(0, 0, 0)' },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+
+  const after = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    run: { id: 'frag-after' },
+    issues: [],
+    errors: { uncaught: [], logErrors: [] },
+    dom: {
+      tree: {
+        tag: 'body',
+        children: [
+          {
+            type: 'fragment',
+            children: [
+              {
+                tag: 'button',
+                id: 'visible-kept',
+                selector: 'button#visible-kept',
+                rect: { viewport: rect2 },
+                styles: { color: 'rgb(255, 0, 0)' },
+              },
+              {
+                tag: 'a',
+                id: 'visible-added',
+                selector: 'a#visible-added',
+                rect: { viewport: rect1 },
+                styles: { color: 'rgb(0, 0, 255)' },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+
+  const diff = diffReports(before, after);
+  assert.equal(diff.summary.added, 1, 'Expected added visible descendant inside fragment');
+  assert.equal(diff.summary.removed, 1, 'Expected removed visible descendant inside fragment');
+  assert.equal(diff.summary.layoutChanged, 1, 'Expected layout change inside fragment');
+  assert.equal(diff.summary.styleChanged, 1, 'Expected style change inside fragment');
+});
+
+test('diffReports: scopes #id keys per shadow root and iframe without breaking same-root ID moves', () => {
+  const rectA = { left: 10, top: 10, right: 110, bottom: 40, width: 100, height: 30 };
+  const rectB = { left: 200, top: 10, right: 300, bottom: 40, width: 100, height: 30 };
+
+  // 1. Distinct shadow roots containing identical #action IDs must not collide
+  const shadowBefore = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    run: { id: 'shadow-before' },
+    issues: [],
+    errors: { uncaught: [], logErrors: [] },
+    dom: {
+      tree: {
+        tag: 'body',
+        children: [
+          {
+            tag: 'div',
+            id: 'host-a',
+            shadowRoot: {
+              mode: 'open',
+              children: [
+                {
+                  tag: 'button',
+                  id: 'action',
+                  selector: 'button#action',
+                  rect: { viewport: rectA },
+                  styles: { color: 'rgb(0, 0, 0)' },
+                },
+              ],
+            },
+          },
+          {
+            tag: 'div',
+            id: 'host-b',
+            shadowRoot: {
+              mode: 'open',
+              children: [
+                {
+                  tag: 'button',
+                  id: 'action',
+                  selector: 'button#action',
+                  rect: { viewport: rectB },
+                  styles: { color: 'rgb(0, 0, 255)' },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  };
+
+  const shadowAfter = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    run: { id: 'shadow-after' },
+    issues: [],
+    errors: { uncaught: [], logErrors: [] },
+    dom: {
+      tree: {
+        tag: 'body',
+        children: [
+          {
+            tag: 'div',
+            id: 'host-a',
+            shadowRoot: {
+              mode: 'open',
+              children: [
+                {
+                  tag: 'button',
+                  id: 'action',
+                  selector: 'button#action',
+                  rect: { viewport: rectA },
+                  styles: { color: 'rgb(255, 0, 0)' },
+                },
+              ],
+            },
+          },
+          {
+            tag: 'div',
+            id: 'host-b',
+            shadowRoot: { mode: 'open', children: [] },
+          },
+        ],
+      },
+    },
+  };
+
+  const shadowDiff = diffReports(shadowBefore, shadowAfter);
+  assert.equal(shadowDiff.summary.added, 0);
+  assert.equal(shadowDiff.summary.removed, 1, 'Removing #action from #host-b shadow root must be detected');
+  assert.equal(shadowDiff.summary.styleChanged, 1, 'Style change on #host-a #action must not be masked by #host-b');
+
+  // 2. Distinct iframes containing identical #banner IDs must not collide
+  const frameBefore = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    run: { id: 'frame-before' },
+    issues: [],
+    errors: { uncaught: [], logErrors: [] },
+    dom: {
+      tree: {
+        tag: 'body',
+        children: [
+          {
+            tag: 'iframe',
+            id: 'frame-a',
+            frameContent: {
+              tag: 'html',
+              children: [
+                {
+                  tag: 'div',
+                  id: 'banner',
+                  selector: 'div#banner',
+                  rect: { viewport: rectA },
+                  styles: { display: 'block' },
+                },
+              ],
+            },
+          },
+          {
+            tag: 'iframe',
+            id: 'frame-b',
+            frameContent: {
+              tag: 'html',
+              children: [
+                {
+                  tag: 'div',
+                  id: 'banner',
+                  selector: 'div#banner',
+                  rect: { viewport: rectB },
+                  styles: { display: 'block' },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  };
+
+  const frameAfter = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    run: { id: 'frame-after' },
+    issues: [],
+    errors: { uncaught: [], logErrors: [] },
+    dom: {
+      tree: {
+        tag: 'body',
+        children: [
+          {
+            tag: 'iframe',
+            id: 'frame-a',
+            frameContent: {
+              tag: 'html',
+              children: [
+                {
+                  tag: 'div',
+                  id: 'banner',
+                  selector: 'div#banner',
+                  rect: { viewport: rectA },
+                  styles: { display: 'none' },
+                },
+              ],
+            },
+          },
+          {
+            tag: 'iframe',
+            id: 'frame-b',
+            frameContent: { tag: 'html', children: [] },
+          },
+        ],
+      },
+    },
+  };
+
+  const frameDiff = diffReports(frameBefore, frameAfter);
+  assert.equal(frameDiff.summary.added, 0);
+  assert.equal(frameDiff.summary.removed, 1, 'Removing #banner from #frame-b must be detected');
+  assert.equal(frameDiff.summary.styleChanged, 1, 'Style change on #frame-a #banner must not be masked by #frame-b');
+
+  // 3. Moving an element within the same root still matches by ID
+  const moveBefore = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    run: { id: 'move-before' },
+    issues: [],
+    errors: { uncaught: [], logErrors: [] },
+    dom: {
+      tree: {
+        tag: 'body',
+        children: [
+          {
+            tag: 'section',
+            id: 'left',
+            children: [
+              {
+                tag: 'div',
+                id: 'card',
+                selector: 'div#card',
+                rect: { viewport: rectA },
+                styles: { color: 'rgb(0, 0, 0)' },
+              },
+            ],
+          },
+          { tag: 'section', id: 'right', children: [] },
+        ],
+      },
+    },
+  };
+
+  const moveAfter = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    run: { id: 'move-after' },
+    issues: [],
+    errors: { uncaught: [], logErrors: [] },
+    dom: {
+      tree: {
+        tag: 'body',
+        children: [
+          { tag: 'section', id: 'left', children: [] },
+          {
+            tag: 'section',
+            id: 'right',
+            children: [
+              {
+                tag: 'div',
+                id: 'card',
+                selector: 'div#card',
+                rect: { viewport: rectB },
+                styles: { color: 'rgb(0, 0, 0)' },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+
+  const moveDiff = diffReports(moveBefore, moveAfter);
+  assert.equal(moveDiff.summary.added, 0, 'Moving #card within same root must not appear as added');
+  assert.equal(moveDiff.summary.removed, 0, 'Moving #card within same root must not appear as removed');
+  assert.equal(moveDiff.summary.layoutChanged, 1, 'Moving #card within same root should report layout change');
+});

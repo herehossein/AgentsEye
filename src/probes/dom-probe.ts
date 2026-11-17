@@ -1002,6 +1002,43 @@ export function inPageProbe(config) {
         guard++;
       }
 
+      const ariaChecked = el.getAttribute('aria-checked');
+      const inputType =
+        el.tagName === 'INPUT' ? (el.type || el.getAttribute('type') || '').toLowerCase() : '';
+      const checked =
+        el.tagName === 'INPUT' &&
+        (inputType === 'checkbox' || inputType === 'radio') &&
+        typeof el.checked === 'boolean'
+          ? el.checked
+          : ariaChecked === 'true'
+            ? true
+            : ariaChecked === 'false'
+              ? false
+              : ariaChecked === 'mixed'
+                ? 'mixed'
+                : undefined;
+
+      const ariaExpanded = el.getAttribute('aria-expanded');
+      const expanded =
+        ariaExpanded === 'true'
+          ? true
+          : ariaExpanded === 'false'
+            ? false
+            : el.tagName === 'SUMMARY' && el.parentElement?.tagName === 'DETAILS'
+              ? Boolean(el.parentElement.open)
+              : undefined;
+
+      const ariaSelected = el.getAttribute('aria-selected');
+      const selected =
+        ariaSelected === 'true' || Boolean(el.selected)
+          ? true
+          : ariaSelected === 'false'
+            ? false
+            : undefined;
+
+      const required =
+        Boolean(el.required) || el.getAttribute('aria-required') === 'true' ? true : undefined;
+
       items.push({
         ref: refId,
         tag: el.tagName.toLowerCase(),
@@ -1028,6 +1065,10 @@ export function inPageProbe(config) {
           Boolean(el.disabled) ||
           el.getAttribute('aria-disabled') === 'true' ||
           el.getAttribute('disabled') != null,
+        ...(checked !== undefined ? { checked } : {}),
+        ...(expanded !== undefined ? { expanded } : {}),
+        ...(selected !== undefined ? { selected } : {}),
+        ...(required !== undefined ? { required } : {}),
         rendered: true,
         smallTouchTarget:
           !el.disabled &&
@@ -1173,8 +1214,9 @@ export function inPageProbe(config) {
     try {
       const storage = W[kind];
       if (!storage) return { available: false, error: 'unavailable' };
+      const reservedKeys = new Set(['available', 'count', 'entries', 'truncated', 'error']);
       const entries = [];
-      const record = {};
+      const record = Object.create(null);
       const limit = Math.min(storage.length, config.maxStorage);
       for (let i = 0; i < limit; i += 1) {
         const key = storage.key(i);
@@ -1190,7 +1232,7 @@ export function inPageProbe(config) {
           length: raw.length,
           truncated: raw.length > config.maxStorageValueLength,
         });
-        record[key] = value;
+        if (!reservedKeys.has(key)) record[key] = value;
       }
       return {
         ...record,
@@ -1226,6 +1268,12 @@ export function inPageProbe(config) {
   const innerWidth = W.innerWidth || docEl?.clientWidth || 0;
 
   const viewportWidth = docEl?.clientWidth || innerWidth;
+  const docScrollOverflowsX = (docEl?.scrollWidth ?? 0) > viewportWidth + 1;
+  const rootOverflowXClipped =
+    htmlOverflowX === 'hidden' ||
+    htmlOverflowX === 'clip' ||
+    bodyOverflowX === 'hidden' ||
+    bodyOverflowX === 'clip';
   const overflowElements = [];
   let contentBottom = Math.max(docEl?.scrollHeight || 0, body?.scrollHeight || 0);
   for (const el of summaryElements) {
@@ -1235,6 +1283,15 @@ export function inPageProbe(config) {
     if (!state.rendered || !state.hasBox) continue;
     contentBottom = Math.max(contentBottom, rect.document.bottom);
     if (rect.viewport.left < -1 || rect.viewport.right > viewportWidth + 1) {
+      if (
+        !docScrollOverflowsX &&
+        (rootOverflowXClipped ||
+          (typeof rect.viewport.right === 'number' &&
+            rect.viewport.right <= 0 &&
+            rect.viewport.right <= viewportWidth + 1))
+      ) {
+        continue;
+      }
       // A nested scrollport clips deliberately wide children, not document overflow.
       let clipped = false;
       for (
@@ -1287,8 +1344,7 @@ export function inPageProbe(config) {
       bodyClientWidth: body?.clientWidth ?? null,
       bodyScrollWidth: body?.scrollWidth ?? null,
       bodyScrollHeight: body?.scrollHeight ?? null,
-      horizontalOverflow:
-        (docEl?.scrollWidth ?? 0) > viewportWidth + 1 || overflowElements.length > 0,
+      horizontalOverflow: docScrollOverflowsX || overflowElements.length > 0,
       activeAnimations: (typeof D.getAnimations === 'function' ? D.getAnimations() : []).filter(
         (a) => a.playState === 'running',
       ).length,
@@ -1420,11 +1476,24 @@ export function inPageProbe(config) {
         uncertain = true;
         break;
       }
-      const color = colorRgb(styleValue(ancestorStyle, 'background-color'));
-      if (color?.alpha === 1 && !background) background = color;
-      else if (color && color.alpha > 0 && color.alpha < 1 && !background) {
-        uncertain = true;
-        break;
+      if (!background) {
+        const bgRaw = styleValue(ancestorStyle, 'background-color');
+        const color = colorRgb(bgRaw);
+        if (
+          !color &&
+          bgRaw &&
+          bgRaw !== 'transparent' &&
+          bgRaw !== 'rgba(0, 0, 0, 0)' &&
+          bgRaw !== 'rgba(0,0,0,0)'
+        ) {
+          uncertain = true;
+          break;
+        }
+        if (color?.alpha === 1) background = color;
+        else if (color && color.alpha > 0 && color.alpha < 1) {
+          uncertain = true;
+          break;
+        }
       }
     }
     if (uncertain || !background) continue;

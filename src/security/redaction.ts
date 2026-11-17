@@ -146,6 +146,9 @@ export function redactStorageSection(section: any, mode: string): any {
           return { ...entry, value };
         });
       }
+      if (typeof storeObj.error === 'string') {
+        storeObj.error = redactString(storeObj.error, mode);
+      }
       for (const [key, value] of Object.entries(storeObj)) {
         if (
           !['available', 'count', 'entries', 'truncated', 'error'].includes(key) &&

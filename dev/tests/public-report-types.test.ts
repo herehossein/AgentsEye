@@ -57,12 +57,40 @@ export const input: InteractiveItem = {
   ref: '@e1',
   tag: 'input',
   type: 'text',
+  placeholder: 'Search',
+  value: 'hello',
+  checked: null,
+  expanded: null,
+  selected: null,
+  required: true,
   rect: { viewport: overflowElement.rect, document: overflowElement.rect },
 };
 export const inputType: string | null | undefined = input.type;
+export const inputPlaceholder: string | null | undefined = input.placeholder;
+export const inputValue: string | null | undefined = input.value;
+export const inputRequired: boolean | undefined = input.required;
 export const inputViewportLeft: number | null | undefined = input.rect?.viewport.left;
 export const inputDocumentRight: number | null | undefined = input.rect?.document.right;
 export const unspecifiedInputType: InteractiveItem['type'] = null;
+export const interactiveCheckedStates: Array<InteractiveItem['checked']> = [
+  true,
+  false,
+  'mixed',
+  null,
+  undefined,
+];
+export const interactiveExpandedStates: Array<InteractiveItem['expanded']> = [
+  true,
+  false,
+  null,
+  undefined,
+];
+export const interactiveSelectedStates: Array<InteractiveItem['selected']> = [
+  true,
+  false,
+  null,
+  undefined,
+];
 
 export const heading: FullReport['headings']['items'][number] = {
   level: 1,
@@ -188,14 +216,21 @@ export const storageResult: StorageKindResult = {
   count: 1,
   entries: [{ key: 'theme', value: 'dark', length: 4, truncated: false }],
   truncated: false,
+  theme: 'dark',
 };
 export const reportStorage: ReportStorage = {
   localStorage: storageResult,
   sessionStorage: { available: false, error: 'Access denied' },
 };
 export const fullReportStorage: FullReport['storage'] = reportStorage;
+export const absentStorage: FullReport['storage'] = null;
 export const localStorageAvailable: boolean | undefined = fullReportStorage?.localStorage.available;
-export const sessionStorageEntries: StorageKindResult['entries'] | undefined = fullReportStorage?.sessionStorage.entries;
+export const localStorageCount: number | undefined = fullReportStorage?.localStorage.count;
+export const localStorageTruncated: boolean | undefined = fullReportStorage?.localStorage.truncated;
+export const localStorageDynamicValue: unknown = fullReportStorage?.localStorage.theme;
+export const sessionStorageError: string | undefined = fullReportStorage?.sessionStorage.error;
+export const sessionStorageEntries: StorageKindResult['entries'] | undefined =
+  fullReportStorage?.sessionStorage.entries;
 
 export const absentCssVars: FullReport['cssVars'] = null;
 export const cssVars: FullReport['cssVars'] = {

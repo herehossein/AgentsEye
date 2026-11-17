@@ -1,6 +1,6 @@
 # agentsEye Schema Reference
 
-> **Tool**: `agentsEye` v2.7.1  
+> **Tool**: `agentsEye` v2.7.2  
 > **Schema Version**: `1.0`  
 > **Output Formats**: `minimalSummary` (stdout), `report.json` (disk artifact), `diffReports` (structural diff)  
 
@@ -348,7 +348,7 @@ export interface MinimalSummary {
 
 ### Additive Profile/Session Metadata
 
-Tool `2.7.1`, schema `1.0` and existing public exports remain unchanged. New CLI run metadata keeps `id`, `directory`, `report`, `dom` and `isTemp`, adding `profileId`, `sessionId` (equal to `id`), `createdAt`, `retention` and `browserMode`. Legacy/API reports may lack these additions; do not reject them solely for that reason. `environment.browserMode` and `environment.profileDirectory` describe the browser mode and actual state directory, when available.
+Tool `2.7.2`, schema `1.0` and existing public exports remain unchanged. New CLI run metadata keeps `id`, `directory`, `report`, `dom` and `isTemp`, adding `profileId`, `sessionId` (equal to `id`), `createdAt`, `retention` and `browserMode`. Legacy/API reports may lack these additions; do not reject them solely for that reason. `environment.browserMode` and `environment.profileDirectory` describe the browser mode and actual state directory, when available.
 
 New IDs contain an ISO timestamp with dashes, a host-only label and 12 random hex characters, not page title or URL path/query secrets. The managed browser directory is separate from per-profile report sessions. In private mode, `temporaryDirectory` identifies the owned temporary namespace; `directory`/`report`/`dom` are path metadata, **not evidence that JSON/DOM files exist**. Private reports are not queryable after exit; ephemeral paths can likewise be gone. See [browser profiles and retention](browser-profiles-and-retention.md).
 
@@ -369,6 +369,12 @@ export interface InteractiveItem {
   name?: string;               // Accessible name or text content (capped at 50 chars)
   accessibleName?: string;     // Explicit accessibility name
   text?: string;               // Text content
+  placeholder?: string | null; // Input/textarea placeholder when present
+  value?: string | null;       // Truncated/redacted input value when present
+  checked?: boolean | "mixed" | null; // Checked state (checkbox/radio/switch/aria-checked)
+  expanded?: boolean | null;   // Expanded state (aria-expanded or <details><summary>)
+  selected?: boolean | null;   // Selected state (aria-selected or <option>)
+  required?: boolean;          // Required state (required attribute or aria-required)
   rendered?: boolean;          // Physical visibility
   href?: string | null;        // Link destination (if applicable)
   tabIndex?: number;           // Tab navigation index
@@ -401,6 +407,29 @@ export interface NetworkEntry {
   errorText?: string;
   blockedReason?: string | null;
   failed?: boolean;
+}
+```
+
+### Storage Contract
+
+```typescript
+export interface StorageKindResult {
+  available: boolean;
+  count?: number;
+  entries?: Array<{
+    key: string;
+    value: string;
+    length: number;
+    truncated: boolean;
+  }>;
+  truncated?: boolean;
+  error?: string;
+  [key: string]: unknown;      // Dynamic storage key/value entries (excluding reserved metadata keys)
+}
+
+export interface ReportStorage {
+  localStorage: StorageKindResult;
+  sessionStorage: StorageKindResult;
 }
 ```
 
@@ -569,7 +598,7 @@ export interface FullReport {
   dialogs: Array<{ type: string | null; message: string; url?: string | null }>;
   a11y?: AccessibilityTree | null;
   performance?: unknown;
-  storage: { localStorage: Record<string, string>; sessionStorage: Record<string, string> };
+  storage?: ReportStorage | null;
   cookies: {
     count: number;
     entries: Array<object>;

@@ -4,11 +4,58 @@ import { InteractiveDelta, DeltaOperation } from '../types/report.js';
 export function diffReports(before: any, after: any): any {
   const flatten = (report: any) => {
     const nodes = new Map<string, any>();
-    const walk = (node: any, parent = 'root', ordinal = 0, occurrenceIndex = 0) => {
-      if (!node || !node.tag) return;
+    function walkChildren(
+      children: any[],
+      parentKey: string,
+      scope: string,
+      counts: Record<string, number> = {},
+    ): void {
+      for (const child of children ?? []) {
+        if (!child) continue;
+        if (child.type === 'fragment') {
+          walkChildren(child.children ?? [], parentKey, scope, counts);
+          continue;
+        }
+        let childOrdinal = 0;
+        let childOcc = 0;
+        if (child.id) {
+          // ID keyed
+        } else if (child.testId) {
+          const sem = `${child.tag}[@data-testid="${child.testId}"]`;
+          childOcc = counts[sem] ?? 0;
+          counts[sem] = childOcc + 1;
+        } else if (child.attributes?.name) {
+          const sem = `${child.tag}[@name="${child.attributes.name}"]`;
+          childOcc = counts[sem] ?? 0;
+          counts[sem] = childOcc + 1;
+        } else if (child.role && child.accessibleName) {
+          const sem = `${child.tag}[@role="${child.role}"][name="${child.accessibleName}"]`;
+          childOcc = counts[sem] ?? 0;
+          counts[sem] = childOcc + 1;
+        } else {
+          const tag = child.tag ?? child.type;
+          childOrdinal = counts[tag] ?? 0;
+          counts[tag] = childOrdinal + 1;
+        }
+        walk(child, parentKey, childOrdinal, childOcc, scope);
+      }
+    }
+    function walk(
+      node: any,
+      parent = 'root',
+      ordinal = 0,
+      occurrenceIndex = 0,
+      scope = parent,
+    ): void {
+      if (!node) return;
+      if (node.type === 'fragment') {
+        walkChildren(node.children ?? [], parent, scope);
+        return;
+      }
+      if (!node.tag) return;
       let key: string;
       if (node.id) {
-        key = `${parent.split('::')[0]}::#${node.id}`;
+        key = `${scope}::#${node.id}`;
       } else if (node.testId) {
         key = `${parent}/${node.tag}[@data-testid="${node.testId}"]#${occurrenceIndex}`;
       } else if (node.attributes?.name) {
@@ -20,40 +67,16 @@ export function diffReports(before: any, after: any): any {
       }
       nodes.set(key, node);
 
-      const walkChildren = (children: any[], parentKey: string) => {
-        const counts: Record<string, number> = {};
-        for (const child of children ?? []) {
-          let childOrdinal = 0;
-          let childOcc = 0;
-          if (child.id) {
-            // ID keyed
-          } else if (child.testId) {
-            const sem = `${child.tag}[@data-testid="${child.testId}"]`;
-            childOcc = counts[sem] ?? 0;
-            counts[sem] = childOcc + 1;
-          } else if (child.attributes?.name) {
-            const sem = `${child.tag}[@name="${child.attributes.name}"]`;
-            childOcc = counts[sem] ?? 0;
-            counts[sem] = childOcc + 1;
-          } else if (child.role && child.accessibleName) {
-            const sem = `${child.tag}[@role="${child.role}"][name="${child.accessibleName}"]`;
-            childOcc = counts[sem] ?? 0;
-            counts[sem] = childOcc + 1;
-          } else {
-            const tag = child.tag ?? child.type;
-            childOrdinal = counts[tag] ?? 0;
-            counts[tag] = childOrdinal + 1;
-          }
-          walk(child, parentKey, childOrdinal, childOcc);
-        }
-      };
-
-      walkChildren(node.children ?? [], key);
+      walkChildren(node.children ?? [], key, scope);
       if (node.shadowRoot?.children) {
-        walkChildren(node.shadowRoot.children, `${key}::shadow`);
+        const shadowKey = `${key}::shadow`;
+        walkChildren(node.shadowRoot.children, shadowKey, shadowKey);
       }
-      if (node.frameContent) walk(node.frameContent, `${key}::frame`, 0, 0);
-    };
+      if (node.frameContent) {
+        const frameKey = `${key}::frame`;
+        walk(node.frameContent, frameKey, 0, 0, frameKey);
+      }
+    }
     const trees = report.dom?.trees ?? report.dom?.tree;
     (Array.isArray(trees) ? trees : [trees]).forEach((tree, index) => walk(tree, `root${index}`));
     return nodes;
@@ -338,7 +361,9 @@ export function diffInteractiveSnapshots(
       beforeItem.role !== afterItem.role ||
       beforeItem.name !== afterItem.name ||
       beforeItem.disabled !== afterItem.disabled ||
-      beforeItem.checked !== afterItem.checked
+      beforeItem.checked !== afterItem.checked ||
+      beforeItem.expanded !== afterItem.expanded ||
+      beforeItem.selected !== afterItem.selected
     ) {
       changes.push({
         op: 'replace',

@@ -239,3 +239,61 @@ test('redactReport: redacts secrets formatted inside interactiveTreeText', () =>
   assert.ok(redacted.interactiveTreeText.includes('[REDACTED:KEY]'));
   assert.ok(redacted.interactiveTreeText.includes('Link "Safe link"'));
 });
+
+test('diffInteractiveSnapshots: records replace when expanded, selected, or checked changes without additions or removals', () => {
+  const cases = [
+    {
+      label: 'expanded',
+      before: [{ ref: '@e1', tag: 'button', role: 'button', name: 'Menu', cssPath: '#menu-btn', expanded: false }],
+      after: [{ ref: '@e1', tag: 'button', role: 'button', name: 'Menu', cssPath: '#menu-btn', expanded: true }],
+    },
+    {
+      label: 'selected',
+      before: [{ ref: '@e1', tag: 'button', role: 'tab', name: 'Details', cssPath: '#tab-details', selected: false }],
+      after: [{ ref: '@e1', tag: 'button', role: 'tab', name: 'Details', cssPath: '#tab-details', selected: true }],
+    },
+    {
+      label: 'checked',
+      before: [{ ref: '@e1', tag: 'input', role: 'checkbox', name: 'Agree', cssPath: '#cb-agree', checked: false }],
+      after: [{ ref: '@e1', tag: 'input', role: 'checkbox', name: 'Agree', cssPath: '#cb-agree', checked: 'mixed' }],
+    },
+  ];
+
+  for (const { label, before, after } of cases) {
+    const delta = diffInteractiveSnapshots(before, after, '', '');
+    assert.equal(delta.kind, 'delta', `Expected delta when ${label} changes`);
+    assert.equal(delta.changed, true, `Expected changed=true when ${label} changes`);
+    assert.equal(delta.additions, 0, `Expected 0 additions when ${label} changes`);
+    assert.equal(delta.removals, 0, `Expected 0 removals when ${label} changes`);
+    assert.equal(delta.replacements, 1, `Expected 1 replacement when ${label} changes`);
+    assert.equal(delta.unchanged, 0, `Expected 0 unchanged when ${label} changes`);
+    assert.equal(delta.changes.length, 1);
+    assert.equal(delta.changes[0].op, 'replace', `Expected op="replace" when ${label} changes`);
+    assert.equal(delta.changes[0].ref, '@e1');
+  }
+});
+
+test('redactReport: sanitizes secrets inside storage.localStorage.error and storage.sessionStorage.error', () => {
+  const report = {
+    ok: true,
+    storage: {
+      localStorage: {
+        available: false,
+        error: 'SecurityError: Failed with Bearer secret-token-1234567890',
+      },
+      sessionStorage: {
+        available: false,
+        error: 'Blocked key sk_live_51AbCDeFgHiJkLmNoPqRsTuVwXyZ123456',
+      },
+    },
+  };
+
+  const redacted = redactReport(report, 'sensitive');
+  assert.equal(redacted.storage.localStorage.available, false);
+  assert.doesNotMatch(redacted.storage.localStorage.error, /secret-token-1234567890/);
+  assert.ok(redacted.storage.localStorage.error.includes('Bearer [REDACTED]'));
+
+  assert.equal(redacted.storage.sessionStorage.available, false);
+  assert.doesNotMatch(redacted.storage.sessionStorage.error, /sk_live_51AbCDeFgHiJkLmNoPqRsTuVwXyZ123456/);
+  assert.ok(redacted.storage.sessionStorage.error.includes('[REDACTED:KEY]'));
+});

@@ -61,6 +61,10 @@ export interface InteractiveItem {
   text?: string;
   placeholder?: string | null;
   value?: string | null;
+  checked?: boolean | 'mixed' | null;
+  expanded?: boolean | null;
+  selected?: boolean | null;
+  required?: boolean;
   rendered?: boolean;
   href?: string | null;
   tabIndex?: number;
