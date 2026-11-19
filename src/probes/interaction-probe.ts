@@ -11,7 +11,11 @@ export function interactionSafety(
   if (target.disabled) return 'Target or its ancestor is disabled/inert';
   if (actionType !== 'hover' && target.navigation)
     return 'Links and navigation controls are never clicked';
-  if (target.submission) return 'Form submission/reset controls are never clicked';
+  if (target.submission) {
+    return actionType === 'hover'
+      ? 'Form submission/reset controls are never hovered'
+      : 'Form submission/reset controls are never clicked';
+  }
   if (target.file) return 'File controls are never clicked';
   if (target.editable) return 'Editable and value-changing form controls are not explored';
   const label = String(target.safetyText || target.name || '')

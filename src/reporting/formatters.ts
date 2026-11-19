@@ -688,12 +688,50 @@ export function serializeOutput(report: any, options: any = {}): string {
 
   if (opts.format === 'text') {
     output = formatText(report, opts);
+    if (opts.maxOutput && opts.maxOutput > 0) {
+      output = truncateOutput(output, opts.maxOutput);
+    }
   } else {
-    output = `${safeJsonStringify(report, opts.pretty ? 2 : 0)}\n`;
-  }
-
-  if (opts.maxOutput && opts.maxOutput > 0) {
-    output = truncateOutput(output, opts.maxOutput);
+    const fullJson = `${safeJsonStringify(report, opts.pretty ? 2 : 0)}\n`;
+    if (opts.maxOutput && opts.maxOutput > 0 && fullJson.length > opts.maxOutput) {
+      const hint =
+        'Output exceeded --max-output. Use --compact, narrow dotted paths via `show <run-id> <path>`, or --no-max-output.';
+      const envelope: Record<string, unknown> = {
+        ok: typeof report?.ok === 'boolean' ? report.ok : true,
+        truncated: true,
+        maxOutput: opts.maxOutput,
+        totalChars: fullJson.length,
+        ...(report?.run?.id ? { runId: report.run.id } : {}),
+        ...(report?.query ? { query: report.query } : {}),
+        hint,
+        preview: '',
+      };
+      const baseStr = `${safeJsonStringify(envelope, opts.pretty ? 2 : 0)}\n`;
+      if (opts.maxOutput < baseStr.length) {
+        delete envelope.preview;
+        output = `${safeJsonStringify(envelope, opts.pretty ? 2 : 0)}\n`;
+      } else {
+        // Binary search largest prefix of fullJson that keeps serialized envelope <= opts.maxOutput
+        let low = 0;
+        let high = Math.min(fullJson.length, opts.maxOutput);
+        let best = 0;
+        while (low <= high) {
+          const mid = Math.floor((low + high) / 2);
+          envelope.preview = fullJson.slice(0, mid);
+          const candidate = `${safeJsonStringify(envelope, opts.pretty ? 2 : 0)}\n`;
+          if (candidate.length <= opts.maxOutput) {
+            best = mid;
+            low = mid + 1;
+          } else {
+            high = mid - 1;
+          }
+        }
+        envelope.preview = fullJson.slice(0, best);
+        output = `${safeJsonStringify(envelope, opts.pretty ? 2 : 0)}\n`;
+      }
+    } else {
+      output = fullJson;
+    }
   }
 
   if (opts.contentBoundaries) {

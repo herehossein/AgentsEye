@@ -140,7 +140,7 @@ Output:
   --content-boundaries          Textual CSPRNG nonce framing (not raw JSON)
   --full                       Emit the comprehensive report to stdout
   --format <json|text>          JSON (compact by default) or clean human-readable plain text
-                                Truncated JSON is not parseable; use narrow --no-max-output queries or saved JSON
+                                Truncated JSON emits a valid envelope ({ truncated: true, preview }); use narrow --no-max-output queries or saved JSON
   --temp                        Keep retained reports in the OS temporary directory, not browser state
   --ephemeral                   Attempt owned report deletion after output, not browser-state cleanup;
                                  no later show/diff

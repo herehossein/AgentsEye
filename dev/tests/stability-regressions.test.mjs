@@ -77,7 +77,9 @@ test('#1: runs JSON output is not truncated past DEFAULT_MAX_OUTPUT across >=35 
 
   const capped = await runCli(['runs', '--max-output', '400'], cwd, env);
   assert.equal(capped.status, 0, capped.stderr);
-  assert.match(capped.stdout, /truncated: showing 400 of/);
+  const cappedJson = JSON.parse(capped.stdout);
+  assert.equal(cappedJson.truncated, true);
+  assert.equal(cappedJson.maxOutput, 400);
 });
 
 test('#4 & #5 & #10: heavy --selector, >6KB console errors, cssVars cleanup, and prioritized warnings preserve 6KB budget', () => {

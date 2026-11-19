@@ -522,13 +522,24 @@ export function minimalSummary(report: any): any {
     };
   }
   if (report.interactions) {
+    const skippedCount = report.interactions.exploration?.skipped?.length ?? 0;
     summary.interactions = {
       performed: (report.interactions.actions ?? []).filter(
         (action: any) => action.status === 'performed' || action.status === 'executed',
       ).length,
       explored: report.interactions.exploration?.performed ?? 0,
+      ...(skippedCount > 0 ? { skipped: skippedCount } : {}),
       diff: report.interactions.diff?.summary ?? null,
     };
+    if (summary.interactions.explored === 0 && skippedCount > 0) {
+      const rawReasons = (report.interactions.exploration.skipped as any[])
+        .map((s: any) => (typeof s === 'string' ? s : s?.reason || ''))
+        .filter(Boolean);
+      const uniqueReasons = [...new Set(rawReasons)].slice(0, 3).map((r) => shortText(r, 100));
+      if (uniqueReasons.length > 0) {
+        summary.interactions.skipReasons = uniqueReasons;
+      }
+    }
     if (report.interactions.actions?.length) {
       summary.interactions.actions = report.interactions.actions.map((a: any) => ({
         type: a.type,
@@ -630,6 +641,9 @@ export function minimalSummary(report: any): any {
     if (summary.interactions?.actions) {
       summary.interactions.actions = summary.interactions.actions.slice(0, 3);
     }
+  }
+  if (byteSize() >= 5950 && summary.interactions?.skipReasons) {
+    delete summary.interactions.skipReasons;
   }
   if (byteSize() >= 5950 && report.dom?.selector) {
     summary.dom = compactSelectorDom(report.dom, 3, 2, { stripRect: true });
@@ -865,6 +879,26 @@ export function queryReport(report: any, query: unknown, options: any = {}): any
         dialogs: report.dialogs,
       };
     }
+  }
+  if (
+    normalizedQuery === 'matrix.viewports' &&
+    report.matrix &&
+    !Object.hasOwn(report.matrix, 'viewports') &&
+    Array.isArray(report.matrix.snapshots)
+  ) {
+    return {
+      ok: report.ok,
+      run: report.run,
+      query,
+      data: report.matrix.snapshots.map((snapshot: any) => ({
+        viewport: snapshot.environment?.viewport,
+        issues: snapshot.issues?.length ?? 0,
+        overflow: Boolean(snapshot.page?.metrics?.horizontalOverflow),
+        screenshots: snapshot.screenshots?.length ?? 0,
+      })),
+      errors: report.errors,
+      dialogs: report.dialogs,
+    };
   }
   const parts = normalizedQuery.split('.');
   if (

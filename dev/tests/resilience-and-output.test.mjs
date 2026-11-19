@@ -600,7 +600,7 @@ test('serializeOutput: honors contentBoundaries and maxOutput options', () => {
   assert.ok(outBoundaries.includes('origin=https://example.com/checkout'));
   assert.ok(outBoundaries.includes('--- END_AGENTSEYE_PAGE_CONTENT'));
 
-  const outTruncated = serializeOutput(rep, { maxOutput: 15 });
+  const outTruncated = serializeOutput(rep, { format: 'text', maxOutput: 15 });
   assert.ok(outTruncated.includes('[truncated: showing 15 of'));
 });
 
@@ -609,7 +609,7 @@ test('serializeOutput: preserves closing END_AGENTSEYE_PAGE_CONTENT nonce marker
   const out = serializeOutput(rep, { contentBoundaries: true, maxOutput: 40 });
   assert.ok(out.includes('--- AGENTSEYE_PAGE_CONTENT nonce='), 'Must include opening boundary');
   assert.ok(out.includes('--- END_AGENTSEYE_PAGE_CONTENT nonce='), 'Must preserve closing boundary');
-  assert.ok(out.includes('[truncated: showing 40 of'), 'Must include truncation notice');
+  assert.match(out, /"truncated":\s*true/, 'Must include truncation notice');
 });
 
 test('formatText: formats diff report using selector or key', () => {

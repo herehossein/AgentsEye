@@ -81,6 +81,16 @@ export function commandExists(command: string): boolean {
   }
 }
 
+function browserKind(executable: string): string {
+  return /edge|msedge/i.test(executable)
+    ? 'edge'
+    : /brave/i.test(executable)
+      ? 'brave'
+      : /chromium/i.test(executable)
+        ? 'chromium'
+        : 'chrome';
+}
+
 export function findBrowser(explicit?: string): string {
   if (explicit) {
     const hasPathSeparator = explicit.includes('/') || explicit.includes('\\');
@@ -105,10 +115,21 @@ export function findBrowser(explicit?: string): string {
       'brave-browser',
       'chrome',
     ]);
-    if (!knownCommands.has(explicit) && !commandExists(explicit)) {
-      throw new UsageError(`Refusing to execute unknown browser command: ${explicit}`);
+    if (commandExists(explicit)) {
+      return explicit;
     }
-    return explicit;
+    if (knownCommands.has(explicit.toLowerCase())) {
+      for (const candidate of browserCandidates()) {
+        if (!candidate) continue;
+        if ((candidate.includes('/') || candidate.includes('\\')) && fs.existsSync(candidate)) {
+          if (browserKind(candidate) === browserKind(explicit)) {
+            return candidate;
+          }
+        }
+      }
+      return explicit;
+    }
+    throw new UsageError(`Refusing to execute unknown browser command: ${explicit}`);
   }
 
   for (const candidate of browserCandidates()) {
@@ -660,16 +681,6 @@ function personalProfiles(): Array<{ kind: string; directory: string }> {
   return folders.map(([kind, folder]) => ({ kind, directory: path.join(base, folder) }));
 }
 
-function browserKind(executable: string): string {
-  return /edge|msedge/i.test(executable)
-    ? 'edge'
-    : /brave/i.test(executable)
-      ? 'brave'
-      : /chromium/i.test(executable)
-        ? 'chromium'
-        : 'chrome';
-}
-
 export function getManagedProfileInfo(explicitBrowser?: string): {
   profileId: string;
   profileDirectory: string;
@@ -703,6 +714,73 @@ function isLoopbackPortOpen(port: number, timeoutMs = 200): Promise<boolean> {
   });
 }
 
+async function acquireProfileLock(
+  lockPath: string,
+  options: {
+    signal?: AbortSignal;
+    waitMs?: number;
+    lockWaitMs?: number;
+    busyMessage: string;
+  },
+): Promise<fsp.FileHandle> {
+  const waitMs = options.waitMs ?? options.lockWaitMs ?? 3500;
+  const deadline = Date.now() + waitMs;
+
+  while (true) {
+    options.signal?.throwIfAborted();
+
+    let lock: fsp.FileHandle | null = null;
+    try {
+      lock = await fsp.open(lockPath, 'wx', 0o600);
+      await lock.writeFile(String(process.pid));
+      await lock.datasync().catch(() => {});
+      return lock;
+    } catch (error: any) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+
+    const stat = await fsp.lstat(lockPath).catch(() => null);
+    const content = await fsp.readFile(lockPath, 'utf8').catch(() => null);
+
+    if (content !== null) {
+      const trimmed = content.trim();
+      if (/^\d+$/.test(trimmed)) {
+        const pid = Number(trimmed);
+        if (pid > 0 && pid !== process.pid) {
+          let isDead = false;
+          try {
+            process.kill(pid, 0);
+          } catch (err: any) {
+            if (err.code === 'ESRCH') isDead = true;
+          }
+          if (isDead) {
+            const verify = await fsp.readFile(lockPath, 'utf8').catch(() => null);
+            if (verify?.trim() === trimmed) {
+              await fsp
+                .rm(lockPath, { force: true, maxRetries: 4, retryDelay: 100 })
+                .catch(() => {});
+              continue;
+            }
+          }
+        }
+      }
+      if (trimmed === '' && stat !== null && Date.now() - stat.mtimeMs > 30_000) {
+        const verify = await fsp.readFile(lockPath, 'utf8').catch(() => null);
+        if (verify?.trim() === '') {
+          await fsp.rm(lockPath, { force: true, maxRetries: 4, retryDelay: 100 }).catch(() => {});
+          continue;
+        }
+      }
+    }
+
+    if (Date.now() >= deadline) {
+      throw new InspectorError(options.busyMessage, 'BROWSER_PROFILE_BUSY');
+    }
+
+    await sleep(Math.min(250, Math.max(1, deadline - Date.now())), options.signal);
+  }
+}
+
 export async function clearManagedSession(
   options: any = {},
   log: (msg: string) => void = () => {},
@@ -712,19 +790,14 @@ export async function clearManagedSession(
   await assertDataPath(base, profileDirectory);
   const lockPath = path.join(base, 'profiles', profileId, 'inspection.lock');
   await fsp.mkdir(path.dirname(lockPath), { recursive: true, mode: 0o700 });
-  const lock = await fsp.open(lockPath, 'wx', 0o600).catch((error: any) => {
-    if (error.code === 'EEXIST') {
-      throw new InspectorError(
-        `Cannot clear session: managed profile ${profileId} is currently in use. Retry after closing active browser or removing stale lock ${lockPath}.`,
-        'BROWSER_PROFILE_BUSY',
-      );
-    }
-    throw error;
+  const lock = await acquireProfileLock(lockPath, {
+    signal: options.signal,
+    waitMs: options.lockWaitMs ?? 3500,
+    busyMessage: `Cannot clear session: managed profile ${profileId} is currently in use. Retry after closing active browser or removing stale lock ${lockPath}.`,
   });
   let cleared = false;
   try {
     options.signal?.throwIfAborted();
-    await lock.writeFile(String(process.pid));
     const endpoint = await readDevToolsEndpoint(profileDirectory);
     if (endpoint) {
       const connect = options.connect ?? connectCdp;
@@ -773,7 +846,7 @@ export async function clearManagedSession(
     try {
       await lock.close();
     } finally {
-      await fsp.unlink(lockPath).catch(() => {});
+      await fsp.rm(lockPath, { force: true, maxRetries: 4, retryDelay: 100 }).catch(() => {});
     }
   }
   log(`Cleared session data for managed profile ${profileId}`);
@@ -836,14 +909,10 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
   await assertDataPath(base, profileDirectory);
   await fsp.mkdir(profileDirectory, { recursive: true, mode: 0o700 });
   const lockPath = path.join(base, 'profiles', profileId, 'inspection.lock');
-  const lock = await fsp.open(lockPath, 'wx', 0o600).catch((error) => {
-    if (error.code === 'EEXIST') {
-      throw new InspectorError(
-        `Managed profile is in use. Retry; after a forced exit, check and remove only ${lockPath}`,
-        'BROWSER_PROFILE_BUSY',
-      );
-    }
-    throw error;
+  const lock = await acquireProfileLock(lockPath, {
+    signal: options.signal,
+    waitMs: options.lockWaitMs ?? 3500,
+    busyMessage: `Managed profile is in use. Retry; after a forced exit, check and remove only ${lockPath}`,
   });
   let lease: any;
   let cleanupPromise: Promise<void> | undefined;
@@ -855,13 +924,12 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
         try {
           await lock.close();
         } finally {
-          await fsp.unlink(lockPath).catch(() => {});
+          await fsp.rm(lockPath, { force: true, maxRetries: 4, retryDelay: 100 }).catch(() => {});
         }
       }
     })());
   try {
     options.signal?.throwIfAborted();
-    await lock.writeFile(String(process.pid));
     const endpoint = await readDevToolsEndpoint(profileDirectory);
     if (endpoint) {
       lease = await attachToCdp(endpoint, {

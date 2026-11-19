@@ -415,7 +415,7 @@ test('output entry points explain preview caps and JSON recovery', () => {
   ]) {
     assert.match(content, /--max-output[^\r\n]*prefix/i, `${name} must identify the capped prefix`);
     assert.match(content, /hint[^\r\n]*framing[^\r\n]*extra/i, `${name} must disclose output overhead`);
-    assert.match(content, /truncated JSON[^\r\n]*not parseable/i, `${name} must warn before parsing previews`);
+    assert.match(content, /truncated JSON[^\r\n]*(?:valid envelope|envelope)/i, `${name} must document truncation envelope`);
     assert.match(content, /(?:boundaries|framing)[^\r\n]*not raw JSON/i, `${name} must distinguish textual framing`);
     assert.ok(content.includes('--no-max-output'), `${name} must explain uncapped query recovery`);
     assert.match(content, /saved JSON/i, `${name} must offer saved JSON as a recovery`);

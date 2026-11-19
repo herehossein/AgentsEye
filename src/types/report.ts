@@ -210,6 +210,8 @@ export interface MinimalSummary {
   interactions?: {
     performed: number;
     explored: number;
+    skipped?: number;
+    skipReasons?: string[];
     diff: unknown | null;
     actions?: Array<Record<string, unknown>>;
   };
@@ -454,7 +456,7 @@ export interface FullReport {
   screenshots?: unknown;
   issues: IssueItem[];
   warnings: string[];
-  matrix?: unknown;
+  matrix?: { snapshots: FullReport[]; differences: DiffReport[] } | null;
   interactions?: unknown;
   run: ReportRun;
   meta?: Record<string, unknown>;

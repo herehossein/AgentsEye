@@ -1,6 +1,6 @@
 # agentsEye CLI Reference
 
-> **Tool**: `agentsEye` v2.7.3  
+> **Tool**: `agentsEye` v2.7.4  
 > **Node.js**: `>= 22.0.0` (native WebSocket, `node:fs/promises`, `node:crypto`)  
 > **Protocol**: Chromium DevTools Protocol (CDP) over native loopback WebSocket  
 
@@ -58,7 +58,7 @@ node agentsEye.mjs --diff <before-run-id> <after-run-id>
 | `--cdp` | `<http-or-ws-url>` | `null` | Explicit attachment keeps the isolated default: a fresh incognito context/tab, not existing logged-in tabs or their cookies/storage. Browser-level HTTP or WebSocket endpoints only; page endpoints are rejected. `--private --cdp` also discards tool reports, leaving the external browser/profile intact. |
 | `--allow-remote-cdp`| boolean | `false` | Permits non-loopback endpoints for `--cdp`. *(Unsafe: transmits unencrypted CDP over network).* |
 | `--browser` | `<path\|command>` | Auto-detected | Explicit path or command for Chromium, Google Chrome, Microsoft Edge, or Brave. |
-| `--managed` | boolean | `false` | Bypasses personal discovery and uses a dedicated persistent agentsEye profile with independent logins; --managed is incompatible with --private, --incognito, and --cdp. The managed inspection lock prevents concurrent leases. |
+| `--managed` | boolean | `false` | Bypasses personal discovery and uses a dedicated persistent agentsEye profile with independent logins; --managed is incompatible with --private, --incognito, and --cdp. The managed inspection lock prevents concurrent leases (retries briefly and reclaims dead PIDs or empty locks older than 30s). |
 | `--login`, `--interactive-login` | boolean | `false` | Launches headed managed mode for interactive user login; defaults timeout to 120,000 ms (2 minutes); waits for session tokens/cookies, login URL transition, or pressing Enter in the terminal; persists session in `profiles/<profileId>/browser/` for subsequent runs. Incompatible with `--private`, `--incognito`, and `--cdp`. |
 | `--clear-session` | boolean | `false` | Wipes stored session cookies, tokens, and browser profile data from `profiles/<profileId>/browser/` for the active managed profile. Can run standalone without a `<url>` or before an inspection run. Incompatible with `--private`, `--incognito`, and `--cdp`. Rejects with `BROWSER_PROFILE_BUSY` if the profile is currently in use. |
 | `--browser-arg` | `<arg>` | `[]` | Repeatable: pass one additional startup argument per occurrence to newly launched Chromium (also `--browser-arg=<arg>`). No effect with `--cdp` or reused browsers. Dangerous and ownership-switch overrides are rejected; see the [security model](security-model.md). |
@@ -159,7 +159,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--compact`, `-c` | boolean | `false` | Prunes empty non-interactive structural wrappers from interactive element tree representation (deriving indentation from interactive ancestry rather than deep wrapper chains) and omits raw `network.requests` in `--focus network`. |
 | `--depth` | `<n>` | `null` (unset) | Integer from `0` to `100` inclusive. Limits compact interactive tree display (`--focus interactive --compact`), not DOM traversal (`--max-depth`) or collected JSON `interactive.items`. |
 | `--delta` | boolean | `false` | Computes and emits an ultra-compact interactive delta between consecutive snapshots (or offline via `diff` / `show`), returning `{ kind: "unchanged" }` when DOM state is unchanged. |
-| `--max-output` | `<n>` | `12000` | Limits the serialized character prefix; continuation hint and boundary framing are extra. Truncated JSON is not parseable; use narrow queries with `--no-max-output` or saved JSON. |
+| `--max-output` | `<n>` | `12000` | Limits the serialized character prefix; continuation hint and boundary framing are extra. Truncated JSON emits a valid envelope ({ truncated: true, preview }); use narrow queries with `--no-max-output` or saved JSON. |
 | `--no-max-output` | boolean | `false` | Disables stdout serialization truncation (default cap: `12000` characters). Does not remove summary sampling or collection limits and does not enable `--full`. |
 | `--content-boundaries` | boolean | `false` | Adds textual CSPRNG nonce boundaries around untrusted output (not raw JSON). Framing does not make page content trusted. |
 | `--focus` | `<slice>` | `null` | Emits a focused slice directly to stdout. Allowed: `issues`, `forms`, `dom`, `network`, `perf`, `console`, `storage`, `interactive`. |

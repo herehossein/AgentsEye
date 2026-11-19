@@ -1,6 +1,6 @@
 # Browser Profiles, Consent & Report Retention
 
-> **Tool**: `agentsEye` v2.7.3 · **Schema**: `1.0`
+> **Tool**: `agentsEye` v2.7.4 · **Schema**: `1.0`
 
 Browser state and saved inspection reports have different lifetimes. Choose the browser mode before inspecting an authenticated or sensitive page.
 
@@ -30,7 +30,7 @@ Cleanup closes only the owned tab and popups proven by their opener chain to bel
 - A newly launched `--managed --headed` browser is left running for independent normal login/manual management.
 - Existing attached managed/personal browsers are left running. Never kill personal/attached processes or delete their profiles as inspection cleanup.
 
-A managed lease holds `profiles/<profileId>/inspection.lock` to prevent concurrent inspections. A busy error asks you to retry. After forced termination, check the lock's owner PID and remove **only that stale lock** if the owner is no longer running; do not delete browser state. No automatic recovery deletes user state.
+A managed lease holds `profiles/<profileId>/inspection.lock` to prevent concurrent inspections. A brief backoff polls up to 3.5s for teardown releases, automatically reclaiming stale locks with dead PIDs or empty lock files older than 30s (removing ONLY the lock file, never deleting browser profile state). A busy error asks you to retry. After forced termination, check the lock's owner PID and remove **only that stale lock** if the owner is no longer running; do not delete browser state. No automatic recovery deletes user state.
 
 `--browser-arg` is repeatable and affects only newly launched browsers, not `--cdp` or reused browsers. Dangerous switches and switches overriding browser/profile ownership are denied; see the [security model](security-model.md).
 
