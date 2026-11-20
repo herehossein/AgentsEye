@@ -115,7 +115,16 @@ export function diffInteractionSnapshots(before: any, after: any): any {
   };
   const beforeConsole = getConsoleList(before);
   const afterConsole = getConsoleList(after);
-  const consoleEvents = afterConsole.slice(beforeConsole.length);
+  const maxBeforeConsoleSeq = beforeConsole.reduce(
+    (max: number, e: any) => (typeof e?.__seq === 'number' && e.__seq > max ? e.__seq : max),
+    0,
+  );
+  const consoleEvents =
+    maxBeforeConsoleSeq > 0
+      ? afterConsole.filter(
+          (e: any) => typeof e?.__seq === 'number' && e.__seq > maxBeforeConsoleSeq,
+        )
+      : afterConsole.slice(beforeConsole.length);
   const consoleErrors = consoleEvents.filter((e: any) =>
     ['error', 'assert'].includes(String(e.type || e.level || '').toLowerCase()),
   );
@@ -123,17 +132,38 @@ export function diffInteractionSnapshots(before: any, after: any): any {
     ['warn', 'warning'].includes(String(e.type || e.level || '').toLowerCase()),
   );
 
-  const getErrorList = (snap: any) => {
-    if (!snap) return [];
-    if (Array.isArray(snap.errors)) return snap.errors;
-    const list: any[] = [];
-    if (Array.isArray(snap.errors?.uncaught)) list.push(...snap.errors.uncaught);
-    if (Array.isArray(snap.errors?.logErrors)) list.push(...snap.errors.logErrors);
-    return list;
-  };
-  const beforeErrors = getErrorList(before);
-  const afterErrors = getErrorList(after);
-  const newErrors = [...afterErrors.slice(beforeErrors.length), ...consoleErrors];
+  const beforeUncaught = Array.isArray(before?.errors?.uncaught) ? before.errors.uncaught : [];
+  const afterUncaught = Array.isArray(after?.errors?.uncaught) ? after.errors.uncaught : [];
+  const maxBeforeUncaughtSeq = beforeUncaught.reduce(
+    (max: number, e: any) => (typeof e?.__seq === 'number' && e.__seq > max ? e.__seq : max),
+    0,
+  );
+  const newUncaught =
+    maxBeforeUncaughtSeq > 0
+      ? afterUncaught.filter(
+          (e: any) => typeof e?.__seq === 'number' && e.__seq > maxBeforeUncaughtSeq,
+        )
+      : afterUncaught.slice(beforeUncaught.length);
+
+  const beforeLogErrors = Array.isArray(before?.errors?.logErrors) ? before.errors.logErrors : [];
+  const afterLogErrors = Array.isArray(after?.errors?.logErrors) ? after.errors.logErrors : [];
+  const maxBeforeLogSeq = beforeLogErrors.reduce(
+    (max: number, e: any) => (typeof e?.__seq === 'number' && e.__seq > max ? e.__seq : max),
+    0,
+  );
+  const newLogErrors =
+    maxBeforeLogSeq > 0
+      ? afterLogErrors.filter((e: any) => typeof e?.__seq === 'number' && e.__seq > maxBeforeLogSeq)
+      : afterLogErrors.slice(beforeLogErrors.length);
+
+  const beforeFlatErrors = Array.isArray(before?.errors) ? before.errors : [];
+  const afterFlatErrors = Array.isArray(after?.errors) ? after.errors : [];
+  const newFlatErrors = afterFlatErrors.slice(beforeFlatErrors.length);
+
+  const newErrors =
+    Array.isArray(before?.errors) || Array.isArray(after?.errors)
+      ? [...newFlatErrors, ...consoleErrors]
+      : [...newUncaught, ...newLogErrors, ...consoleErrors];
 
   const urlChanged = Boolean(before.url && after.url && before.url !== after.url);
   const navigationChanged =

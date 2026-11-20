@@ -1,6 +1,6 @@
 # agentsEye Schema Reference
 
-> **Tool**: `agentsEye` v2.7.4  
+> **Tool**: `agentsEye` v2.7.5  
 > **Schema Version**: `1.0`  
 > **Output Formats**: `minimalSummary` (stdout), `report.json` (disk artifact), `diffReports` (structural diff)  
 
@@ -350,7 +350,7 @@ export interface MinimalSummary {
 
 ### Additive Profile/Session Metadata
 
-Tool `2.7.4`, schema `1.0` and existing public exports remain unchanged. New CLI run metadata keeps `id`, `directory`, `report`, `dom` and `isTemp`, adding `profileId`, `sessionId` (equal to `id`), `createdAt`, `retention` and `browserMode`. Legacy/API reports may lack these additions; do not reject them solely for that reason. `environment.browserMode` and `environment.profileDirectory` describe the browser mode and actual state directory, when available.
+Tool `2.7.5`, schema `1.0` and existing public exports remain unchanged. New CLI run metadata keeps `id`, `directory`, `report`, `dom` and `isTemp`, adding `profileId`, `sessionId` (equal to `id`), `createdAt`, `retention` and `browserMode`. Legacy/API reports may lack these additions; do not reject them solely for that reason. `environment.browserMode` and `environment.profileDirectory` describe the browser mode and actual state directory, when available.
 
 New IDs contain an ISO timestamp with dashes, a host-only label and 12 random hex characters, not page title or URL path/query secrets. The managed browser directory is separate from per-profile report sessions. In private mode, `temporaryDirectory` identifies the owned temporary namespace; `directory`/`report`/`dom` are path metadata, **not evidence that JSON/DOM files exist**. Private reports are not queryable after exit; ephemeral paths can likewise be gone. See [browser profiles and retention](browser-profiles-and-retention.md).
 
@@ -468,6 +468,7 @@ export interface FullReport {
     browser: string | null;
     browserMode?: "personal" | "managed" | "private" | "isolated-cdp" | null;
     profileDirectory?: string | null;
+    profileId?: string | null;
     protocolVersion: string | null;
     executable: string | null;
     viewport: { width: number; height: number; dpr: number; mobile: boolean };
@@ -582,7 +583,7 @@ export interface FullReport {
     slowest: Array<NetworkEntry & { durationMs: number }>;
   } | null;
   console: {
-    entries: Array<{ type: string; text: string; timestamp: number; url?: string; lineNumber?: number }>;
+    entries: Array<{ type: string; text: string; timestamp: number; url?: string; lineNumber?: number; args?: unknown[]; stack?: Array<{ functionName: string | null; url: string | null; lineNumber: number; columnNumber: number }> }>;
     errors?: Array<{ type?: string; text: string; timestamp?: number; url?: string; lineNumber?: number }>;
     counts: Record<string, number>;
     truncated: boolean;
@@ -607,7 +608,7 @@ export interface FullReport {
     truncated: boolean;
   };
   cssVars?: { count: number; vars: Record<string, string>; truncated?: boolean } | null;
-  screenshots: Array<{ path: string; width: number; height: number }>;
+  screenshots: Array<{ path: string; role?: 'viewport' | 'full' | 'output'; format?: string; width: number | null; height: number | null; bytes?: number; fullPage?: boolean }>;
   issues: Array<DetectedIssue>;
   matrix?: { snapshots: FullReport[]; differences: DiffReport[] } | null;
   interactions?: TelemetryInteractions | null;

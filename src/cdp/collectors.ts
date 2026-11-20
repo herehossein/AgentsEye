@@ -141,7 +141,7 @@ export async function collectPerformance(
     navigation: null,
     paints: null,
     resources: null,
-    webVitals: { lcp: null, cls: null, fcp: null, fid: null, inp: null },
+    webVitals: { lcp: null, cls: null, fcp: null, fid: null, inp: null, ttfb: null },
     observers: { installed: false, supported: {}, observed: {}, entries: [] },
   };
   try {
@@ -156,12 +156,16 @@ export async function collectPerformance(
         };
         const observedVitals = observers.values || {};
         const fcp = paints.find((entry) => entry.name === 'first-contentful-paint');
+        const ttfb = nav && typeof nav.responseStart === 'number' && nav.responseStart >= 0
+          ? Math.round(nav.responseStart - (nav.startTime || 0))
+          : null;
         const webVitals = {
           lcp: observedVitals.lcp ?? null,
           cls: observedVitals.cls ?? null,
           fcp: observedVitals.fcp ?? fcp?.startTime ?? null,
           fid: observedVitals.fid ?? null,
           inp: observedVitals.inp ?? null,
+          ttfb,
         };
         return {
           webVitals,

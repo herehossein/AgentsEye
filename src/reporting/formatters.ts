@@ -298,7 +298,8 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
       for (const entry of report.console.entries)
         push(`  ${entry.type}: ${safeJsonStringify(entry.args)}`);
     }
-  } else if (report.forms !== undefined) {
+  }
+  if (report.forms !== undefined) {
     const forms = report.forms || {};
     push(`Forms: count=${forms.items?.length ?? forms.count ?? 0}`);
     if (forms.items?.length) {
@@ -322,7 +323,8 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
         push(`  [${ctrl.tag || 'input'}] name="${ctrl.name || ''}" type="${ctrl.type || ''}"`);
       }
     }
-  } else if (report.dom !== undefined) {
+  }
+  if (report.dom !== undefined) {
     const dom = report.dom || {};
     const stats = dom.stats || {};
     push(
@@ -343,7 +345,8 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
       if (Array.isArray(domTrees)) domTrees.forEach((t: any) => walk(t, 1));
       else walk(domTrees, 1);
     }
-  } else if (report.network !== undefined) {
+  }
+  if (report.network !== undefined) {
     const net = report.network || {};
     const s = net.summary || {};
     push(`Network: total=${s.total ?? 0} failed=${s.failed ?? 0}`);
@@ -352,7 +355,8 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
       for (const f of net.failures)
         push(`  failed: ${f.method || '?'} ${f.url} ${f.errorText || ''}`);
     }
-  } else if (report.performance !== undefined) {
+  }
+  if (report.performance !== undefined) {
     const perf = report.performance || {};
     const vitals = perf.page?.webVitals || perf.vitals || {};
     push('Performance & Web Vitals:');
@@ -363,7 +367,8 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
     if (vitals.ttfb != null) push(`  TTFB: ${vitals.ttfb}ms`);
     if (perf.page?.navigation?.duration != null)
       push(`  Navigation duration: ${perf.page.navigation.duration}ms`);
-  } else if (report.console !== undefined && report.issues === undefined) {
+  }
+  if (report.console !== undefined && report.issues === undefined) {
     const c = report.console || {};
     push(
       `Console entries: ${c.matched ?? c.entries?.length ?? 0} (total: ${c.total ?? c.entries?.length ?? 0})`,
@@ -386,26 +391,31 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
     } else {
       push('  (no matching console entries)');
     }
-  } else if (report.interactive !== undefined) {
+  }
+  if (report.interactive !== undefined) {
     const inter = report.interactive || {};
     const items = inter.items || [];
     if (options?.compact) {
-      return `${notice ? `${notice}\n` : ''}${formatInteractiveTreeText(items, {
-        compact: true,
-        depth: options?.depth ?? undefined,
-        urls: options?.urls ?? false,
-      })}`;
+      push(
+        formatInteractiveTreeText(items, {
+          compact: true,
+          depth: options?.depth ?? undefined,
+          urls: options?.urls ?? false,
+        }),
+      );
+    } else {
+      push(`Interactive Elements: count=${inter.count ?? items.length}`);
+      push('  Ref    Tag/Role     Name');
+      push('  -----  -----------  --------------------------------');
+      for (const item of items) {
+        const ref = (item.ref || '').padEnd(6);
+        const tagRole = (item.role ? `${item.tag}/${item.role}` : item.tag).padEnd(14);
+        const name = (item.name || item.accessibleName || '').slice(0, 40);
+        push(`  ${ref} ${tagRole} ${name}`);
+      }
     }
-    push(`Interactive Elements: count=${inter.count ?? items.length}`);
-    push('  Ref    Tag/Role     Name');
-    push('  -----  -----------  --------------------------------');
-    for (const item of items) {
-      const ref = (item.ref || '').padEnd(6);
-      const tagRole = (item.role ? `${item.tag}/${item.role}` : item.tag).padEnd(14);
-      const name = (item.name || item.accessibleName || '').slice(0, 40);
-      push(`  ${ref} ${tagRole} ${name}`);
-    }
-  } else if (report.storage !== undefined) {
+  }
+  if (report.storage !== undefined) {
     const storage = report.storage || {};
     const local = storage.localStorage || {};
     const session = storage.sessionStorage || {};

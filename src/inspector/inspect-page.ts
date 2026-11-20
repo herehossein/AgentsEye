@@ -285,7 +285,9 @@ export function detectAuthStatus({
   const targetHost = targetUrl.hostname;
   const finalPath = parsedFinal?.pathname ?? '';
   const finalHost = parsedFinal?.hostname ?? '';
-  const isTargetLogin = /(?:login|signin|sign-in|auth)/i.test(targetPath);
+  const isTargetLogin = /(?:login|signin|sign-in|auth|authenticate|sso|oauth|accounts)/i.test(
+    targetPath,
+  );
 
   // 1. Network Status Codes
   if (httpStatus === 401 || httpStatus === 403) {
@@ -331,7 +333,12 @@ export function detectAuthStatus({
       finalHost,
     );
 
-  if (!isTargetLogin && (isFinalLogin || (isThirdPartyAuthHost && finalHost !== targetHost))) {
+  const hasRedirected = finalPath !== targetPath || finalHost !== targetHost;
+  if (
+    !isTargetLogin &&
+    hasRedirected &&
+    (isFinalLogin || (isThirdPartyAuthHost && finalHost !== targetHost))
+  ) {
     return {
       status: 'unauthenticated',
       reason: `Redirected to authentication page: ${redactUrl(finalUrl)}`,

@@ -768,7 +768,45 @@ export function inPageProbe(config) {
       return { roots: [D.documentElement], selectorMatched: true, matchCount: 1 };
     }
     try {
-      const matches = deepQuery(config.selector);
+      let matches = [];
+      try {
+        matches = Array.from(D.querySelectorAll(config.selector));
+      } catch {
+        warnings.push(`Invalid selector: ${config.selector}`);
+        return { roots: [], selectorMatched: false, matchCount: 0 };
+      }
+      if (config.includeShadowDom || config.includeIframes) {
+        for (const el of summaryElements) {
+          if (el.shadowRoot && config.includeShadowDom) {
+            try {
+              const shadowMatches = el.shadowRoot.querySelectorAll(config.selector);
+              for (let i = 0; i < shadowMatches.length; i++) {
+                if (!matches.includes(shadowMatches[i])) matches.push(shadowMatches[i]);
+              }
+            } catch {}
+          }
+          if (config.includeIframes && el.tagName === 'IFRAME') {
+            try {
+              if (el.contentDocument) {
+                const frameMatches = el.contentDocument.querySelectorAll(config.selector);
+                for (let i = 0; i < frameMatches.length; i++) {
+                  if (!matches.includes(frameMatches[i])) matches.push(frameMatches[i]);
+                }
+              }
+            } catch {}
+          }
+        }
+      }
+      if (matches.length === 0) {
+        const fallback = summaryElements.filter((el) => {
+          try {
+            return typeof el.matches === 'function' && el.matches(config.selector);
+          } catch {
+            return false;
+          }
+        });
+        if (fallback.length > 0) matches = fallback;
+      }
       if (matches.length === 0) {
         warnings.push(`Selector matched no elements: ${config.selector}`);
         return { roots: [], selectorMatched: false, matchCount: 0 };
@@ -914,16 +952,28 @@ export function inPageProbe(config) {
     const interactiveSelector =
       'button,a[href],summary,input:not([type="hidden"]),select,textarea,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="switch"],[role="menuitem"],[tabindex]:not([tabindex="-1"]),[onclick]';
 
-    const isInScope = (el) => {
-      try {
-        if (typeof scopeRoot.contains === 'function' && scopeRoot.contains(el)) return true;
-      } catch {}
-      for (let cur = el, guard = 0; cur && guard < 200; cur = composedParent(cur), guard += 1) {
-        if (cur === scopeRoot) return true;
+    let pool = summaryElements;
+    if (scopeRoot) {
+      const scopedElements = [];
+      const scopedPending = [scopeRoot];
+      const scopedSeen = new Set();
+      while (scopedPending.length && scopedElements.length < nodeLimit) {
+        const cur = scopedPending.shift();
+        if (!cur || cur.nodeType !== 1 || scopedSeen.has(cur)) continue;
+        scopedSeen.add(cur);
+        scopedElements.push(cur);
+        const children = Array.from(cur.children || []);
+        if (config.includeShadowDom && cur.shadowRoot) children.push(...cur.shadowRoot.children);
+        if (config.includeIframes && cur.tagName === 'IFRAME') {
+          try {
+            if (cur.contentDocument?.documentElement)
+              children.push(cur.contentDocument.documentElement);
+          } catch {}
+        }
+        for (let i = children.length - 1; i >= 0; i--) scopedPending.unshift(children[i]);
       }
-      return false;
-    };
-    const pool = scopeRoot ? summaryElements.filter(isInScope) : summaryElements;
+      pool = scopedElements;
+    }
 
     const seen = new Set();
     const matchedEls = [];
@@ -1053,9 +1103,10 @@ export function inPageProbe(config) {
         placeholder: el.getAttribute('placeholder') || null,
         value:
           el.tagName === 'INPUT' || el.tagName === 'TEXTAREA'
-            ? el.value
-              ? cut(el.value, 50)
-              : null
+            ? (() => {
+                const redacted = redactInputValue(el);
+                return redacted ? cut(redacted, 50) : null;
+              })()
             : null,
         href: el.getAttribute('href'),
         tabIndex: el.tabIndex,
@@ -1281,11 +1332,26 @@ export function inPageProbe(config) {
     const rect = rectOf(el);
     const state = visibleState(el, styleOf(el), rect);
     if (!state.rendered || !state.hasBox) continue;
-    contentBottom = Math.max(contentBottom, rect.document.bottom);
+    let inInnerVerticalScroll = false;
+    for (
+      let parent = composedParent(el), depth = 0;
+      parent && parent !== body && parent !== docEl && depth < 200;
+      parent = composedParent(parent), depth += 1
+    ) {
+      if (/^(auto|scroll|overlay)$/.test(styleValue(styleOf(parent), 'overflow-y') || '')) {
+        inInnerVerticalScroll = true;
+        break;
+      }
+    }
+    if (!inInnerVerticalScroll) {
+      contentBottom = Math.max(contentBottom, rect.document.bottom);
+    }
     if (rect.viewport.left < -1 || rect.viewport.right > viewportWidth + 1) {
+      const isFixed = styleValue(styleOf(el), 'position') === 'fixed';
       if (
         !docScrollOverflowsX &&
         (rootOverflowXClipped ||
+          isFixed ||
           (typeof rect.viewport.right === 'number' &&
             rect.viewport.right <= 0 &&
             rect.viewport.right <= viewportWidth + 1))
@@ -1435,9 +1501,22 @@ export function inPageProbe(config) {
     const match = /^rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/.exec(
       value || '',
     );
-    return match
-      ? { rgb: match.slice(1, 4).map(Number), alpha: match[4] == null ? 1 : Number(match[4]) }
-      : null;
+    if (match) {
+      return { rgb: match.slice(1, 4).map(Number), alpha: match[4] == null ? 1 : Number(match[4]) };
+    }
+    const srgbMatch =
+      /^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*[/]\s*([\d.]+))?\)$/i.exec(value || '');
+    if (srgbMatch) {
+      return {
+        rgb: [
+          Math.round(Number(srgbMatch[1]) * 255),
+          Math.round(Number(srgbMatch[2]) * 255),
+          Math.round(Number(srgbMatch[3]) * 255),
+        ],
+        alpha: srgbMatch[4] == null ? 1 : Number(srgbMatch[4]),
+      };
+    }
+    return null;
   };
   const luminance = (rgb) =>
     rgb

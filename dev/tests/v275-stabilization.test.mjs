@@ -1,0 +1,477 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import {
+  findBrowser,
+  minimalSummary,
+  diffInteractionSnapshots,
+  diffReports,
+  formatText,
+  serializeOutput,
+  selectSections,
+  detectAuthStatus,
+} from '../../dist/agentsEye.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '../..');
+const bundle = path.join(REPO_ROOT, 'dist', 'agentsEye.mjs');
+
+function getBrowserOrSkip(t) {
+  let browserPath = null;
+  try {
+    browserPath = findBrowser(null);
+  } catch {
+    browserPath = null;
+  }
+  if (!browserPath) {
+    t.skip('SKIPPED: No installed Chromium browser found on system');
+    return null;
+  }
+  return browserPath;
+}
+
+async function runInspectWithServer(html, cliArgs = []) {
+  const server = http.createServer((req, res) => {
+    if (req.url === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(html);
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const testUrl = `http://127.0.0.1:${port}/`;
+  const testCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-v275-test-'));
+
+  try {
+    const { status, stdout, stderr } = await new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [bundle, testUrl, '--managed', '--ephemeral', '--timeout', '8000', ...cliArgs],
+        {
+          cwd: testCwd,
+          env: {
+            ...process.env,
+            AGENTSEYE_DATA_DIR: path.join(testCwd, 'data'),
+            TEMP: testCwd,
+            TMP: testCwd,
+            TMPDIR: testCwd,
+          },
+        },
+      );
+
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk;
+      });
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk;
+      });
+      child.on('error', reject);
+      child.on('close', (status) => {
+        resolve({ status, stdout, stderr });
+      });
+    });
+
+    let report = null;
+    if (status === 0 && stdout.trim()) {
+      try {
+        report = JSON.parse(stdout);
+      } catch (err) {
+        throw new Error(`Failed to parse JSON output: ${err.message}. Stdout: ${stdout}`);
+      }
+    }
+
+    return { status, stdout, stderr, report };
+  } finally {
+    server.close();
+    fs.rmSync(testCwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+}
+
+// ============================================================================
+// 1. Password Redaction in collectInteractive() & Interaction Snapshots
+// ============================================================================
+
+test('C1: collectInteractive masks password values in interactive items', async (t) => {
+  if (!getBrowserOrSkip(t)) return;
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <head><title>Password Test</title></head>
+    <body>
+      <form>
+        <input type="text" id="username" value="admin_user">
+        <input type="password" id="password" value="SuperSecretPassword123!">
+        <button type="button" id="submit-btn">Login</button>
+      </form>
+    </body>
+    </html>
+  `;
+  const { status, stdout, report } = await runInspectWithServer(html, ['--focus', 'interactive']);
+  assert.equal(status, 0);
+  assert.ok(report?.interactive, 'Should have interactive slice');
+
+  const passwordItem = report.interactive.items.find(
+    (item) => item.id === 'password' || item.type === 'password',
+  );
+  assert.ok(passwordItem, 'Should find password input in interactive items');
+  assert.equal(
+    passwordItem.value,
+    '[REDACTED:PASSWORD]',
+    'Password value must be redacted, never plaintext',
+  );
+  assert.ok(
+    !stdout.includes('SuperSecretPassword123!'),
+    'Raw password must not appear anywhere in stdout',
+  );
+});
+
+// ============================================================================
+// 2. --selector and --interactive-scope Beyond maxNodes
+// ============================================================================
+
+test('C2: --selector and --interactive-scope find elements beyond maxNodes', async (t) => {
+  if (!getBrowserOrSkip(t)) return;
+  let middleDivs = '';
+  for (let i = 0; i < 60; i++) {
+    middleDivs += `<div id="filler-${i}"><span>Item ${i}</span></div>`;
+  }
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <head><title>Deep DOM Test</title></head>
+    <body>
+      <header><h1>Header</h1></header>
+      <main>${middleDivs}</main>
+      <footer id="deep-footer">
+        <p>Footer Content</p>
+        <button id="deep-footer-btn" type="button">Footer Action</button>
+        <a href="/privacy" id="deep-footer-link">Privacy Policy</a>
+      </footer>
+    </body>
+    </html>
+  `;
+
+  // Run with --max-nodes 30 so #deep-footer is well past the node limit
+  const selectorRes = await runInspectWithServer(html, [
+    '--selector',
+    '#deep-footer',
+    '--max-nodes',
+    '30',
+  ]);
+  assert.equal(selectorRes.status, 0);
+  assert.equal(
+    selectorRes.report?.dom?.selectorMatched,
+    true,
+    'Selector must match deep element beyond maxNodes',
+  );
+  assert.equal(selectorRes.report?.dom?.matchCount, 1);
+
+  // Test --interactive-scope on the deep element
+  const scopeRes = await runInspectWithServer(html, [
+    '--interactive-scope',
+    '#deep-footer',
+    '--max-nodes',
+    '30',
+    '--focus',
+    'interactive',
+  ]);
+  assert.equal(scopeRes.status, 0);
+  assert.ok(
+    scopeRes.report?.interactive?.items?.length >= 2,
+    `Should find at least 2 controls inside deep-footer, found ${scopeRes.report?.interactive?.items?.length}`,
+  );
+  const footerBtn = scopeRes.report.interactive.items.find((item) =>
+    item.name?.includes('Footer Action'),
+  );
+  assert.ok(footerBtn, 'Should find Footer Action button within scoped interactive output');
+});
+
+// ============================================================================
+// 3. diffInteractionSnapshots() Uncaught vs LogErrors Slicing & Console Capping
+// ============================================================================
+
+test('C3: diffInteractionSnapshots correctly attributes new uncaught errors without dropping', () => {
+  const beforeLog = { text: 'Initial log error' };
+  Object.defineProperty(beforeLog, '__seq', { value: 1, enumerable: false });
+
+  const before = {
+    errors: {
+      uncaught: [],
+      logErrors: [beforeLog],
+    },
+    console: { entries: [] },
+  };
+
+  const newUncaught = { text: 'New runtime exception' };
+  Object.defineProperty(newUncaught, '__seq', { value: 2, enumerable: false });
+
+  const after = {
+    errors: {
+      uncaught: [newUncaught],
+      logErrors: [beforeLog],
+    },
+    console: { entries: [] },
+  };
+
+  const delta = diffInteractionSnapshots(before, after);
+  assert.equal(delta.newErrors.length, 1, 'Exactly one new error should be attributed');
+  assert.equal(delta.newErrors[0].text, 'New runtime exception');
+});
+
+test('C3: diffInteractionSnapshots handles console array splicing at maxConsole cap', () => {
+  const beforeEntries = [];
+  for (let i = 1; i <= 250; i++) {
+    const entry = { type: 'log', text: `Log ${i}` };
+    Object.defineProperty(entry, '__seq', { value: i, enumerable: false });
+    beforeEntries.push(entry);
+  }
+
+  const before = {
+    errors: { uncaught: [], logErrors: [] },
+    console: { entries: beforeEntries },
+  };
+
+  // Simulating capture splice: drops entry at index 0, pushes new error at end with seq 251
+  const afterEntries = beforeEntries.slice(1);
+  const newError = { type: 'error', text: 'Error at max cap' };
+  Object.defineProperty(newError, '__seq', { value: 251, enumerable: false });
+  afterEntries.push(newError);
+
+  const after = {
+    errors: { uncaught: [], logErrors: [] },
+    console: { entries: afterEntries },
+  };
+
+  const delta = diffInteractionSnapshots(before, after);
+  assert.equal(delta.newErrors.length, 1, 'Should detect new error after console array splice');
+  assert.equal(delta.newErrors[0].text, 'Error at max cap');
+});
+
+// ============================================================================
+// 4. Symlink / Junction CLI Execution Guard
+// ============================================================================
+
+test('C4: CLI entry guard executes successfully when invoked via junction/symlink', (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-symlink-test-'));
+  const linkDir = path.join(tempDir, 'linked-agentseye');
+
+  try {
+    fs.symlinkSync(REPO_ROOT, linkDir, 'junction');
+  } catch {
+    // If junctions are unavailable due to environment permissions, skip gracefully
+    return;
+  }
+
+  t.after(() => {
+    try {
+      fs.unlinkSync(linkDir);
+    } catch {}
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  const linkedBundle = path.join(linkDir, 'dist', 'agentsEye.mjs');
+  assert.ok(fs.existsSync(linkedBundle), 'Linked bundle must exist');
+
+  const proc = spawnSync(process.execPath, [linkedBundle, '--version'], { encoding: 'utf8' });
+  assert.equal(proc.status, 0, `Expected 0 exit, got: ${proc.stderr}`);
+  assert.match(proc.stdout, /agentsEye 2\.7\.5/, 'Should execute and print version via symlink');
+});
+
+// ============================================================================
+// 5. detectAuthStatus() Non-Redirect and False-Positive Prevention
+// ============================================================================
+
+test('M1: detectAuthStatus does not flag non-redirect /accounts/settings as auth redirect', () => {
+  const res = detectAuthStatus({
+    targetUrl: new URL('https://example.com/accounts/settings'),
+    finalUrl: 'https://example.com/accounts/settings',
+    httpStatus: 200,
+    networkEntries: [],
+    probe: { forms: { items: [] } },
+    cookies: {},
+  });
+  assert.equal(
+    res.status,
+    'unknown',
+    'Same-URL /accounts/settings should not be flagged as unauthenticated redirect',
+  );
+});
+
+// ============================================================================
+// 6. App-Shell Scroll-Lock & Offscreen Fixed Drawer Detection
+// ============================================================================
+
+test('M2: App-Shell with inner vertical scroll does not false-positive scroll-lock-trap-risk', async (t) => {
+  if (!getBrowserOrSkip(t)) return;
+  let items = '';
+  for (let i = 0; i < 50; i++) {
+    items += `<p style="height: 50px;">Scrollable item ${i}</p>`;
+  }
+  const html = `
+    <!DOCTYPE html>
+    <html style="height: 100%;">
+    <head>
+      <title>App Shell Test</title>
+      <style>
+        body {
+          margin: 0;
+          overflow: hidden;
+          height: 100vh;
+        }
+        main {
+          overflow-y: auto;
+          height: 100vh;
+        }
+        /* Offscreen drawer */
+        .drawer {
+          position: fixed;
+          top: 0;
+          right: -350px;
+          width: 300px;
+          height: 100vh;
+        }
+      </style>
+    </head>
+    <body>
+      <main>
+        <h1>App Shell Content</h1>
+        ${items}
+      </main>
+      <div class="drawer">Hidden Drawer</div>
+    </body>
+    </html>
+  `;
+  const { status, report } = await runInspectWithServer(html, ['--focus', 'issues']);
+  assert.equal(status, 0);
+  assert.ok(Array.isArray(report.issues), 'Should have issues array');
+
+  const scrollTrap = report.issues.find((issue) => issue.code === 'scroll-lock-trap-risk');
+  assert.equal(
+    scrollTrap,
+    undefined,
+    'App-Shell with inner scroll container must not trigger scroll-lock-trap-risk',
+  );
+
+  const horizontalOverflow = report.issues.find(
+    (issue) => issue.code === 'horizontal-document-overflow',
+  );
+  assert.equal(
+    horizontalOverflow,
+    undefined,
+    'Offscreen fixed drawer must not trigger horizontal-document-overflow when document does not scroll horizontally',
+  );
+});
+
+// ============================================================================
+// 7. minimalSummary() Truncation Flags on Heavy Payloads
+// ============================================================================
+
+test('M3: minimalSummary sets truncation flags when sections are shed under budget pressure', () => {
+  const actions = [];
+  for (let i = 0; i < 100; i++) {
+    actions.push({
+      type: 'click',
+      target: `#button-${i}`,
+      status: 'executed',
+      reason: `Exploration action testing button ${i} with detailed context explanation ${'x'.repeat(60)}`,
+    });
+  }
+
+  const heavyReport = {
+    ok: true,
+    schemaVersion: '1.0',
+    target: { requestedUrl: 'https://example.com/', finalUrl: 'https://example.com/', title: 'Heavy' },
+    run: { id: 'test-heavy-run' },
+    environment: { viewport: { width: 1280, height: 800, dpr: 1, mobile: false } },
+    interactions: { actions, exploration: { performed: 50, skipped: [] } },
+    interactive: { count: 50, items: Array(20).fill({ tag: 'button', role: 'button', name: 'btn' }), truncated: false },
+    headings: { count: 50, items: Array(30).fill({ level: 2, text: 'Heading' }), outline: [] },
+    landmarks: { main: { count: 1, items: ['main'] } },
+    issues: Array(15).fill({ code: 'issue', severity: 'warn', message: 'test issue message' }),
+    warnings: ['Warning 1', 'Warning 2', 'Warning 3', 'Warning 4', 'Warning 5'],
+    console: { counts: { log: 100, warn: 20 }, entries: [] },
+    errors: { uncaught: [], logErrors: [] },
+    dialogs: [],
+    matrix: { viewports: ['mobile', 'desktop'], snapshots: [], differences: [{}] },
+  };
+
+  const summary = minimalSummary(heavyReport);
+  assert.ok(summary.truncated, 'Summary should have truncated object');
+  const hasTruncatedSection =
+    summary.truncated.interactive ||
+    summary.truncated.issues ||
+    summary.truncated.warnings ||
+    summary.truncated.landmarks ||
+    summary.truncated.headings ||
+    summary.truncated.console ||
+    summary.truncated.interactions ||
+    summary.truncated.matrix;
+  assert.ok(hasTruncatedSection, 'minimalSummary must record explicit truncation flags when shedding data');
+});
+
+// ============================================================================
+// 8. --format text on Errors & Multi-Section --include
+// ============================================================================
+
+test('M5.2: --format text outputs clean text error message on failure', () => {
+  const proc = spawnSync(
+    process.execPath,
+    [bundle, 'http://169.254.169.254/latest/meta-data/', '--format', 'text'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(proc.status, 2, 'SSRF rejection should exit with code 2');
+  assert.match(
+    proc.stdout,
+    /agentsEye v2\.7\.5 ERROR:.*Cloud metadata endpoints are blocked/,
+    'Should output formatted text error to stdout, not raw JSON',
+  );
+});
+
+test('M5.5: formatText renders multiple sections when --include selects multiple slices', () => {
+  const multiSectionReport = {
+    ok: true,
+    target: { requestedUrl: 'https://example.com/', finalUrl: 'https://example.com/' },
+    network: {
+      summary: { total: 42, failed: 1 },
+      failures: [{ method: 'GET', url: 'https://example.com/missing.png', errorText: '404' }],
+    },
+    console: {
+      counts: { log: 5, error: 1 },
+      entries: [{ type: 'error', text: 'Uncaught sample error in script.js' }],
+    },
+  };
+
+  const formatted = formatText(multiSectionReport);
+  assert.match(formatted, /Network: total=42 failed=1/, 'Should contain Network section');
+  assert.match(formatted, /Console entries:/, 'Should contain Console section');
+});
+
+test('M5.3: diffReports issueKey differentiates duplicate-id issues without cssPath', () => {
+  const before = {
+    run: { id: 'before-run' },
+    issues: [{ code: 'duplicate-id', message: "Duplicate ID 'header' detected" }],
+  };
+  const after = {
+    run: { id: 'after-run' },
+    issues: [
+      { code: 'duplicate-id', message: "Duplicate ID 'header' detected" },
+      { code: 'duplicate-id', message: "Duplicate ID 'nav' detected" },
+    ],
+  };
+
+  const diff = diffReports(before, after);
+  assert.equal(diff.summary.newIssues, 1, 'Should detect 1 new duplicate-id issue');
+  assert.equal(diff.newIssues[0].message, "Duplicate ID 'nav' detected");
+});

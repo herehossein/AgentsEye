@@ -107,7 +107,7 @@ After a wait attempt, the final action's compact `after` metadata/diff and aggre
 Each executed action in `interactions.actions[i].diff` records live technical telemetry introduced during that specific step:
 - `newErrors`: Number of new uncaught runtime exceptions or console log errors triggered by the interaction.
 - `consoleEvents`: Number of new console messages logged during the step.
-- Structural diffs: `layoutChanged`, `styleChanged`, `added`, and `removed` DOM nodes.
+- Structural diffs: `layoutChanged`, `stateChanged`, `added`, and `removed` DOM nodes.
 This pinpoints exactly which click, keypress, or scroll caused a frontend crash or error cascade without wading through unrelated background logs.
 
 ---

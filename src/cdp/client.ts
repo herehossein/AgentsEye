@@ -298,7 +298,7 @@ export async function connectCdp(
 export async function evaluate(
   cdp: CdpClient,
   expression: string,
-  options: { timeoutMs: number },
+  options: { timeoutMs: number; signal?: AbortSignal },
   {
     timeoutMs = options.timeoutMs,
     awaitPromise = false,
@@ -313,7 +313,7 @@ export async function evaluate(
       userGesture: false,
       includeCommandLineAPI: false,
     },
-    { timeoutMs },
+    { timeoutMs, signal: options?.signal },
   );
   if (result.exceptionDetails) {
     const details = result.exceptionDetails;

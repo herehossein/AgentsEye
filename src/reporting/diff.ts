@@ -149,7 +149,7 @@ export function diffReports(before: any, after: any): any {
     JSON.stringify([entry.text ?? entry.message ?? entry.args, entry.url, entry.lineNumber]);
   const previousErrors = new Set(diagnostics(before).map(errorKey));
   const newErrors = diagnostics(after).filter((entry: any) => !previousErrors.has(errorKey(entry)));
-  const issueKey = (issue: any) => `${issue.code}:${issue.cssPath ?? ''}`;
+  const issueKey = (issue: any) => `${issue.code}:${issue.cssPath ?? issue.message ?? ''}`;
   const previousIssues = new Set((before.issues ?? []).map(issueKey));
   const newIssues = (after.issues ?? []).filter(
     (issue: any) => !previousIssues.has(issueKey(issue)),

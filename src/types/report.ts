@@ -129,6 +129,7 @@ export interface MinimalSummary {
         fcp: number | null;
         fid: number | null;
         inp: number | null;
+        ttfb?: number | null;
       }
     | { paints: unknown[]; navigationMs: number | null }
     | null;

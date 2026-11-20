@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -181,7 +182,16 @@ export {
   main,
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+let entryPath = process.argv[1];
+if (entryPath) {
+  try {
+    entryPath = fs.realpathSync(entryPath);
+  } catch {
+    entryPath = path.resolve(entryPath);
+  }
+}
+
+if (entryPath && import.meta.url === pathToFileURL(path.resolve(entryPath)).href) {
   main().catch((error: any) => {
     process.stderr.write(`${TOOL_NAME}: fatal: ${redactString(error?.message || error)}\n`);
     process.exitCode = 1;

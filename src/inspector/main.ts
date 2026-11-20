@@ -15,6 +15,7 @@ import {
 } from '../security/url-guard.js';
 import { resolveSafePath, assertFileDoesNotExist } from '../security/path-guard.js';
 import { redactString } from '../security/redaction.js';
+import { sanitizePromptInjection } from '../security/prompt-injection.js';
 import { logInfo, logWarn, writeFileSecure } from '../utils/helpers.js';
 import { acquireBrowser, clearManagedSession } from '../cdp/browser.js';
 import { inspectPage } from './inspect-page.js';
@@ -99,17 +100,16 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
   try {
     if (options.command === 'runs') {
       const catalog = await listRuns(options);
+      const text = `Storage: ${catalog.directory}\n${
+        catalog.runs.length
+          ? catalog.runs
+              .map((run: any) => `${run.profileId ?? 'legacy'}  ${run.id}\n  ${run.directory}`)
+              .join('\n')
+          : 'No saved runs.'
+      }\n`;
       process.stdout.write(
         options.format === 'text'
-          ? `Storage: ${catalog.directory}\n${
-              catalog.runs.length
-                ? catalog.runs
-                    .map(
-                      (run: any) => `${run.profileId ?? 'legacy'}  ${run.id}\n  ${run.directory}`,
-                    )
-                    .join('\n')
-                : 'No saved runs.'
-            }\n`
+          ? serializeOutput(text, options)
           : serializeOutput(catalog, {
               ...options,
               maxOutput: options.explicitMaxOutput ? options.maxOutput : 0,
@@ -292,6 +292,28 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
         differences: snapshots.slice(1).map((snapshot) => diffReports(snapshots[0], snapshot)),
       };
       report.screenshots = snapshots.flatMap((snapshot) => snapshot.screenshots ?? []);
+      const anyInjection = snapshots.some((snap: any) =>
+        Boolean(snap.security?.promptInjectionDetected),
+      );
+      const hasHighThreat = snapshots.some((snap: any) => snap.security?.threatLevel === 'high');
+      const hasMedThreat = snapshots.some(
+        (snap: any) =>
+          snap.security?.threatLevel === 'medium' || snap.security?.threatLevel === 'warn',
+      );
+      const threatLevel = hasHighThreat ? 'high' : hasMedThreat ? 'medium' : 'none';
+      const findingsCount = snapshots.reduce(
+        (sum: number, snap: any) =>
+          sum + (snap.security?.findingsCount ?? snap.security?.findings?.length ?? 0),
+        0,
+      );
+      if (anyInjection || snapshots[0].security) {
+        report.security = {
+          ...(snapshots[0].security || {}),
+          promptInjectionDetected: anyInjection,
+          threatLevel: anyInjection ? threatLevel : (snapshots[0].security?.threatLevel ?? 'none'),
+          findingsCount: Math.max(snapshots[0].security?.findingsCount ?? 0, findingsCount),
+        };
+      }
     }
     if (options.screenshot && report.screenshots.length) {
       controller.signal.throwIfAborted();
@@ -370,6 +392,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       await fsp.rm(activeRun.directory, { recursive: true, force: true }).catch(() => {});
       activeRun = null;
     }
+    let errorMessage = redactString(error.message, options?.redact ?? 'sensitive');
+    if (options?.sanitizeInjections) {
+      errorMessage = String(sanitizePromptInjection(errorMessage));
+    }
     const payload = {
       ok: false,
       schemaVersion: SCHEMA_VERSION,
@@ -378,16 +404,14 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       run: activeRun,
       error: {
         code: error.code || 'ERROR',
-        message: redactString(error.message, options?.redact ?? 'sensitive'),
+        message: errorMessage,
       },
     };
     if (!options.private && activeRun && !isUsageError && !fs.existsSync(activeRun.report)) {
       await persistRun(payload, activeRun).catch(() => {});
     }
-    process.stdout.write(`${JSON.stringify(payload, null, options?.pretty ? 2 : 0)}\n`);
-    process.stderr.write(
-      `${TOOL_NAME}: ${redactString(error.message, options?.redact ?? 'sensitive')}\n`,
-    );
+    process.stdout.write(serializeOutput(payload, options));
+    process.stderr.write(`${TOOL_NAME}: ${errorMessage}\n`);
     process.exitCode = error.exitCode || 1;
   } finally {
     await cleanup();

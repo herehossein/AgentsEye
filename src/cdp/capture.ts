@@ -183,6 +183,8 @@ export function attachCaptureHandlers(cdp: CdpClient, options: any): CaptureStat
     state.network.requests.delete(params.requestId);
   });
 
+  let eventSeq = 1;
+
   if (options.console) {
     listen('Runtime.consoleAPICalled', (params: any) => {
       const type = params.type || 'log';
@@ -210,7 +212,7 @@ export function attachCaptureHandlers(cdp: CdpClient, options: any): CaptureStat
       const text = args
         .map((a: any) => (typeof a === 'string' ? a : safeJsonStringify(a)))
         .join(' ');
-      state.console.entries.push({
+      const consoleItem = {
         type,
         text,
         message: text,
@@ -222,12 +224,18 @@ export function attachCaptureHandlers(cdp: CdpClient, options: any): CaptureStat
           lineNumber: frame.lineNumber,
           columnNumber: frame.columnNumber,
         })),
+      };
+      Object.defineProperty(consoleItem, '__seq', {
+        value: eventSeq++,
+        enumerable: false,
+        writable: true,
       });
+      state.console.entries.push(consoleItem);
     });
     listen('Runtime.exceptionThrown', (params: any) => {
       if (state.errors.uncaught.length >= options.maxConsole) return;
       const details = params.exceptionDetails || {};
-      state.errors.uncaught.push({
+      const uncaughtItem = {
         text:
           details.exception?.description ||
           details.text ||
@@ -242,17 +250,29 @@ export function attachCaptureHandlers(cdp: CdpClient, options: any): CaptureStat
           lineNumber: frame.lineNumber,
           columnNumber: frame.columnNumber,
         })),
+      };
+      Object.defineProperty(uncaughtItem, '__seq', {
+        value: eventSeq++,
+        enumerable: false,
+        writable: true,
       });
+      state.errors.uncaught.push(uncaughtItem);
     });
     listen('Log.entryAdded', (params: any) => {
       const entry = params.entry || {};
       if (entry.level === 'error' && state.errors.logErrors.length < options.maxConsole) {
-        state.errors.logErrors.push({
+        const logItem = {
           text: entry.text || '',
           url: entry.url || null,
           lineNumber: entry.lineNumber ?? null,
           source: entry.source || null,
+        };
+        Object.defineProperty(logItem, '__seq', {
+          value: eventSeq++,
+          enumerable: false,
+          writable: true,
         });
+        state.errors.logErrors.push(logItem);
       }
     });
   }

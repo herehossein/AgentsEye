@@ -1,6 +1,6 @@
 # agentsEye CLI Reference
 
-> **Tool**: `agentsEye` v2.7.4  
+> **Tool**: `agentsEye` v2.7.5  
 > **Node.js**: `>= 22.0.0` (native WebSocket, `node:fs/promises`, `node:crypto`)  
 > **Protocol**: Chromium DevTools Protocol (CDP) over native loopback WebSocket  
 
@@ -83,7 +83,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--height` | `<px>` | `667` | Explicit viewport height in CSS pixels. |
 | `--dpr` | `<n>` | `1` | Device pixel ratio (e.g. `2` or `3` for Retina/High-DPI displays). |
 | `--mobile` | boolean | `true` | Enables mobile browser viewport meta tag interpretation. Enabled by default under mobile-first philosophy. |
-| `--desktop`, `--no-mobile` | boolean | `false` | Explicitly disables mobile browser emulation (desktop mode). |
+| `--desktop`, `--no-mobile` | boolean | `false` | Explicitly disables mobile browser emulation (desktop mode; defaults viewport dimensions to `1280x800` unless overridden). |
 | `--touch` | boolean | `false` | Enables touch event emulation and touch hit-testing. Automatically enabled when mobile emulation is active. |
 | `--user-agent` | `<string>` | Default browser UA | Custom `User-Agent` HTTP header and navigator string. |
 | `--color-scheme` | `light \| dark` | System default | Emulates `prefers-color-scheme` CSS media feature. |
@@ -176,7 +176,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--full-page` | boolean | `false` | Captures complete scrollable document height instead of viewport bounds. |
 | `--screenshot-format`| `png \| jpeg \| webp`| `png` | Image format for screenshot capture. |
 | `--screenshot-quality`| `<0-100>` | `90` | Image compression quality for `jpeg` and `webp`. |
-| `--hide-scrollbars`| boolean | `false` | Emulates CSS `overflow: hidden` to omit scrollbar gutters from screenshots. |
+| `--hide-scrollbars`| boolean | `false` | Passes Chromium browser launch flag `--hide-scrollbars` to omit window scrollbars. |
 | `--include`, `--only` | `<sections>` | `null` | Comma-separated report sections to retain in full report (`--only` is an alias). |
 | `--exclude`, `--skip` | `<sections>` | `null` | Comma-separated report sections to strip from full report (`--skip` is an alias). |
 | `--quiet` | boolean | `false` | Suppresses informational status output on stderr. |
@@ -208,7 +208,7 @@ When you need deeper details on a specific subsystem without context window blow
 | **`network`** | Request count, HTTP status breakdown, failed requests (4xx/5xx/CORS/aborts), top 10 slowest endpoints (`slowest`), and optional `requests` array (omitted with `--compact`). | Investigating API failures, hanging requests, slow backend services, and asset sizes. |
 | **`perf`** | Core Web Vitals (LCP, CLS, FCP, FID, INP), timing milestones (navigation, paint timings), DOM node count. | Auditing frontend performance regressions and layout stability. |
 | **`console`** | Console entries matching optional `--console-filter` and `--console-level`, console error/warn/log counts. | Targeted log-driven agent debugging, inspecting injected debug tags, and filtering out framework noise. |
-| **`storage`** | Keys, counts, and lengths from `localStorage` and `sessionStorage` by default; decrypted/redacted values when captured with `--storage` or live `--focus storage` (including offline `show <id> storage`). | Inspecting client-side session state, auth tokens, cached filters, and storage quota bugs. |
+| **`storage`** | Keys, counts, and lengths from `localStorage` and `sessionStorage` by default; masked by default; redacted values when opted in with `--storage` or live `--focus storage` (including offline `show <id> storage`). | Inspecting client-side session state, auth tokens, cached filters, and storage quota bugs. |
 | **`interactive`** | Interactive collection (`count`, `items`, `truncated`), including semantic refs, names, roles, control state, links, rectangles, and CSS paths; `interactive.tree` is added inside `interactive` when `--compact` is set (depth-limited via `--depth`). | Finding `@eN` targets and inspecting controls without performing interactions. |
 
 ---
