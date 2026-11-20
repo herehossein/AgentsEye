@@ -708,8 +708,10 @@ export function serializeOutput(report: any, options: any = {}): string {
   } else {
     const fullJson = `${safeJsonStringify(report, opts.pretty ? 2 : 0)}\n`;
     if (opts.maxOutput && opts.maxOutput > 0 && fullJson.length > opts.maxOutput) {
-      const hint =
-        'Output exceeded --max-output. Use --compact, narrow dotted paths via `show <run-id> <path>`, or --no-max-output.';
+      const isUnsaved = Boolean(opts.private || opts.ephemeral || retentionNotice(report));
+      const hint = isUnsaved
+        ? 'Output exceeded --max-output (private/ephemeral run is not saved; show/diff unavailable). Re-run with --compact, --focus <slice>, or --no-max-output.'
+        : 'Output exceeded --max-output. Use --compact, narrow dotted paths via `show <run-id> <path>`, or --no-max-output.';
       const envelope: Record<string, unknown> = {
         ok: typeof report?.ok === 'boolean' ? report.ok : true,
         truncated: true,

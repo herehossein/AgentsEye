@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   findBrowser,
   minimalSummary,
@@ -16,6 +16,7 @@ import {
   selectSections,
   detectAuthStatus,
   focusReport,
+  collectPerformance,
 } from '../../dist/agentsEye.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -615,4 +616,200 @@ test('Polish 1: Offscreen position: fixed drawer children do not cause false hor
     (i) => i.code === 'horizontal-document-overflow',
   );
   assert.equal(hasOverflowIssue, false, 'Should not emit horizontal-document-overflow issue');
+});
+
+// ============================================================================
+// Pre-Release Hotfix Regression Tests (v2.7.5 Stabilization)
+// ============================================================================
+
+test('Blocker 1: minimalSummary surfaces latest interaction error and sets truncated.errors = true when >= 3 uncaught errors exist', () => {
+  const report = {
+    ok: true,
+    schemaVersion: '2.0',
+    errors: {
+      uncaught: [
+        { text: 'Load error 1' },
+        { text: 'Load error 2' },
+        { text: 'Interaction click error 3' },
+      ],
+      logErrors: [],
+    },
+  };
+  const summary = minimalSummary(report);
+  assert.equal(summary.errors.uncaughtCount, 3);
+  assert.equal(summary.errors.uncaught.length, 2);
+  const texts = summary.errors.uncaught.map((e) => (typeof e === 'string' ? e : e.text));
+  assert.ok(
+    texts.includes('Interaction click error 3'),
+    'Latest interaction error must be present in minimalSummary',
+  );
+  assert.equal(summary.truncated?.errors, true, 'truncated.errors must be true when >= 3 errors');
+});
+
+test('Blocker 2: serializeOutput under private/ephemeral truncation does not suggest show <run-id>', () => {
+  const longData = 'A'.repeat(5000);
+  const report = {
+    ok: true,
+    run: { id: 'run-private-test', retention: 'private' },
+    target: { requestedUrl: 'https://example.com' },
+    data: longData,
+  };
+  const serialized = serializeOutput(report, { maxOutput: 500, private: true });
+  const parsed = JSON.parse(serialized);
+  assert.equal(parsed.truncated, true);
+  assert.doesNotMatch(parsed.hint, /show <run-id>/);
+  assert.match(parsed.hint, /private\/ephemeral run is not saved; show\/diff unavailable/);
+});
+
+test('Blocker 3: focusReport("network") places network before errors, bounds verbose errors, and surfaces warnings', () => {
+  const longStack = 'Error: Boom\n' + ' at foo (bar.js:1:1)\n'.repeat(50);
+  const report = {
+    ok: true,
+    schemaVersion: '2.0',
+    target: { requestedUrl: 'https://example.com' },
+    run: { id: 'run-focus-test' },
+    warnings: ['Navigation timed out after 5000ms'],
+    network: { summary: { total: 10, failed: 0 }, requests: [] },
+    errors: {
+      uncaught: [
+        { text: 'Old error 1' },
+        { text: 'Old error 2' },
+        { text: 'Old error 3' },
+        { text: longStack },
+      ],
+      logErrors: [{ text: 'Log error 1' }],
+    },
+    dialogs: [],
+  };
+  const focused = focusReport(report, 'network');
+  const keys = Object.keys(focused);
+  const netIdx = keys.indexOf('network');
+  const errIdx = keys.indexOf('errors');
+  assert.ok(netIdx !== -1, 'network property must exist');
+  assert.ok(errIdx !== -1, 'errors property must exist');
+  assert.ok(netIdx < errIdx, 'network property must be serialized BEFORE errors');
+
+  // Verify warnings surfaced
+  assert.ok(Array.isArray(focused.warnings) && focused.warnings.length === 1);
+  assert.match(focused.warnings[0], /Navigation timed out/);
+
+  // Verify errors bounded
+  assert.equal(focused.errors.uncaught.length, 3);
+  assert.equal(focused.errors.truncated, true);
+  assert.ok(
+    focused.errors.uncaught[2].text.length <= 240,
+    'Verbose error must be bounded in compact slice',
+  );
+});
+
+test('Polish 1: collectPerformance returns cls: 0 when layout-shift observer is installed and supported with zero shifts', async () => {
+  const fakeCdp = {
+    send: async (method, params) => {
+      if (method === 'Runtime.evaluate') {
+        const fn = new Function('globalThis', 'performance', `return ${params.expression}`);
+        const fakePerformance = {
+          getEntriesByType: () => [],
+          timeOrigin: 1000,
+        };
+        const fakeGlobal = {
+          __agentsEyePerformanceV1: {
+            drain: () => ({
+              installed: true,
+              supported: { 'layout-shift': true },
+              observed: {},
+              entries: [],
+              values: {},
+            }),
+          },
+        };
+        const val = fn(fakeGlobal, fakePerformance);
+        return { result: { value: val } };
+      }
+      if (method === 'Performance.getMetrics') return { metrics: [] };
+      return {};
+    },
+  };
+  const warnings = [];
+  const result = await collectPerformance(fakeCdp, null, warnings);
+  assert.equal(result.page.webVitals.cls, 0, 'Zero shifts must yield cls: 0');
+});
+
+test('Polish 2: diff --summary-only emits compact summary object and omits added/removed/layout/styles', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-diff-summary-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const env = {
+    ...process.env,
+    AGENTSEYE_DATA_DIR: path.join(root, 'data'),
+    TEMP: root,
+    TMP: root,
+    TMPDIR: root,
+  };
+  const report1 = {
+    ok: true,
+    schemaVersion: '2.0',
+    dom: {
+      stats: { elementNodes: 10 },
+      tree: { tag: 'div', children: [{ tag: 'p', text: 'Hello' }] },
+    },
+    styles: {},
+  };
+  const report2 = {
+    ok: true,
+    schemaVersion: '2.0',
+    dom: {
+      stats: { elementNodes: 12 },
+      tree: {
+        tag: 'div',
+        children: [
+          { tag: 'p', text: 'Hello World' },
+          { tag: 'span', text: 'New' },
+        ],
+      },
+    },
+    styles: {},
+  };
+
+  const code = `
+    import { createRun, persistRun } from ${JSON.stringify(pathToFileURL(bundle).href)};
+    const run1 = await createRun({ url: 'http://example.com/1' });
+    await persistRun(${JSON.stringify(report1)}, run1);
+    const run2 = await createRun({ url: 'http://example.com/2' });
+    await persistRun(${JSON.stringify(report2)}, run2);
+    console.log(JSON.stringify({ id1: run1.id, id2: run2.id }));
+  `;
+  const initRes = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+    cwd: root,
+    env,
+    encoding: 'utf8',
+  });
+  assert.equal(initRes.status, 0, initRes.stderr);
+  const { id1, id2 } = JSON.parse(initRes.stdout);
+
+  // 1. Test JSON format
+  const jsonDiff = spawnSync(process.execPath, [bundle, 'diff', id1, id2, '--summary-only'], {
+    cwd: root,
+    env,
+    encoding: 'utf8',
+  });
+  assert.equal(jsonDiff.status, 0, jsonDiff.stderr);
+  const diffParsed = JSON.parse(jsonDiff.stdout);
+  assert.equal(diffParsed.ok, true);
+  assert.ok(diffParsed.summary, 'summary object must be retained');
+  assert.equal(diffParsed.added, undefined, 'added array must be omitted');
+  assert.equal(diffParsed.removed, undefined, 'removed array must be omitted');
+  assert.equal(diffParsed.layout, undefined, 'layout array must be omitted');
+  assert.equal(diffParsed.styles, undefined, 'styles array must be omitted');
+
+  // 2. Test text format
+  const textDiff = spawnSync(
+    process.execPath,
+    [bundle, 'diff', id1, id2, '--summary-only', '--format', 'text'],
+    {
+      cwd: root,
+      env,
+      encoding: 'utf8',
+    },
+  );
+  assert.equal(textDiff.status, 0, textDiff.stderr);
+  assert.match(textDiff.stdout, /Summary:/, 'Text output must retain Summary line');
 });

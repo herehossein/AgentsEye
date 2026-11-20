@@ -161,9 +161,19 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
         process.stdout.write(serializeOutput(delta, options));
         return;
       }
-      process.stdout.write(
-        serializeOutput(diffReports(before, after), { ...options, full: false, include: null }),
-      );
+      const diff = diffReports(before, after);
+      const diffOutput = options.summaryOnly
+        ? {
+            ok: diff.ok,
+            schemaVersion: diff.schemaVersion,
+            before: diff.before,
+            after: diff.after,
+            summary: diff.summary,
+            truncated: diff.truncated,
+            note: diff.note,
+          }
+        : diff;
+      process.stdout.write(serializeOutput(diffOutput, { ...options, full: false, include: null }));
       return;
     }
 

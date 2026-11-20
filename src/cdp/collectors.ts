@@ -161,7 +161,7 @@ export async function collectPerformance(
           : null;
         const webVitals = {
           lcp: observedVitals.lcp ?? null,
-          cls: observedVitals.cls ?? null,
+          cls: observedVitals.cls ?? (observers.installed && observers.supported?.['layout-shift'] ? 0 : null),
           fcp: observedVitals.fcp ?? fcp?.startTime ?? null,
           fid: observedVitals.fid ?? null,
           inp: observedVitals.inp ?? null,

@@ -467,13 +467,13 @@ export function minimalSummary(report: any): any {
     network: report.network?.summary ? { ...report.network.summary } : null,
     console: {
       counts: report.console?.counts ? { ...report.console.counts } : {},
-      errors: compactDiagnostic(consoleErrors.slice(0, 2)),
+      errors: compactDiagnostic(consoleErrors.slice(-2)),
     },
     errors: {
       uncaughtCount: uncaught.length,
       logErrorCount: logErrors.length,
-      uncaught: compactDiagnostic(uncaught.slice(0, 2)),
-      logErrors: compactDiagnostic(logErrors.slice(0, 2)),
+      uncaught: compactDiagnostic(uncaught.slice(-2)),
+      logErrors: compactDiagnostic(logErrors.slice(-2)),
     },
     dialogs: {
       count: (report.dialogs ?? []).length,
@@ -484,10 +484,13 @@ export function minimalSummary(report: any): any {
     headingsOutline: headings ? headings.outline : undefined,
     warnings: initialWarnings,
     ...(allWarnings.length > initialWarnings.length ? { warningsCount: allWarnings.length } : {}),
-    truncated:
-      allWarnings.length > initialWarnings.length
-        ? { ...(truncatedObj ?? {}), warnings: true }
-        : truncatedObj,
+    truncated: (() => {
+      const trunc: Record<string, any> = { ...(truncatedObj ?? {}) };
+      if (allWarnings.length > initialWarnings.length) trunc.warnings = true;
+      if (uncaught.length > 2 || logErrors.length > 2) trunc.errors = true;
+      if (consoleErrors.length > 2) trunc.console = true;
+      return Object.keys(trunc).length > 0 ? trunc : undefined;
+    })(),
   };
   if (report.dom?.selector) summary.dom = compactSelectorDom(report.dom, 30, 4);
   if (
@@ -587,12 +590,12 @@ export function minimalSummary(report: any): any {
       summary.truncated = { ...(summary.truncated ?? {}), issues: true };
     }
     if (consoleErrors.length > 1) {
-      summary.console.errors = compactDiagnostic(consoleErrors.slice(0, 1));
+      summary.console.errors = compactDiagnostic(consoleErrors.slice(-1));
       summary.truncated = { ...(summary.truncated ?? {}), console: true };
     }
     if (uncaught.length > 1 || logErrors.length > 1) {
-      summary.errors.uncaught = compactDiagnostic(uncaught.slice(0, 1));
-      summary.errors.logErrors = compactDiagnostic(logErrors.slice(0, 1));
+      summary.errors.uncaught = compactDiagnostic(uncaught.slice(-1));
+      summary.errors.logErrors = compactDiagnostic(logErrors.slice(-1));
       summary.truncated = { ...(summary.truncated ?? {}), errors: true };
     }
     if (Object.keys(landmarks).length > 0) {
@@ -678,9 +681,9 @@ export function minimalSummary(report: any): any {
     if (summary.security?.findings) {
       delete summary.security.findings;
     }
-    summary.console.errors = consoleErrors.slice(0, 1).map((e: any) => compactErrorEntry(e, 120));
-    summary.errors.uncaught = uncaught.slice(0, 1).map((e: any) => compactErrorEntry(e, 120));
-    summary.errors.logErrors = logErrors.slice(0, 1).map((e: any) => compactErrorEntry(e, 120));
+    summary.console.errors = consoleErrors.slice(-1).map((e: any) => compactErrorEntry(e, 120));
+    summary.errors.uncaught = uncaught.slice(-1).map((e: any) => compactErrorEntry(e, 120));
+    summary.errors.logErrors = logErrors.slice(-1).map((e: any) => compactErrorEntry(e, 120));
     if (summary.network) {
       summary.network = {
         total: summary.network.total ?? 0,
@@ -742,9 +745,9 @@ export function minimalSummary(report: any): any {
     }
   }
   if (byteSize() >= 5950) {
-    summary.console.errors = consoleErrors.slice(0, 1).map((e: any) => compactErrorEntry(e, 48));
-    summary.errors.uncaught = uncaught.slice(0, 1).map((e: any) => compactErrorEntry(e, 48));
-    summary.errors.logErrors = logErrors.slice(0, 1).map((e: any) => compactErrorEntry(e, 48));
+    summary.console.errors = consoleErrors.slice(-1).map((e: any) => compactErrorEntry(e, 48));
+    summary.errors.uncaught = uncaught.slice(-1).map((e: any) => compactErrorEntry(e, 48));
+    summary.errors.logErrors = logErrors.slice(-1).map((e: any) => compactErrorEntry(e, 48));
     if (summary.matrix) {
       summary.matrix = { viewports: [], differences: [] };
       summary.truncated = { ...(summary.truncated ?? {}), matrix: true };
@@ -757,20 +760,31 @@ export function minimalSummary(report: any): any {
 }
 
 export function focusReport(report: any, slice: string, options: any = {}): any {
-  const base = {
+  const header = {
     ok: report.ok,
     schemaVersion: report.schemaVersion,
     security: report.security,
     target: report.target,
     ...(report.auth ? { auth: report.auth } : {}),
     run: report.run,
-    errors: report.errors,
-    dialogs: report.dialogs,
+    ...(report.warnings?.length
+      ? { warnings: rankWarningsForSummary(report.warnings).slice(0, 4) }
+      : {}),
   };
+  const uncaught = report.errors?.uncaught ?? [];
+  const logErrors = report.errors?.logErrors ?? [];
+  const isCapped = uncaught.length > 3 || logErrors.length > 3;
+  const boundedErrors = options.full
+    ? report.errors
+    : {
+        uncaught: uncaught.slice(-3).map((e: any) => compactErrorEntry(e, 240)),
+        logErrors: logErrors.slice(-3).map((e: any) => compactErrorEntry(e, 240)),
+        ...(isCapped ? { truncated: true } : {}),
+      };
   switch (slice) {
     case 'issues':
       return {
-        ...base,
+        ...header,
         issues: report.issues,
         layout: report.page?.metrics,
         scrollLock: report.page?.scrollLock,
@@ -781,29 +795,38 @@ export function focusReport(report: any, slice: string, options: any = {}): any 
           ),
         },
         shifts: report.performance?.page?.webVitals?.cls ?? null,
+        errors: report.errors,
+        dialogs: report.dialogs,
       };
     case 'forms':
-      return { ...base, forms: report.forms };
+      return { ...header, forms: report.forms, errors: boundedErrors, dialogs: report.dialogs };
     case 'dom':
       return {
-        ...base,
+        ...header,
         dom: report.dom?.selector
           ? options.full
             ? report.dom
             : compactSelectorDom(report.dom, 150, 8)
           : compactDom(report.dom),
+        errors: boundedErrors,
+        dialogs: report.dialogs,
       };
     case 'network': {
       if (options.compact) {
         const { requests: _requests, ...pruned } = report.network ?? {};
-        return { ...base, network: pruned };
+        return { ...header, network: pruned, errors: boundedErrors, dialogs: report.dialogs };
       }
-      return { ...base, network: report.network };
+      return { ...header, network: report.network, errors: boundedErrors, dialogs: report.dialogs };
     }
     case 'perf':
-      return { ...base, performance: report.performance };
+      return {
+        ...header,
+        performance: report.performance,
+        errors: boundedErrors,
+        dialogs: report.dialogs,
+      };
     case 'storage':
-      return { ...base, storage: report.storage };
+      return { ...header, storage: report.storage, errors: boundedErrors, dialogs: report.dialogs };
     case 'interactive': {
       const items = report.interactive?.items || [];
       const compactItems = items.slice(0, 15).map((item: any) => ({
@@ -814,7 +837,7 @@ export function focusReport(report: any, slice: string, options: any = {}): any 
         type: item.type ?? null,
       }));
       return {
-        ...base,
+        ...header,
         interactive: options.compact
           ? {
               tree: formatInteractiveTreeText(items, {
@@ -828,6 +851,8 @@ export function focusReport(report: any, slice: string, options: any = {}): any 
               items: compactItems,
             }
           : report.interactive,
+        errors: boundedErrors,
+        dialogs: report.dialogs,
       };
     }
     case 'console': {
@@ -870,7 +895,7 @@ export function focusReport(report: any, slice: string, options: any = {}): any 
         if (e.type === 'warn') counts.warning = (counts.warning || 0) + 1;
       }
       return {
-        ...base,
+        ...header,
         console: {
           total: report.console?.entries?.length ?? 0,
           matched: entries.length,
@@ -881,6 +906,8 @@ export function focusReport(report: any, slice: string, options: any = {}): any 
           errors: entries.filter((entry: any) => ['error', 'assert'].includes(entry.type)),
           truncated: report.console?.truncated ?? false,
         },
+        errors: report.errors,
+        dialogs: report.dialogs,
       };
     }
     default:
