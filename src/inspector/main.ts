@@ -295,12 +295,21 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       const anyInjection = snapshots.some((snap: any) =>
         Boolean(snap.security?.promptInjectionDetected),
       );
-      const hasHighThreat = snapshots.some((snap: any) => snap.security?.threatLevel === 'high');
-      const hasMedThreat = snapshots.some(
+      const anyCritical = snapshots.some((snap: any) => snap.security?.threatLevel === 'critical');
+      const anyHigh = snapshots.some((snap: any) => snap.security?.threatLevel === 'high');
+      const anyMed = snapshots.some(
         (snap: any) =>
           snap.security?.threatLevel === 'medium' || snap.security?.threatLevel === 'warn',
       );
-      const threatLevel = hasHighThreat ? 'high' : hasMedThreat ? 'medium' : 'none';
+      const threatLevel: 'clean' | 'medium' | 'high' | 'critical' = anyCritical
+        ? 'critical'
+        : anyHigh
+          ? 'high'
+          : anyMed
+            ? 'medium'
+            : 'clean';
+      const allFindings = snapshots.flatMap((snap: any) => snap.security?.findings ?? []);
+      const mergedFindings = allFindings.slice(0, 10);
       const findingsCount = snapshots.reduce(
         (sum: number, snap: any) =>
           sum + (snap.security?.findingsCount ?? snap.security?.findings?.length ?? 0),
@@ -310,8 +319,13 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
         report.security = {
           ...(snapshots[0].security || {}),
           promptInjectionDetected: anyInjection,
-          threatLevel: anyInjection ? threatLevel : (snapshots[0].security?.threatLevel ?? 'none'),
+          threatLevel: anyInjection
+            ? threatLevel
+            : snapshots[0].security?.threatLevel && snapshots[0].security.threatLevel !== 'none'
+              ? snapshots[0].security.threatLevel
+              : 'clean',
           findingsCount: Math.max(snapshots[0].security?.findingsCount ?? 0, findingsCount),
+          ...(allFindings.length > 0 ? { findings: mergedFindings } : {}),
         };
       }
     }
@@ -393,9 +407,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       activeRun = null;
     }
     let errorMessage = redactString(error.message, options?.redact ?? 'sensitive');
-    if (options?.sanitizeInjections) {
-      errorMessage = String(sanitizePromptInjection(errorMessage));
-    }
+    errorMessage = String(
+      sanitizePromptInjection(errorMessage, options?.sanitizeInjections ?? 'neutralize'),
+    );
     const payload = {
       ok: false,
       schemaVersion: SCHEMA_VERSION,

@@ -90,6 +90,7 @@ export interface MinimalSummary {
     fcp: number | null;     // First Contentful Paint (ms)
     fid: number | null;     // First Input Delay (ms)
     inp: number | null;     // Interaction to Next Paint (ms)
+    ttfb?: number | null;   // Time to First Byte (ms)
   } | { paints: unknown[]; navigationMs: number | null } | null;
 
   /** Critical layout diagnostics */
@@ -300,6 +301,7 @@ export interface MinimalSummary {
         "fcp": { "type": ["number", "null"] },
         "fid": { "type": ["number", "null"] },
         "inp": { "type": ["number", "null"] },
+        "ttfb": { "type": ["number", "null"] },
         "paints": { "type": "array" },
         "navigationMs": { "type": ["number", "null"] }
       }
@@ -608,7 +610,7 @@ export interface FullReport {
     truncated: boolean;
   };
   cssVars?: { count: number; vars: Record<string, string>; truncated?: boolean } | null;
-  screenshots: Array<{ path: string; role?: 'viewport' | 'full' | 'output'; format?: string; width: number | null; height: number | null; bytes?: number; fullPage?: boolean }>;
+  screenshots: Array<{ path: string; role?: 'artifact' | 'output'; format?: string; width: number | null; height: number | null; bytes?: number; fullPage?: boolean }>;
   issues: Array<DetectedIssue>;
   matrix?: { snapshots: FullReport[]; differences: DiffReport[] } | null;
   interactions?: TelemetryInteractions | null;

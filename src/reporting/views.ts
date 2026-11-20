@@ -804,29 +804,32 @@ export function focusReport(report: any, slice: string, options: any = {}): any 
       return { ...base, performance: report.performance };
     case 'storage':
       return { ...base, storage: report.storage };
-    case 'interactive':
+    case 'interactive': {
+      const items = report.interactive?.items || [];
+      const compactItems = items.slice(0, 15).map((item: any) => ({
+        ref: item.ref,
+        tag: item.tag,
+        role: item.role ?? null,
+        name: item.name ?? item.accessibleName ?? '',
+        type: item.type ?? null,
+      }));
       return {
         ...base,
         interactive: options.compact
           ? {
-              tree: formatInteractiveTreeText(report.interactive?.items || [], {
+              tree: formatInteractiveTreeText(items, {
                 compact: true,
                 depth: options.depth ?? undefined,
                 urls: options.urls ?? false,
               }),
-              count: report.interactive?.count ?? (report.interactive?.items || []).length,
+              count: report.interactive?.count ?? items.length,
               truncated: Boolean(report.interactive?.truncated),
-              showing: (report.interactive?.items || []).length,
-              items: (report.interactive?.items || []).slice(0, 15).map((item: any) => ({
-                ref: item.ref,
-                tag: item.tag,
-                role: item.role ?? null,
-                name: item.name ?? item.accessibleName ?? '',
-                type: item.type ?? null,
-              })),
+              showing: compactItems.length,
+              items: compactItems,
             }
           : report.interactive,
       };
+    }
     case 'console': {
       let entries = report.console?.entries || [];
       const levelFilter = options.consoleLevel ?? report.meta?.options?.consoleLevel ?? null;

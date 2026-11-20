@@ -396,13 +396,17 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
     const inter = report.interactive || {};
     const items = inter.items || [];
     if (options?.compact) {
-      push(
-        formatInteractiveTreeText(items, {
-          compact: true,
-          depth: options?.depth ?? undefined,
-          urls: options?.urls ?? false,
-        }),
-      );
+      if (typeof inter.tree === 'string') {
+        push(inter.tree);
+      } else {
+        push(
+          formatInteractiveTreeText(items, {
+            compact: true,
+            depth: options?.depth ?? undefined,
+            urls: options?.urls ?? false,
+          }),
+        );
+      }
     } else {
       push(`Interactive Elements: count=${inter.count ?? items.length}`);
       push('  Ref    Tag/Role     Name');

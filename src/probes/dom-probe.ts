@@ -1347,7 +1347,19 @@ export function inPageProbe(config) {
       contentBottom = Math.max(contentBottom, rect.document.bottom);
     }
     if (rect.viewport.left < -1 || rect.viewport.right > viewportWidth + 1) {
-      const isFixed = styleValue(styleOf(el), 'position') === 'fixed';
+      let isFixed = styleValue(styleOf(el), 'position') === 'fixed';
+      if (!isFixed && !docScrollOverflowsX) {
+        for (
+          let parent = composedParent(el), depth = 0;
+          parent && parent !== body && parent !== docEl && depth < 200;
+          parent = composedParent(parent), depth += 1
+        ) {
+          if (styleValue(styleOf(parent), 'position') === 'fixed') {
+            isFixed = true;
+            break;
+          }
+        }
+      }
       if (
         !docScrollOverflowsX &&
         (rootOverflowXClipped ||
