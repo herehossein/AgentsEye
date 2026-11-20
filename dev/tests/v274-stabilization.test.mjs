@@ -56,6 +56,88 @@ test('Task 1: dead-PID inspection.lock is reclaimed cleanly without deleting bro
   assert.ok(!fs.existsSync(lockPath), 'Lock file should have been removed after session clear');
 });
 
+test('Task 1 & Regression: unremovable dead-PID lock terminates deterministically with BROWSER_PROFILE_BUSY within lockWaitMs', async (t) => {
+  const tempBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-unremovable-lock-'));
+  const origDataDir = process.env.AGENTSEYE_DATA_DIR;
+  process.env.AGENTSEYE_DATA_DIR = tempBase;
+
+  const profileInfo = getManagedProfileInfo();
+  const profileDir = path.join(tempBase, 'profiles', profileInfo.profileId);
+  const lockPath = path.join(profileDir, 'inspection.lock');
+  fs.mkdirSync(profileDir, { recursive: true });
+
+  const deadPid = 9999999;
+  fs.writeFileSync(lockPath, String(deadPid));
+
+  const origRm = fsp.rm;
+  fsp.rm = async (p, opts) => {
+    if (path.resolve(String(p)) === path.resolve(lockPath)) {
+      throw new Error('EBUSY: resource locked by external antivirus');
+    }
+    return origRm(p, opts);
+  };
+
+  t.after(() => {
+    fsp.rm = origRm;
+    if (origDataDir !== undefined) process.env.AGENTSEYE_DATA_DIR = origDataDir;
+    else delete process.env.AGENTSEYE_DATA_DIR;
+    fs.rmSync(tempBase, { recursive: true, force: true });
+  });
+
+  const start = Date.now();
+  await assert.rejects(
+    async () => {
+      await clearManagedSession({ lockWaitMs: 300 });
+    },
+    (err) => {
+      assert.equal(err.code, 'BROWSER_PROFILE_BUSY');
+      return true;
+    },
+  );
+  const elapsed = Date.now() - start;
+  assert.ok(elapsed >= 250, `Expected elapsed >= 250ms, got ${elapsed}ms`);
+  assert.ok(elapsed < 2500, `Expected elapsed < 2500ms, got ${elapsed}ms (infinite loop prevented)`);
+});
+
+test('Task 1 & Regression: writeFile failure cleans up lock file and closes handle', async (t) => {
+  const tempBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-write-fail-'));
+  const origDataDir = process.env.AGENTSEYE_DATA_DIR;
+  process.env.AGENTSEYE_DATA_DIR = tempBase;
+
+  const profileInfo = getManagedProfileInfo();
+  const profileDir = path.join(tempBase, 'profiles', profileInfo.profileId);
+  const lockPath = path.join(profileDir, 'inspection.lock');
+  fs.mkdirSync(profileDir, { recursive: true });
+
+  const tempHandle = await fsp.open(path.join(tempBase, 'temp-probe.txt'), 'w+');
+  const fileHandleProto = Object.getPrototypeOf(tempHandle);
+  await tempHandle.close();
+
+  const origWriteFile = fileHandleProto.writeFile;
+  fileHandleProto.writeFile = async function (...args) {
+    throw new Error('ENOSPC: no space left on device');
+  };
+
+  t.after(() => {
+    fileHandleProto.writeFile = origWriteFile;
+    if (origDataDir !== undefined) process.env.AGENTSEYE_DATA_DIR = origDataDir;
+    else delete process.env.AGENTSEYE_DATA_DIR;
+    fs.rmSync(tempBase, { recursive: true, force: true });
+  });
+
+  await assert.rejects(
+    async () => {
+      await clearManagedSession({ lockWaitMs: 300 });
+    },
+    (err) => {
+      assert.match(err.message, /ENOSPC/);
+      return true;
+    },
+  );
+
+  assert.ok(!fs.existsSync(lockPath), 'Lock file should have been removed on write failure');
+});
+
 test('Task 1: live-PID inspection.lock times out with BROWSER_PROFILE_BUSY and never touches browser profile', async (t) => {
   const tempBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-lock-live-pid-'));
   const origDataDir = process.env.AGENTSEYE_DATA_DIR;

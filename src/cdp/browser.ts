@@ -732,11 +732,23 @@ async function acquireProfileLock(
     let lock: fsp.FileHandle | null = null;
     try {
       lock = await fsp.open(lockPath, 'wx', 0o600);
-      await lock.writeFile(String(process.pid));
-      await lock.datasync().catch(() => {});
-      return lock;
     } catch (error: any) {
       if (error.code !== 'EEXIST') throw error;
+    }
+
+    if (lock) {
+      try {
+        await lock.writeFile(String(process.pid));
+        await lock.datasync().catch(() => {});
+        return lock;
+      } catch (writeError) {
+        try {
+          await lock.close().catch(() => {});
+        } finally {
+          await fsp.rm(lockPath, { force: true, maxRetries: 4, retryDelay: 100 }).catch(() => {});
+        }
+        throw writeError;
+      }
     }
 
     const stat = await fsp.lstat(lockPath).catch(() => null);
@@ -756,10 +768,13 @@ async function acquireProfileLock(
           if (isDead) {
             const verify = await fsp.readFile(lockPath, 'utf8').catch(() => null);
             if (verify?.trim() === trimmed) {
-              await fsp
+              const removed = await fsp
                 .rm(lockPath, { force: true, maxRetries: 4, retryDelay: 100 })
-                .catch(() => {});
-              continue;
+                .then(() => !fs.existsSync(lockPath))
+                .catch(() => false);
+              if (removed && Date.now() < deadline) {
+                continue;
+              }
             }
           }
         }
@@ -767,8 +782,13 @@ async function acquireProfileLock(
       if (trimmed === '' && stat !== null && Date.now() - stat.mtimeMs > 30_000) {
         const verify = await fsp.readFile(lockPath, 'utf8').catch(() => null);
         if (verify?.trim() === '') {
-          await fsp.rm(lockPath, { force: true, maxRetries: 4, retryDelay: 100 }).catch(() => {});
-          continue;
+          const removed = await fsp
+            .rm(lockPath, { force: true, maxRetries: 4, retryDelay: 100 })
+            .then(() => !fs.existsSync(lockPath))
+            .catch(() => false);
+          if (removed && Date.now() < deadline) {
+            continue;
+          }
         }
       }
     }
