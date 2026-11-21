@@ -51,11 +51,11 @@ Start by [installing the skill](#5-how-to-use-as-an-ai-agent-skill), then give y
 
 Whether you are building a feature or fixing a bug, ask your assistant to follow three steps:
 
-| Step | What your assistant does | What you gain |
-| :--- | :--- | :--- |
-| **1. Check the page** | Opens the page and saves a report and screenshots. | A record of the page before changes. |
-| **2. Investigate and improve** | Examines errors, loading problems, or how menus and tabs respond, then uses the findings to guide code changes. | Clues that help the assistant choose a fix. |
-| **3. Review the result** | Repeats the check at the same window size and with the same actions, then compares the saved reports. | A way to spot new errors or unexpected changes. |
+| Step                           | What your assistant does                                                                                        | What you gain                                   |
+| :----------------------------- | :-------------------------------------------------------------------------------------------------------------- | :---------------------------------------------- |
+| **1. Check the page**          | Opens the page and saves a report and screenshots.                                                              | A record of the page before changes.            |
+| **2. Investigate and improve** | Examines errors, loading problems, or how menus and tabs respond, then uses the findings to guide code changes. | Clues that help the assistant choose a fix.     |
+| **3. Review the result**       | Repeats the check at the same window size and with the same actions, then compares the saved reports.           | A way to spot new errors or unexpected changes. |
 
 For example, ask:
 
@@ -76,17 +76,17 @@ flowchart LR
 
 ## 4. Key Capabilities
 
-| Capability | What it does | Practical value |
-| :--- | :--- | :--- |
-| **Standalone CDP engine** | One `.mjs` file using native Node.js 22+ APIs and an installed Chrome, Edge, Brave, or Chromium browser. | No runtime npm packages or additional browser download required. |
-| **Combined runtime evidence** | Collects DOM/computed CSS, request statuses and timings, JavaScript/console errors, performance observations, and screenshots. | Connects UI symptoms with browser-side evidence that build logs alone cannot provide. |
-| **Agent-focused output** | JSON or plain text, targeted `--focus` slices, compact interactive catalogs, and interactive `--delta` output. | Keeps inspection focused instead of repeatedly sending full DOM dumps to the agent. |
-| **Scoped semantic interactions** | Click, hover, scroll, and keyboard actions using CSS selectors or catalog refs such as `e1`; `--interactive-scope` narrows discovery. | Targets controls by their names and roles. Refs are snapshot-specific and can become stale after DOM changes. |
-| **Offline regression review** | `show` queries saved JSON; `diff` uses heuristic DOM matching to compare bounds, styles, and newly observed errors/issues. | Reuses captured evidence without launching a browser; differences still need review. |
-| **Responsive snapshots** | `--matrix` samples mobile and Tailwind breakpoints; `--viewports` selects a custom series. Retained checks capture a screenshot per viewport; private mode does not. | Supports cross-breakpoint review in Chromium, not testing every physical device or browser. |
-| **Layout, form & accessibility signals** | Bounds, visibility reasons, scroll-lock risks, touch-target/input-font warnings, sampled text contrast, and opt-in Chromium AX data (`--a11y`). | Provides CSS paths and usability signals—not a complete accessibility audit. |
-| **Shared login & isolated CDP** | Default checks use an authorized personal browser or a persistent managed profile; explicit `--cdp` still creates a fresh incognito context/tab. | Reuses shared cookies where authorized, or supports isolated/header-authenticated checks. `--header` values apply only to the exact initial origin. |
-| **Best-effort safeguards** | Recognized credential masking, prompt-injection heuristics, and interaction policy checks. | Reduces known risks; page data remains untrusted. See the [security model](references/security-model.md). |
+| Capability                               | What it does                                                                                                                                                         | Practical value                                                                                                                                     |
+| :--------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Standalone CDP engine**                | One `.mjs` file using native Node.js 22+ APIs and an installed Chrome, Edge, Brave, or Chromium browser.                                                             | No runtime npm packages or additional browser download required.                                                                                    |
+| **Combined runtime evidence**            | Collects DOM/computed CSS, request statuses and timings, JavaScript/console errors, performance observations, and screenshots.                                       | Connects UI symptoms with browser-side evidence that build logs alone cannot provide.                                                               |
+| **Agent-focused output**                 | JSON or plain text, targeted `--focus` slices, compact interactive catalogs, and interactive `--delta` output.                                                       | Keeps inspection focused instead of repeatedly sending full DOM dumps to the agent.                                                                 |
+| **Scoped semantic interactions**         | Click, hover, scroll, and keyboard actions using CSS selectors or catalog refs such as `e1`; `--interactive-scope` narrows discovery.                                | Targets controls by their names and roles. Refs are snapshot-specific and can become stale after DOM changes.                                       |
+| **Offline regression review**            | `show` queries saved JSON; `diff` uses heuristic DOM matching to compare bounds, styles, and newly observed errors/issues.                                           | Reuses captured evidence without launching a browser; differences still need review.                                                                |
+| **Responsive snapshots**                 | `--matrix` samples mobile and Tailwind breakpoints; `--viewports` selects a custom series. Retained checks capture a screenshot per viewport; private mode does not. | Supports cross-breakpoint review in Chromium, not testing every physical device or browser.                                                         |
+| **Layout, form & accessibility signals** | Bounds, visibility reasons, scroll-lock risks, touch-target/input-font warnings, sampled text contrast, and opt-in Chromium AX data (`--a11y`).                      | Provides CSS paths and usability signals—not a complete accessibility audit.                                                                        |
+| **Shared login & isolated CDP**          | Default checks use an authorized personal browser or a persistent managed profile; explicit `--cdp` still creates a fresh incognito context/tab.                     | Reuses shared cookies where authorized, or supports isolated/header-authenticated checks. `--header` values apply only to the exact initial origin. |
+| **Best-effort safeguards**               | Recognized credential masking, prompt-injection heuristics, and interaction policy checks.                                                                           | Reduces known risks; page data remains untrusted. See the [security model](references/security-model.md).                                           |
 
 ## 5. How to Use as an AI Agent Skill
 
@@ -195,30 +195,30 @@ These examples use the installed Release package. In a source checkout, run `npm
 
 IDs such as `e1` come from the latest list of controls. Use the same scope when listing and clicking; these IDs can change. In PowerShell, use `e1` or quote `'@e1'`.
 
-| Need | Command | Explanation |
-| :--- | :--- | :--- |
-| **Quick Inspection** | `node agentsEye.mjs http://localhost:3000 --temp` | Displays a short summary of the page's layout, errors, headings, and loading performance. |
-| **Plain Text Output** | `node agentsEye.mjs http://localhost:3000 --format text --temp` | Displays readable text instead of JSON in the terminal. |
-| **App Crash / JS Errors** | `node agentsEye.mjs <url> --focus console --temp` | Shows recorded browser errors and console messages that may explain a crash. |
-| **Network & API Failures** | `node agentsEye.mjs <url> --focus network --compact --temp` | Shows failed requests, error responses, and the slowest captured requests. |
-| **Inspect One Part of the Page** | `node agentsEye.mjs <url> --selector "#login-modal" --temp` | Checks the appearance, size, and visibility of the selected part of the page. |
-| **Read Specific CSS Values** | `node agentsEye.mjs <url> --selector "#modal" --style-props "display,position,z-index,backdrop-filter" --temp` | Shows the named CSS properties, including default values that would otherwise be omitted. |
-| **Try a Click** | `node agentsEye.mjs <url> --click "#menu-button" --temp` | Attempts a click and records the result, or explains why the action was skipped. |
-| **Use Control IDs** | `node agentsEye.mjs <url> --click e1 --hover e2 --scroll e3 --temp` | Uses IDs from a fresh list of controls. They are not permanent identifiers. |
-| **Limit Control Discovery** | `node agentsEye.mjs <url> --interactive-scope "#modal" --click e1 --temp` | Assigns control IDs within `#modal`; use IDs from a list with the same scope. |
-| **List Controls** | `node agentsEye.mjs <url> --focus interactive --compact --temp` | Lists controls, their names, input types, and positions, within the collection limits. |
-| **Run Actions in Order** | `node agentsEye.mjs <url> --click "#menu" --key Escape --scroll 0,500 --temp` | Runs up to 50 click, hover, scroll, and keyboard actions in order. |
-| **Try Expandable Controls** | `node agentsEye.mjs <url> --explore --temp` | Tries supported menus, tabs, and expandable sections—not every button or a full user workflow. |
-| **Wait for Initial Content** | `node agentsEye.mjs <url> --wait-for "#results" --temp` | Waits before actions for a matching element to exist in the main document. It may still be hidden; a timeout produces a warning. |
-| **Dark Mode & Contrast** | `node agentsEye.mjs <url> --color-scheme dark --focus issues --temp` | Tests a dark-mode preference and flags possible text-contrast issues on solid backgrounds. |
-| **Locale & Time Zone** | `node agentsEye.mjs <url> --locale fa-IR --timezone Asia/Tehran --private` | Requires isolated `--private` or `--cdp` mode (skipped in shared personal/managed modes). Changes locale-based formatting and the time zone, not the app's language or right-to-left layout. |
-| **Use a Running Browser** | `node agentsEye.mjs <url> --cdp http://127.0.0.1:9222 --temp` | Uses a running browser but opens a new private session. It does not reuse your signed-in tabs. |
-| **Search Saved Console Logs** | `node agentsEye.mjs show <run-id> console --console-filter "/\[AUTH\].*error/i"` | Finds captured authentication errors without opening the browser again. |
-| **Mobile Overflow Check** | `node agentsEye.mjs <url> --focus issues --temp` | Reports examples of elements extending past the edge of the default 375x667 mobile-sized page. |
-| **Check Several Screen Sizes** | `node agentsEye.mjs <url> --matrix --temp` | Checks mobile and standard Tailwind screen sizes (`sm` through `2xl`). |
-| **Compare Before and After** | `node agentsEye.mjs diff <before-id> <after-id>` | Shows changes in page structure and styles, plus new errors and issues. Recheck the original bug and network requests separately. |
-| **Inspect Browser Storage** | `node agentsEye.mjs <url> --focus storage --temp` | Includes browser-stored values. Recognized secrets are masked, but review the report before sharing it. |
-| **One-Time Check** | `node agentsEye.mjs <url> --ephemeral --summary-only` | Attempts to delete the saved inspection after output. Use only when you do not need later `show` or `diff`. |
+| Need                             | Command                                                                                                        | Explanation                                                                                                                                                                                  |
+| :------------------------------- | :------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Quick Inspection**             | `node agentsEye.mjs http://localhost:3000 --temp`                                                              | Displays a short summary of the page's layout, errors, headings, and loading performance.                                                                                                    |
+| **Plain Text Output**            | `node agentsEye.mjs http://localhost:3000 --format text --temp`                                                | Displays readable text instead of JSON in the terminal.                                                                                                                                      |
+| **App Crash / JS Errors**        | `node agentsEye.mjs <url> --focus console --temp`                                                              | Shows recorded browser errors and console messages that may explain a crash.                                                                                                                 |
+| **Network & API Failures**       | `node agentsEye.mjs <url> --focus network --compact --temp`                                                    | Shows failed requests, error responses, and the slowest captured requests.                                                                                                                   |
+| **Inspect One Part of the Page** | `node agentsEye.mjs <url> --selector "#login-modal" --temp`                                                    | Checks the appearance, size, and visibility of the selected part of the page.                                                                                                                |
+| **Read Specific CSS Values**     | `node agentsEye.mjs <url> --selector "#modal" --style-props "display,position,z-index,backdrop-filter" --temp` | Shows the named CSS properties, including default values that would otherwise be omitted.                                                                                                    |
+| **Try a Click**                  | `node agentsEye.mjs <url> --click "#menu-button" --temp`                                                       | Attempts a click and records the result, or explains why the action was skipped.                                                                                                             |
+| **Use Control IDs**              | `node agentsEye.mjs <url> --click e1 --hover e2 --scroll e3 --temp`                                            | Uses IDs from a fresh list of controls. They are not permanent identifiers.                                                                                                                  |
+| **Limit Control Discovery**      | `node agentsEye.mjs <url> --interactive-scope "#modal" --click e1 --temp`                                      | Assigns control IDs within `#modal`; use IDs from a list with the same scope.                                                                                                                |
+| **List Controls**                | `node agentsEye.mjs <url> --focus interactive --compact --temp`                                                | Lists controls, their names, input types, and positions, within the collection limits.                                                                                                       |
+| **Run Actions in Order**         | `node agentsEye.mjs <url> --click "#menu" --key Escape --scroll 0,500 --temp`                                  | Runs up to 50 click, hover, scroll, and keyboard actions in order.                                                                                                                           |
+| **Try Expandable Controls**      | `node agentsEye.mjs <url> --explore --temp`                                                                    | Tries supported menus, tabs, and expandable sections—not every button or a full user workflow.                                                                                               |
+| **Wait for Initial Content**     | `node agentsEye.mjs <url> --wait-for "#results" --temp`                                                        | Waits before actions for a matching element to exist in the main document. It may still be hidden; a timeout produces a warning.                                                             |
+| **Dark Mode & Contrast**         | `node agentsEye.mjs <url> --color-scheme dark --focus issues --temp`                                           | Tests a dark-mode preference and flags possible text-contrast issues on solid backgrounds.                                                                                                   |
+| **Locale & Time Zone**           | `node agentsEye.mjs <url> --locale fa-IR --timezone Asia/Tehran --private`                                     | Requires isolated `--private` or `--cdp` mode (skipped in shared personal/managed modes). Changes locale-based formatting and the time zone, not the app's language or right-to-left layout. |
+| **Use a Running Browser**        | `node agentsEye.mjs <url> --cdp http://127.0.0.1:9222 --temp`                                                  | Uses a running browser but opens a new private session. It does not reuse your signed-in tabs.                                                                                               |
+| **Search Saved Console Logs**    | `node agentsEye.mjs show <run-id> console --console-filter "/\[AUTH\].*error/i"`                               | Finds captured authentication errors without opening the browser again.                                                                                                                      |
+| **Mobile Overflow Check**        | `node agentsEye.mjs <url> --focus issues --temp`                                                               | Reports examples of elements extending past the edge of the default 375x667 mobile-sized page.                                                                                               |
+| **Check Several Screen Sizes**   | `node agentsEye.mjs <url> --matrix --temp`                                                                     | Checks mobile and standard Tailwind screen sizes (`sm` through `2xl`).                                                                                                                       |
+| **Compare Before and After**     | `node agentsEye.mjs diff <before-id> <after-id>`                                                               | Shows changes in page structure and styles, plus new errors and issues. Recheck the original bug and network requests separately.                                                            |
+| **Inspect Browser Storage**      | `node agentsEye.mjs <url> --focus storage --temp`                                                              | Includes browser-stored values. Recognized secrets are masked, but review the report before sharing it.                                                                                      |
+| **One-Time Check**               | `node agentsEye.mjs <url> --ephemeral --summary-only`                                                          | Attempts to delete the saved inspection after output. Use only when you do not need later `show` or `diff`.                                                                                  |
 
 For content loaded by a click, choose a selector that matches only when the result is ready:
 
@@ -250,11 +250,11 @@ When a command finishes, it returns a status number called an **exit code**. Thi
 > [!IMPORTANT]
 > **A completed check does not mean a bug-free page.** Read the report's errors and warnings even when the command reports success.
 
-| Exit code | Meaning | What to do |
-| :--- | :--- | :--- |
-| **`0`** | The check finished. | Review the findings; the page may still have errors. |
-| **`1`** | The tool could not finish the check. | Check the page address, network connection, and browser, then follow the error message. |
-| **`2`** | The command or page address was rejected. | Check the options and URL. Some addresses are blocked by security checks; the error message explains why. |
+| Exit code | Meaning                                   | What to do                                                                                                |
+| :-------- | :---------------------------------------- | :-------------------------------------------------------------------------------------------------------- |
+| **`0`**   | The check finished.                       | Review the findings; the page may still have errors.                                                      |
+| **`1`**   | The tool could not finish the check.      | Check the page address, network connection, and browser, then follow the error message.                   |
+| **`2`**   | The command or page address was rejected. | Check the options and URL. Some addresses are blocked by security checks; the error message explains why. |
 
 <details>
 <summary><strong>For Scripts and Automated Checks</strong></summary>
@@ -301,23 +301,23 @@ For a sensitive one-time check, use `--private` (alias `--incognito`), not just 
 
 - **Delete reports older than one hour:**
 
-   ```bash
-   node agentsEye.mjs clean --older-than 1h
-   ```
+  ```bash
+  node agentsEye.mjs clean --older-than 1h
+  ```
 
 - **Delete all saved reports in the searched locations:**
 
-   ```bash
-   node agentsEye.mjs clean --all
-   ```
+  ```bash
+  node agentsEye.mjs clean --all
+  ```
 
 - **Keep only the output of a one-time check:**
 
-   ```bash
-   node agentsEye.mjs <url> --ephemeral
-   ```
+  ```bash
+  node agentsEye.mjs <url> --ephemeral
+  ```
 
-   `--ephemeral` attempts to delete owned report artifacts on exit, not persistent browser state. Files are still written first, then deletion is attempted. Do not use it when you need later `show` or `diff`. Files explicitly exported with `--out` or `--screenshot` are kept. Permissions or file locks can prevent cleanup. Neither `--temp` nor `--ephemeral` guarantees private browser/profile state.
+  `--ephemeral` attempts to delete owned report artifacts on exit, not persistent browser state. Files are still written first, then deletion is attempted. Do not use it when you need later `show` or `diff`. Files explicitly exported with `--out` or `--screenshot` are kept. Permissions or file locks can prevent cleanup. Neither `--temp` nor `--ephemeral` guarantees private browser/profile state.
 
 </details>
 
