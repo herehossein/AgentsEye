@@ -99,6 +99,40 @@ test('redactUrl: masks query credentials in URLs', () => {
   assert.ok(redactedUrl.includes('filter=active'));
 });
 
+test('redactUrl: masks basic auth credentials when mode !== "none"', () => {
+  const urlWithCreds = 'https://admin:supersecret123@api.example.com/v1/resource';
+  const redactedSensitive = redactUrl(urlWithCreds, 'sensitive');
+  assert.doesNotMatch(redactedSensitive, /supersecret123/);
+  assert.doesNotMatch(redactedSensitive, /admin:supersecret123/);
+  assert.ok(!redactedSensitive.includes('supersecret123'));
+
+  const redactedAll = redactUrl(urlWithCreds, 'all');
+  assert.doesNotMatch(redactedAll, /supersecret123/);
+});
+
+test('redactUrl: redacts hash fragments starting with "#token=", "#code=", or containing [?&]', () => {
+  const urlWithDirectHash = 'https://app.example.com/callback#access_token=sensitive_jwt_token&token_type=bearer';
+  const redactedDirect = redactUrl(urlWithDirectHash, 'sensitive');
+  assert.doesNotMatch(redactedDirect, /sensitive_jwt_token/);
+  assert.ok(redactedDirect.includes('#[REDACTED]'));
+
+  const urlWithCodeHash = 'https://example.com/cb#code=oauth_secret_123';
+  const redactedCode = redactUrl(urlWithCodeHash, 'sensitive');
+  assert.doesNotMatch(redactedCode, /oauth_secret_123/);
+  assert.ok(redactedCode.includes('#[REDACTED]'));
+
+  const urlWithRouteHash = 'https://app.example.com/#/dashboard?token=secretKey123';
+  const redactedRoute = redactUrl(urlWithRouteHash, 'sensitive');
+  assert.doesNotMatch(redactedRoute, /secretKey123/);
+  assert.ok(redactedRoute.includes('#[REDACTED]'));
+});
+
+test('redactUrl: preserves raw URLs when mode === "none"', () => {
+  const rawUrl = 'https://admin:supersecret@example.com/api?api_key=myKey123#access_token=secretToken';
+  const result = redactUrl(rawUrl, 'none');
+  assert.equal(result, rawUrl, 'mode="none" must return unmodified raw URL string');
+});
+
 test('computeUnifiedTextDiff: identical inputs return empty diff and changed=false', () => {
   const text = 'line 1\nline 2\nline 3';
   const result = computeUnifiedTextDiff(text, text);

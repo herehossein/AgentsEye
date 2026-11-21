@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
 import {
   parseArgs,
   parseViewport,
@@ -9,6 +12,7 @@ import {
   focusReport,
   minimalSummary,
   formatText,
+  serializeOutput,
   TAILWIND_VIEWPORTS,
   MATRIX_VIEWPORTS,
   DEFAULTS,
@@ -460,4 +464,90 @@ test('formatText: renders interactive elements table in plain text summary', () 
   assert.match(text, /@e1\s+button\/button\s+Submit/);
   assert.match(text, /@e2\s+a\s+Home/);
   assert.match(text, /Use '--focus interactive' or 'show run-tbl interactive\.items' to view all 30 elements\./);
+});
+
+test('serializeOutput: renders text-mode action status lines (executed, skipped, failed) respecting contentBoundaries and maxOutput', () => {
+  const report = {
+    ok: false,
+    target: { requestedUrl: 'https://example.com/', finalUrl: 'https://example.com/' },
+    run: { id: 'run-action-status' },
+    interactions: {
+      actions: [
+        { type: 'click', value: '@e1', target: { name: 'Submit', tag: 'button' }, status: 'performed' },
+        { type: 'hover', value: '@e2', target: { name: 'Menu', tag: 'a' }, status: 'skipped', reason: 'covered by modal' },
+        { type: 'click', value: '@e3', target: { tag: 'button' }, status: 'failed', error: 'element detached from DOM' },
+      ],
+    },
+  };
+
+  // 1. Text mode renders all three action statuses: ✓ Executed, ⚠ Skipped, and ✗ Failed
+  const textOut = serializeOutput(report, { format: 'text' });
+  assert.match(textOut, /✓ Executed click on "Submit" \(button\)/);
+  assert.match(textOut, /⚠ Skipped hover on "Menu" \(a\): covered by modal/);
+  assert.match(textOut, /✗ Failed click on button \(@e3\): element detached from DOM/);
+
+  // 2. Content boundaries wrap action status lines inside the boundary markers
+  const boundedOut = serializeOutput(report, { format: 'text', contentBoundaries: true });
+  const openMarkerIndex = boundedOut.indexOf('--- AGENTSEYE_PAGE_CONTENT');
+  const closeMarkerIndex = boundedOut.indexOf('--- END_AGENTSEYE_PAGE_CONTENT');
+  const executedIndex = boundedOut.indexOf('✓ Executed');
+  assert.ok(openMarkerIndex !== -1, 'Must include opening boundary');
+  assert.ok(closeMarkerIndex !== -1, 'Must include closing boundary');
+  assert.ok(executedIndex > openMarkerIndex && executedIndex < closeMarkerIndex, 'Action status lines must be inside content boundaries');
+
+  // 3. maxOutput truncates output including action status lines and appends truncation hint
+  const truncatedOut = serializeOutput(report, { format: 'text', maxOutput: 40 });
+  assert.ok(truncatedOut.includes('[truncated: showing 40 of'));
+  assert.ok(truncatedOut.startsWith(textOut.slice(0, 40)));
+});
+
+test('show: respects --include and --exclude without requiring --full', () => {
+  const testDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-show-filter-'));
+  const runId = 'test-run-filters';
+  const runDir = path.join(testDataDir, 'profiles', 'default', 'sessions', runId);
+  fs.mkdirSync(runDir, { recursive: true });
+
+  const mockReport = {
+    ok: true,
+    schemaVersion: '1.0',
+    run: { id: runId },
+    target: { requestedUrl: 'https://example.com/', finalUrl: 'https://example.com/' },
+    dom: { stats: { elementNodes: 10 } },
+    network: { requests: [{ url: 'https://example.com/api' }] },
+    console: { entries: [{ text: 'log 1' }] },
+    issues: [{ code: 'contrast-low' }],
+  };
+
+  fs.writeFileSync(path.join(runDir, 'report.json'), JSON.stringify(mockReport), 'utf8');
+  const bundle = fileURLToPath(new URL('../../dist/agentsEye.mjs', import.meta.url));
+
+  try {
+    const env = { ...process.env, AGENTSEYE_DATA_DIR: testDataDir };
+
+    // 1. show <id> --include dom without --full
+    const procInc = spawnSync(
+      process.execPath,
+      [bundle, 'show', runId, '--include', 'dom'],
+      { encoding: 'utf8', env },
+    );
+    assert.equal(procInc.status, 0, procInc.stderr);
+    const resInc = JSON.parse(procInc.stdout);
+    assert.ok(resInc.dom, 'dom section should be present');
+    assert.equal(resInc.network, undefined, 'network section should be excluded');
+    assert.equal(resInc.console, undefined, 'console section should be excluded');
+
+    // 2. show <id> --exclude dom without --full
+    const procExc = spawnSync(
+      process.execPath,
+      [bundle, 'show', runId, '--exclude', 'dom'],
+      { encoding: 'utf8', env },
+    );
+    assert.equal(procExc.status, 0, procExc.stderr);
+    const resExc = JSON.parse(procExc.stdout);
+    assert.equal(resExc.dom, undefined, 'dom section should be excluded');
+    assert.ok(resExc.network, 'network section should be retained');
+    assert.ok(resExc.console, 'console section should be retained');
+  } finally {
+    fs.rmSync(testDataDir, { recursive: true, force: true });
+  }
 });

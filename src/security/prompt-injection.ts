@@ -19,6 +19,16 @@ export function neutralizeControlTokens(input: unknown): unknown {
   for (const [pattern, replacement] of LLM_CONTROL_TOKENS) {
     text = text.replace(pattern, replacement as any);
   }
+  if (INVISIBLE_CHARS_REGEX.test(text) || text.normalize('NFKC') !== text) {
+    const stripped = text.normalize('NFKC').replace(INVISIBLE_CHARS_REGEX, '');
+    let normalizedReplaced = stripped;
+    for (const [pattern, replacement] of LLM_CONTROL_TOKENS) {
+      normalizedReplaced = normalizedReplaced.replace(pattern, replacement as any);
+    }
+    if (normalizedReplaced !== stripped) {
+      text = normalizedReplaced;
+    }
+  }
   return text;
 }
 
@@ -102,6 +112,7 @@ export function sanitizePromptInjection(
 
   if (findings.length > 0) {
     text = text.normalize('NFKC').replace(INVISIBLE_CHARS_REGEX, '');
+    text = neutralizeControlTokens(text) as string;
     for (const pattern of PROMPT_INJECTION_PATTERNS) {
       const flags = pattern.regex.flags.includes('g')
         ? pattern.regex.flags

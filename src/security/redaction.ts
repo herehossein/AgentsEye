@@ -42,6 +42,7 @@ export function redactString(input: unknown, mode: string = 'sensitive'): string
 export function redactUrl(raw: unknown, mode: string = 'sensitive'): unknown {
   if (raw == null) return raw;
   const string = String(raw);
+  if (mode === 'none') return string;
   if (/^data:/i.test(string)) return '[data-url]';
   if (/^blob:/i.test(string)) return '[blob-url]';
   let url: URL;
@@ -50,12 +51,16 @@ export function redactUrl(raw: unknown, mode: string = 'sensitive'): unknown {
   } catch {
     return redactString(string, mode);
   }
+  if (url.username || url.password) {
+    url.username = '';
+    url.password = '';
+  }
   for (const key of Array.from(url.searchParams.keys())) {
     if (SENSITIVE_KEY_RE.test(key)) {
       url.searchParams.set(key, '[REDACTED]');
     }
   }
-  if (url.hash && /[?&](?:token|access_token|id_token|code|secret|key)=/i.test(url.hash)) {
+  if (url.hash && /[#?&](?:token|access_token|id_token|code|secret|key)=/i.test(url.hash)) {
     url.hash = '#[REDACTED]';
   }
   return redactString(url.toString(), mode);

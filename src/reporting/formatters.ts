@@ -696,12 +696,53 @@ export function truncateOutput(content: string, maxOutput?: number): string {
   return `${sliced}\n[truncated: showing ${maxOutput} of ${totalChars} chars. Use --max-output or --focus <slice> to narrow] (or --no-max-output to disable output cap)\n`;
 }
 
+export function formatActionTarget(act: any): string {
+  if (!act) return '@ref';
+  if (act.type === 'key') return `key "${act.value || 'unknown'}"`;
+  if (act.type === 'scroll') return `scroll ${act.value || 'view'}`;
+  const target = act.target;
+  if (target && typeof target === 'object') {
+    const name = target.name || target.accessibleName || '';
+    const tag = target.tag || '';
+    if (name) return `"${name}" (${tag || act.value || '@ref'})`;
+    if (tag) return `${tag} (${act.value || '@ref'})`;
+  }
+  return act.value || act.selector || '@ref';
+}
+
 export function serializeOutput(report: any, options: any = {}): string {
   const opts = options || {};
   let output: string;
 
   if (opts.format === 'text') {
     output = formatText(report, opts);
+    const rawActions = opts.interactionActions || report?.interactions?.actions;
+    if (
+      Array.isArray(rawActions) &&
+      rawActions.length > 0 &&
+      !opts.full &&
+      !opts.focus &&
+      !opts.delta
+    ) {
+      const actionLines: string[] = [];
+      for (const act of rawActions) {
+        if (!act) continue;
+        if (act.status === 'executed' || act.status === 'performed') {
+          actionLines.push(`✓ Executed ${act.type} on ${formatActionTarget(act)}`);
+        } else if (act.status === 'skipped') {
+          actionLines.push(
+            `⚠ Skipped ${act.type} on ${formatActionTarget(act)}: ${act.reason || 'safety gate'}`,
+          );
+        } else if (act.status === 'failed') {
+          actionLines.push(
+            `✗ Failed ${act.type} on ${formatActionTarget(act)}: ${act.reason || act.error || 'action failed'}`,
+          );
+        }
+      }
+      if (actionLines.length > 0) {
+        output = `${actionLines.join('\n')}\n${output}`;
+      }
+    }
     if (opts.maxOutput && opts.maxOutput > 0) {
       output = truncateOutput(output, opts.maxOutput);
     }

@@ -32,6 +32,7 @@ import {
 import {
   formatText,
   serializeOutput,
+  formatActionTarget,
   formatInteractiveTreeText,
   formatInteractiveDeltaText,
   compactInteractiveTree,
@@ -154,6 +155,7 @@ export {
   inPagePerformanceObserver,
   formatText,
   serializeOutput,
+  formatActionTarget,
   formatInteractiveTreeText,
   formatInteractiveDeltaText,
   compactInteractiveTree,

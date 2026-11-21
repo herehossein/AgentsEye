@@ -142,7 +142,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
         return;
       }
       const view =
-        options.full && !options.query
+        (options.full || options.include || options.exclude) && !options.query
           ? selectSections(saved, options)
           : queryReport(saved, options.query, options);
       process.stdout.write(serializeOutput(view, options));
@@ -368,32 +368,6 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
         JSON.stringify(selectSections(report, options), null, options.pretty ? 2 : 0),
       );
     }
-    function formatActionTarget(act: any): string {
-      if (act.type === 'key') return `key "${act.value || 'unknown'}"`;
-      if (act.type === 'scroll') return `scroll ${act.value || 'view'}`;
-      const target = act.target;
-      if (target && typeof target === 'object') {
-        const name = target.name || target.accessibleName || '';
-        const tag = target.tag || '';
-        if (name) return `"${name}" (${tag || act.value || '@ref'})`;
-        if (tag) return `${tag} (${act.value || '@ref'})`;
-      }
-      return act.value || act.selector || '@ref';
-    }
-
-    if (options.actions.length > 0 && !options.full && !options.focus) {
-      if (options.format === 'text' && !options.delta) {
-        for (const act of report.interactions?.actions || []) {
-          if (act.status === 'executed' || act.status === 'performed') {
-            process.stdout.write(`✓ Executed ${act.type} on ${formatActionTarget(act)}\n`);
-          } else if (act.status === 'skipped') {
-            process.stdout.write(
-              `⚠ Skipped ${act.type} on ${formatActionTarget(act)}: ${act.reason || 'safety gate'}\n`,
-            );
-          }
-        }
-      }
-    }
     if (
       options.delta &&
       (report.interactions?.beforeSnapshot || report.interactions?.afterSnapshot)
@@ -403,7 +377,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       if (!report.ok) process.exitCode = 1;
       return;
     }
-    process.stdout.write(serializeOutput(outputView(report, options), options));
+    process.stdout.write(
+      serializeOutput(outputView(report, options), {
+        ...options,
+        interactionActions: report.interactions?.actions,
+      }),
+    );
     if (!report.ok) process.exitCode = 1;
   } catch (error: any) {
     if (controller.signal.aborted) {
