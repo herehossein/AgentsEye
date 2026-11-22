@@ -33,9 +33,7 @@
 
 ## 1. Why agentsEye?
 
-The code looks fine, but the page is blank. A menu won't open, or data never loads. Reading the code alone may not explain why.
-
-**agentsEye is primarily an agent skill for AI coding assistants.** A skill packages instructions and tools for a specific task. This one gives your assistant browser reports and screenshots to help it investigate and review code changes.
+**agentsEye** is an agent skill and CLI that connects AI coding assistants to a real browser (Chromium over CDP) to inspect runtime errors, UI behavior, and network requests, pinpoint root causes with scoped interactions and logs, evaluate fixes, and compare before-and-after runs with offline evidence.
 
 Here are some ways agentsEye can help:
 
