@@ -599,3 +599,23 @@ test('DR-03: serializeOutput does not emit action status lines when interactions
   const showTextOut = serializeOutput(report, { format: 'text', command: 'show' });
   assert.match(showTextOut, /✓ Executed click on #btn/);
 });
+
+test('serializeOutput: --include filtering omits action status lines unless interactions is included', () => {
+  const report = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    target: { requestedUrl: 'https://example.com/', finalUrl: 'https://example.com/' },
+    interactions: {
+      actions: [{ type: 'click', value: '#btn', status: 'performed' }],
+    },
+  };
+
+  const domOnlyOut = serializeOutput(report, { format: 'text', include: ['dom'] });
+  assert.doesNotMatch(domOnlyOut, /✓ Executed click/);
+
+  const interactionsIncludedOut = serializeOutput(report, {
+    format: 'text',
+    include: ['interactions'],
+  });
+  assert.match(interactionsIncludedOut, /✓ Executed click on #btn/);
+});

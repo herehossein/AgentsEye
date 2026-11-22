@@ -4,7 +4,7 @@
 
 **An agent skill that helps your AI coding assistant inspect web apps, investigate bugs, and review fixes in a real browser.**
 
-[![Version](https://img.shields.io/badge/version-2.7.6-blue.svg)](package.json)
+[![Version](https://img.shields.io/badge/version-2.7.7-blue.svg)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen.svg)](package.json)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)
@@ -73,6 +73,12 @@ flowchart LR
     C --> E["Saved Runs<br/>(JSON reports and screenshots)"]
     E --> F["Offline show / diff<br/>(Query evidence and review changes)"]
 ```
+
+### How agentsEye Differs from Playwright or Browser MCP
+
+- **Zero npm dependencies:** Single standalone `.mjs` file connecting directly to Chromium via native WebSocket CDP without heavyweight packages.
+- **Agent-budgeted slices:** Compact interactive catalogs and targeted `--focus` slices avoid overwhelming LLM context with full-DOM dumps.
+- **Offline evidence reuse:** Saved runs enable offline `show` queries and structural `diff` reviews without repeatedly launching browser instances.
 
 ## 4. Key Capabilities
 
@@ -185,6 +191,18 @@ node agentsEye.mjs http://localhost:3000 --format text --temp
 ```
 
 `--format text` makes the report easier to read in the terminal. Reports already default to user storage outside your project; `--temp` keeps retained reports in OS temporary storage for later review, not private browser state.
+
+```text
+agentsEye v2.7.7
+Target: http://localhost:3000/ [HTTP 200]
+Title: App Dashboard
+Run: 2026-11-22T12-00-00-000Z-localhost-3000-a1b2c3d4e5f6
+Viewport: 375x667 @1x mobile
+Layout: overflow=no scrollTrap=no nodes=42
+Issues: none detected
+Errors: uncaught=0 logErrors=0
+Network: total=8 failed=0
+```
 
 <details>
 <summary><strong>More Commands for Advanced Users</strong></summary>

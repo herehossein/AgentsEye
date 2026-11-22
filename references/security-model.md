@@ -1,6 +1,6 @@
 # agentsEye Security Model & Threat Boundaries
 
-> **Tool**: `agentsEye` v2.7.6  
+> **Tool**: `agentsEye` v2.7.7  
 > **Security Posture**: Passive Default, Defense-in-Depth, SSRF Guardrails, Origin-Isolated Headers, Multi-tier Redaction
 
 Autonomous AI coding agents frequently invoke terminal commands and inspect arbitrary, third-party, or developer-submitted web applications without human intervention. `agentsEye` uses defense-in-depth checks to reduce risks from Server-Side Request Forgery (SSRF), credential exposure, unintended interactions, and browser execution. These checks are not a network sandbox.
@@ -103,7 +103,7 @@ The redaction engine identifies and sanitizes:
 2. **Bearer Authentication**: `/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi` -> `Bearer [REDACTED]` (when preceded by an `Authorization:` key-value prefix, chained key-value redaction further reduces `"Authorization": "Bearer ..."` to `"Authorization": "[REDACTED] [REDACTED]"`).
 3. **API Keys & Secret Prefixes**:
    - Stripe Keys: `/\b(?:sk|pk)_(?:live|test)_[A-Za-z0-9]{10,}\b/g` -> `[REDACTED:KEY]`
-   - OpenAI / Anthropic Keys: `/\bsk-[A-Za-z0-9]{16,}\b/g` -> `[REDACTED:KEY]`
+   - OpenAI / Anthropic Keys: `/\bsk-[A-Za-z0-9_-]{16,}\b/g` -> `[REDACTED:KEY]`
    - AWS Access Key IDs: `/\bAKIA[0-9A-Z]{16}\b/g` -> `[REDACTED:KEY]`
    - GitHub Personal Access Tokens: `/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g` -> `[REDACTED:KEY]`
    - Slack Tokens: `/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g` -> `[REDACTED:KEY]`

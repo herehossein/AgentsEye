@@ -377,10 +377,24 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       if (!report.ok) process.exitCode = 1;
       return;
     }
+    const include = options.include ?? options.only;
+    const isInteractionsIncluded =
+      !include ||
+      (Array.isArray(include)
+        ? include.includes('interactions')
+        : typeof include === 'string'
+          ? include
+              .split(',')
+              .map((s: string) => s.trim())
+              .includes('interactions')
+          : include instanceof Set
+            ? include.has('interactions')
+            : true);
     const hasInteractionActions =
       options.actions &&
       options.actions.length > 0 &&
-      !(options.exclude || []).includes('interactions');
+      !(options.exclude || []).includes('interactions') &&
+      isInteractionsIncluded;
     process.stdout.write(
       serializeOutput(outputView(report, options), {
         ...options,

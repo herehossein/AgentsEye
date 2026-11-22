@@ -293,7 +293,7 @@ test('C4: CLI entry guard executes successfully when invoked via junction/symlin
   assert.equal(proc.status, 0, `Expected 0 exit, got: ${proc.stderr}`);
   assert.match(
     proc.stdout,
-    new RegExp(`agentsEye ${TOOL_VERSION}`),
+    new RegExp(`agentsEye ${TOOL_VERSION.replace(/\./g, '\\.')}`),
     'Should execute and print version via symlink',
   );
 });
@@ -443,7 +443,7 @@ test('M5.2: --format text outputs clean text error message on failure', () => {
   assert.equal(proc.status, 2, 'SSRF rejection should exit with code 2');
   assert.match(
     proc.stdout,
-    new RegExp(`agentsEye v${TOOL_VERSION} ERROR:.*Cloud metadata endpoints are blocked`),
+    new RegExp(`agentsEye v${TOOL_VERSION.replace(/\./g, '\\.')} ERROR:.*Cloud metadata endpoints are blocked`),
     'Should output formatted text error to stdout, not raw JSON',
   );
 });

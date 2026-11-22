@@ -4,7 +4,7 @@
 
 **اسکیلی که به ایجنت کدنویسی کمک می‌کند وب‌سایت را در مرورگر بررسی کند، علت خطاها را پیدا کند و نتیجهٔ اصلاحات را ارزیابی کند.**
 
-[![Version](https://img.shields.io/badge/version-2.7.6-blue.svg)](package.json)
+[![Version](https://img.shields.io/badge/version-2.7.7-blue.svg)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen.svg)](package.json)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)
@@ -79,6 +79,12 @@ flowchart LR
 ```
 
 </div>
+
+### تفاوت agentsEye با Playwright یا سرورهای MCP مرورگر
+
+- **بدون وابستگی به بسته‌های npm:** یک فایل مجزای `agentsEye.mjs` که مستقیماً از طریق وب‌سوکت CDP بومی به کرومیوم وصل می‌شود و به بسته‌های سنگین نیاز ندارد.
+- **خروجی‌های کم‌حجم و بهینه‌سازی‌شده برای ایجنت:** برش‌ها و خلاصه‌های فشرده با `--focus` ارائه می‌دهد تا به‌جای ارسال DOM کامل و حجیم، پنجرهٔ متن ایجنت پر نشود.
+- **استفادهٔ مجدد آفلاین با show و diff:** گزارش‌های ذخیره‌شده را می‌توان بدون اجرای دوبارهٔ مرورگر، جست‌وجو (`show`) کرد یا تغییرات را مقایسه (`diff`) نمود.
 
 ## ۴. قابلیت‌های کلیدی و برجسته
 
@@ -200,6 +206,22 @@ node agentsEye.mjs http://localhost:3000 --format text --temp
 
 گزینهٔ `--format text` گزارش را به متن خوانا در ترمینال تبدیل می‌کند. گزارش‌ها از ابتدا در فضای کاربری بیرون از پروژه ذخیره می‌شوند؛ `--temp` فقط گزارش‌های نگه‌داشتنی را برای بررسی بعدی در فضای موقت سیستم قرار می‌دهد و وضعیت مرورگر را خصوصی نمی‌کند.
 
+<div dir="ltr">
+
+```text
+agentsEye v2.7.7
+Target: http://localhost:3000/ [HTTP 200]
+Title: App Dashboard
+Run: 2026-11-22T12-00-00-000Z-localhost-3000-a1b2c3d4e5f6
+Viewport: 375x667 @1x mobile
+Layout: overflow=no scrollTrap=no nodes=42
+Issues: none detected
+Errors: uncaught=0 logErrors=0
+Network: total=8 failed=0
+```
+
+</div>
+
 <details>
 <summary><strong>دستورهای بیشتر برای کاربران حرفه‌ای</strong></summary>
 
@@ -319,7 +341,7 @@ node agentsEye.mjs clean <run-id>
 </div>
 
 با حذف یک بررسی، تصاویر ذخیره‌شدهٔ آن هم حذف می‌شوند، نه پروفایل مرورگر یا لاگین آن؛ پاکسازی هم‌زمان ممکن است شمارنده را بیشتر نشان دهد. دستور `clean` بدون شناسه یا گزینهٔ پاکسازی چیزی حذف نمی‌کند و با کد `2` پایان می‌یابد.
-سوئیچ‌های حالت مرورگر (--managed، --private، --incognito، --login، --clear-session) فقط برای بررسی هستند؛ دستورهای runs، show، diff و clean رد می‌شوند.
+سوئیچ‌های حالت مرورگر (--managed، --private، --incognito، --login، --clear-session) فقط برای بررسی هستند و در دستورهای runs، show، diff و clean رد می‌شوند.
 
 برای بررسی یک‌بارهٔ حساس از `--private` (نام دیگر: `--incognito`) استفاده کنید، نه فقط `--temp` یا `--ephemeral`. خروجی خصوصی در حافظه/stdout قابل‌استفاده است، اما پس از خروج گزارش قابل پرس‌وجو نیست و خروجی صریح حتی با `--allow-outside-cwd` رد می‌شود. موفقیت، خطا و سیگنال‌های قابل‌دریافت باعث تلاش برای پاکسازی فایل‌های موقت و وضعیت یک‌بارمصرف متعلق به ابزار می‌شوند. خروج اجباری، کرش، قطع برق یا قفل فایل می‌تواند داده باقی بگذارد؛ حذف **پاک‌کردن امن داده نیست** و stdout، متن گفت‌وگوی ایجنت یا نسخه‌های پشتیبان قابل پس‌گرفتن نیستند. [راهنمای نگهداری](references/browser-profiles-and-retention.md) را ببینید.
 

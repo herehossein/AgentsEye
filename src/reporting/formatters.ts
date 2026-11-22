@@ -719,9 +719,22 @@ export function serializeOutput(report: any, options: any = {}): string {
     output = formatText(report, opts);
     const isInteractionsExcluded =
       Array.isArray(opts.exclude) && opts.exclude.includes('interactions');
+    const include = opts.include ?? opts.only;
+    const isInteractionsIncluded =
+      !include ||
+      (Array.isArray(include)
+        ? include.includes('interactions')
+        : typeof include === 'string'
+          ? include
+              .split(',')
+              .map((s: string) => s.trim())
+              .includes('interactions')
+          : include instanceof Set
+            ? include.has('interactions')
+            : true);
     const isLiveExploreOnly = Boolean(opts.explore && (!opts.actions || opts.actions.length === 0));
     const rawActions =
-      isInteractionsExcluded || isLiveExploreOnly
+      isInteractionsExcluded || !isInteractionsIncluded || isLiveExploreOnly
         ? undefined
         : opts.interactionActions || report?.interactions?.actions;
     if (
