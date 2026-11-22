@@ -19,7 +19,7 @@ export function neutralizeControlTokens(input: unknown): unknown {
   for (const [pattern, replacement] of LLM_CONTROL_TOKENS) {
     text = text.replace(pattern, replacement as any);
   }
-  if (INVISIBLE_CHARS_REGEX.test(text) || text.normalize('NFKC') !== text) {
+  if (text.search(INVISIBLE_CHARS_REGEX) !== -1 || text.normalize('NFKC') !== text) {
     const stripped = text.normalize('NFKC').replace(INVISIBLE_CHARS_REGEX, '');
     let normalizedReplaced = stripped;
     for (const [pattern, replacement] of LLM_CONTROL_TOKENS) {

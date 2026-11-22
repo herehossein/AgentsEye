@@ -72,6 +72,12 @@ test('redactString: masks sensitive bearer tokens and secrets', () => {
   assert.doesNotMatch(redactedKey, /sk_live_51AbCDeFgHiJkLmNoPqRsTuVwXyZ123456/);
   assert.ok(redactedKey.includes('[REDACTED:KEY]'));
 
+  const modernAiKeys = 'OpenAI: sk-proj-abc1234567890def_gh-ijk and Anthropic: sk-ant-api03-1234567890abcdef_gh';
+  const redactedModern = redactString(modernAiKeys, 'sensitive');
+  assert.doesNotMatch(redactedModern, /sk-proj-/);
+  assert.doesNotMatch(redactedModern, /sk-ant-api03-/);
+  assert.equal(redactedModern, 'OpenAI: [REDACTED:KEY] and Anthropic: [REDACTED:KEY]');
+
   const jsonInput = '{"auth_token": "supersecret123", "password": "mySecretPassword", "unrelated": "safeValue"}';
   const redactedJson = redactString(jsonInput, 'sensitive');
   assert.doesNotMatch(redactedJson, /supersecret123/);

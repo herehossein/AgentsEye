@@ -551,3 +551,51 @@ test('show: respects --include and --exclude without requiring --full', () => {
     fs.rmSync(testDataDir, { recursive: true, force: true });
   }
 });
+
+test('DR-01: serializeOutput(minimalSummary(...), { format: "text" }) formats string action targets accurately', () => {
+  const report = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    target: { requestedUrl: 'https://example.com/', finalUrl: 'https://example.com/' },
+    interactions: {
+      actions: [
+        { type: 'click', value: '#menu-button', status: 'performed' },
+        { type: 'key', value: 'Escape', status: 'performed' },
+        { type: 'scroll', value: 'bottom', status: 'performed' },
+      ],
+    },
+  };
+
+  const summary = minimalSummary(report);
+  const textOut = serializeOutput(summary, { format: 'text' });
+
+  assert.match(textOut, /✓ Executed click on #menu-button/);
+  assert.match(textOut, /✓ Executed key on key "Escape"/);
+  assert.match(textOut, /✓ Executed scroll on scroll bottom/);
+  assert.doesNotMatch(textOut, /@ref/);
+  assert.doesNotMatch(textOut, /key "unknown"/);
+  assert.doesNotMatch(textOut, /scroll view/);
+});
+
+test('DR-03: serializeOutput does not emit action status lines when interactions are excluded or in live explore-only runs', () => {
+  const report = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    target: { requestedUrl: 'https://example.com/', finalUrl: 'https://example.com/' },
+    interactions: {
+      actions: [{ type: 'click', value: '#btn', status: 'performed' }],
+    },
+  };
+
+  // 1. Exclude interactions prevents action status lines
+  const excludedOut = serializeOutput(report, { format: 'text', exclude: ['interactions'] });
+  assert.doesNotMatch(excludedOut, /✓ Executed click/);
+
+  // 2. Live explore-only run (explore: true without explicit actions) does not emit action status lines
+  const exploreOnlyOut = serializeOutput(report, { format: 'text', explore: true, actions: [] });
+  assert.doesNotMatch(exploreOnlyOut, /✓ Executed click/);
+
+  // 3. show <id> text view without exclude emits action status lines
+  const showTextOut = serializeOutput(report, { format: 'text', command: 'show' });
+  assert.match(showTextOut, /✓ Executed click on #btn/);
+});

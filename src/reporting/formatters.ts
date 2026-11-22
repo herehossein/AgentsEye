@@ -698,16 +698,17 @@ export function truncateOutput(content: string, maxOutput?: number): string {
 
 export function formatActionTarget(act: any): string {
   if (!act) return '@ref';
-  if (act.type === 'key') return `key "${act.value || 'unknown'}"`;
-  if (act.type === 'scroll') return `scroll ${act.value || 'view'}`;
   const target = act.target;
+  const targetStr = typeof target === 'string' ? target : '';
+  if (act.type === 'key') return `key "${act.value || targetStr || 'unknown'}"`;
+  if (act.type === 'scroll') return `scroll ${act.value || targetStr || 'view'}`;
   if (target && typeof target === 'object') {
     const name = target.name || target.accessibleName || '';
     const tag = target.tag || '';
     if (name) return `"${name}" (${tag || act.value || '@ref'})`;
     if (tag) return `${tag} (${act.value || '@ref'})`;
   }
-  return act.value || act.selector || '@ref';
+  return act.value || targetStr || act.selector || '@ref';
 }
 
 export function serializeOutput(report: any, options: any = {}): string {
@@ -716,7 +717,13 @@ export function serializeOutput(report: any, options: any = {}): string {
 
   if (opts.format === 'text') {
     output = formatText(report, opts);
-    const rawActions = opts.interactionActions || report?.interactions?.actions;
+    const isInteractionsExcluded =
+      Array.isArray(opts.exclude) && opts.exclude.includes('interactions');
+    const isLiveExploreOnly = Boolean(opts.explore && (!opts.actions || opts.actions.length === 0));
+    const rawActions =
+      isInteractionsExcluded || isLiveExploreOnly
+        ? undefined
+        : opts.interactionActions || report?.interactions?.actions;
     if (
       Array.isArray(rawActions) &&
       rawActions.length > 0 &&

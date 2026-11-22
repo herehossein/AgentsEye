@@ -377,10 +377,14 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       if (!report.ok) process.exitCode = 1;
       return;
     }
+    const hasInteractionActions =
+      options.actions &&
+      options.actions.length > 0 &&
+      !(options.exclude || []).includes('interactions');
     process.stdout.write(
       serializeOutput(outputView(report, options), {
         ...options,
-        interactionActions: report.interactions?.actions,
+        interactionActions: hasInteractionActions ? report.interactions?.actions : undefined,
       }),
     );
     if (!report.ok) process.exitCode = 1;

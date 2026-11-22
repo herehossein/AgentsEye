@@ -324,7 +324,7 @@ export const REDACTION_PATTERNS: Array<[RegExp, string]> = [
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[REDACTED:JWT]'],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, 'Bearer [REDACTED]'],
   [/\b(?:sk|pk)_(?:live|test)_[A-Za-z0-9]{10,}\b/g, '[REDACTED:KEY]'],
-  [/\bsk-[A-Za-z0-9]{16,}\b/g, '[REDACTED:KEY]'],
+  [/\bsk-[A-Za-z0-9_-]{16,}\b/g, '[REDACTED:KEY]'],
   [/\bAKIA[0-9A-Z]{16}\b/g, '[REDACTED:KEY]'],
   [/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, '[REDACTED:KEY]'],
   [/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, '[REDACTED:KEY]'],

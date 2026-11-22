@@ -17,6 +17,7 @@ import {
   detectAuthStatus,
   focusReport,
   collectPerformance,
+  TOOL_VERSION,
 } from '../../dist/agentsEye.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -290,7 +291,11 @@ test('C4: CLI entry guard executes successfully when invoked via junction/symlin
 
   const proc = spawnSync(process.execPath, [linkedBundle, '--version'], { encoding: 'utf8' });
   assert.equal(proc.status, 0, `Expected 0 exit, got: ${proc.stderr}`);
-  assert.match(proc.stdout, /agentsEye 2\.7\.5/, 'Should execute and print version via symlink');
+  assert.match(
+    proc.stdout,
+    new RegExp(`agentsEye ${TOOL_VERSION}`),
+    'Should execute and print version via symlink',
+  );
 });
 
 // ============================================================================
@@ -438,7 +443,7 @@ test('M5.2: --format text outputs clean text error message on failure', () => {
   assert.equal(proc.status, 2, 'SSRF rejection should exit with code 2');
   assert.match(
     proc.stdout,
-    /agentsEye v2\.7\.5 ERROR:.*Cloud metadata endpoints are blocked/,
+    new RegExp(`agentsEye v${TOOL_VERSION} ERROR:.*Cloud metadata endpoints are blocked`),
     'Should output formatted text error to stdout, not raw JSON',
   );
 });
