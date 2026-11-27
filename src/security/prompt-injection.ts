@@ -140,10 +140,22 @@ export function auditAndSanitizeReport(report: any, mode: string = 'neutralize')
     if (typeof val === 'object') {
       const out: Record<string, any> = {};
       for (const [k, v] of Object.entries(val)) {
-        if (['run', 'environment', 'schemaVersion', 'tool'].includes(k) && path === '') {
+        if (['run', 'schemaVersion', 'tool'].includes(k) && path === '') {
           out[k] = v;
+        } else if (k === 'environment' && path === '' && v && typeof v === 'object') {
+          out[k] =
+            typeof (v as any).userAgent === 'string'
+              ? { ...v, userAgent: traverse((v as any).userAgent, 'environment.userAgent') }
+              : v;
         } else {
-          out[k] = traverse(v, path ? `${path}.${k}` : k);
+          const childPath = path ? `${path}.${k}` : k;
+          const safeKey = String(sanitizePromptInjection(k, mode, `${childPath}(key)`, findings));
+          Object.defineProperty(out, safeKey, {
+            value: traverse(v, childPath),
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
         }
       }
       return out;
