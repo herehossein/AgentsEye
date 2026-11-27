@@ -133,6 +133,41 @@ test('private flags cannot expand explicit roots or select private data for defa
   assert.equal(fs.readFileSync(privateRun.report, 'utf8'), privateRun.bytes);
 });
 
+test('cleanRuns({ cwd }) scopes cleanAll and cleanOlderThan to cwd without touching dataRoot or OS temp', (t) => {
+  const fixture = workspace(t);
+  const dataRun = fixture.api(`(async () => {
+    const run = await createRun({ url: 'https://example.com' });
+    await persistRun({ok: true, schemaVersion: '1.0', dom: null}, run);
+    return run;
+  })()`);
+  const tempRun = fixture.api(`(async () => {
+    const run = await createRun({ url: 'https://example.com', temp: true });
+    await persistRun({ok: true, schemaVersion: '1.0', dom: null}, run);
+    return run;
+  })()`);
+  const customCwd = path.join(fixture.root, 'scoped-cwd');
+  const cwdRun1 = savedReport(path.join(customCwd, '.agentsEye', 'runs'), '2000-01-01T00-00-00-000Z-a');
+  const cwdRun2 = savedReport(path.join(customCwd, '.agentsEye', 'runs'), '2000-01-01T00-00-00-000Z-b');
+
+  assert.equal(
+    fixture.api(`cleanRuns(${JSON.stringify({ cwd: customCwd, cleanOlderThan: 0, cleanRunIds: undefined })})`).count,
+    2,
+  );
+  assert.ok(!fs.existsSync(cwdRun1.directory));
+  assert.ok(!fs.existsSync(cwdRun2.directory));
+  assert.ok(fs.existsSync(dataRun.report), 'dataRoot run must remain intact');
+  assert.ok(fs.existsSync(tempRun.report), 'OS temp run must remain intact');
+
+  const cwdRun3 = savedReport(path.join(customCwd, '.agentsEye', 'runs'), '2026-01-01T00-00-00-000Z-c');
+  assert.equal(
+    fixture.api(`cleanRuns(${JSON.stringify({ cwd: customCwd, cleanAll: true })})`).count,
+    1,
+  );
+  assert.ok(!fs.existsSync(cwdRun3.directory));
+  assert.ok(fs.existsSync(dataRun.report), 'dataRoot run must still remain intact after cleanAll');
+  assert.ok(fs.existsSync(tempRun.report), 'OS temp run must still remain intact after cleanAll');
+});
+
 test('cleanup validates ages and conflicting modes before deleting and preserves no-op containers', (t) => {
   const fixture = workspace(t);
   const runs = path.join(fixture.root, 'explicit', 'runs');

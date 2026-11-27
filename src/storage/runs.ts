@@ -399,7 +399,7 @@ async function savedRunRoots(
   const primary = runsRoot(options);
   const candidates =
     options.testRunsDir || options.runsDir || options.cwd || options.private ? [primary] : [];
-  if (!customOnly || (!options.testRunsDir && !options.runsDir)) {
+  if (!customOnly || (!options.testRunsDir && !options.runsDir && !options.cwd)) {
     const profiles = [
       ...(await profileRunRoots(dataRoot(), failures)),
       ...(await profileRunRoots(path.join(os.tmpdir(), `.${TOOL_NAME}`), failures)),
