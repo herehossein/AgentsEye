@@ -53,7 +53,11 @@ async function waitForInteractiveLogin(
 
   const readTargetCookies = async (): Promise<Map<string, string>> => {
     const res = await cdp
-      .send('Network.getCookies', { urls: [targetUrl.origin] })
+      .send(
+        'Network.getCookies',
+        { urls: [targetUrl.origin] },
+        { timeoutMs: options.timeoutMs, signal: options.signal },
+      )
       .catch(() => ({ cookies: [] }));
     const map = new Map<string, string>();
     for (const c of res?.cookies ?? []) {
@@ -249,11 +253,12 @@ async function waitForInteractiveLogin(
     state.mainDocumentResponse = null;
     state.loadFired = false;
 
+    const cdpOptions = { timeoutMs: options.timeoutMs, signal: options.signal };
     const afterUrl = await evaluate(cdp, 'location.href', options).catch(() => null);
     if (String(afterUrl || '') === targetUrl.toString()) {
-      await cdp.send('Page.reload', {});
+      await cdp.send('Page.reload', {}, cdpOptions);
     } else {
-      const nav = await cdp.send('Page.navigate', { url: targetUrl.toString() });
+      const nav = await cdp.send('Page.navigate', { url: targetUrl.toString() }, cdpOptions);
       if (nav?.frameId) state.mainFrameId = nav.frameId;
     }
     await waitForLoad(state, options, warnings).catch(() => {});
@@ -509,18 +514,16 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
       warnings,
       emulationState,
     );
-    perfScriptId = await installPerformanceObservers(cdp, warnings);
-    const initialFrame = await cdp.send('Page.getFrameTree');
+    const cdpOptions = { timeoutMs: options.timeoutMs, signal: options.signal };
+    perfScriptId = await installPerformanceObservers(cdp, warnings, cdpOptions);
+    const initialFrame = await cdp.send('Page.getFrameTree', {}, cdpOptions);
     state.mainFrameId = initialFrame.frameTree?.frame?.id ?? null;
-    const targetUrl = await validateResolvedTargetUrl(options.url, {
-      timeoutMs: options.timeoutMs,
-      signal: options.signal,
-    });
+    const targetUrl = await validateResolvedTargetUrl(options.url, cdpOptions);
     logInfo(options, `Navigating to ${redactUrl(targetUrl.toString())}`);
     if (options.login) {
-      await cdp.send('Page.bringToFront').catch(() => {});
+      await cdp.send('Page.bringToFront', {}, cdpOptions).catch(() => {});
     }
-    const navigation = await cdp.send('Page.navigate', { url: targetUrl.toString() });
+    const navigation = await cdp.send('Page.navigate', { url: targetUrl.toString() }, cdpOptions);
     if (navigation.errorText) {
       if (navigation.errorText.includes('ERR_HTTP_RESPONSE_CODE_FAILURE')) {
         warnings.push(`Navigation reported HTTP error response code: ${navigation.errorText}`);
@@ -597,12 +600,12 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
     }
     warnings.push(...interactions.warnings);
     warnings.push(...(probe.warnings || []));
-    const performanceInfo = await collectPerformance(cdp, probe.page, warnings);
+    const performanceInfo = await collectPerformance(cdp, probe.page, warnings, options);
     const cookies = options.showCookies
       ? await collectCookies(cdp, finalUrl, options)
       : await collectCookies(cdp, finalUrl, { ...options, showCookies: false });
     const a11y = await collectA11y(cdp, options, warnings);
-    const frames = await collectFrameTree(cdp, warnings);
+    const frames = await collectFrameTree(cdp, warnings, options);
     options.signal?.throwIfAborted();
     const screenshots = await takeScreenshot(cdp, options, warnings);
     options.signal?.throwIfAborted();

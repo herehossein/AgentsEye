@@ -873,6 +873,43 @@ test('attachToCdp: defaults Target.createTarget to background: true and honors b
   assert.equal(foregroundParams.background, false);
 });
 
+test('attachToCdp: separates connectTimeoutMs from commandTimeoutMs for session commands', async () => {
+  let seenGetJsonTimeout;
+  let seenConnectOptions;
+  const attached = await attachToCdp('http://127.0.0.1:9222', {
+    timeoutMs: 1_500,
+    commandTimeoutMs: 90_000,
+    lookup: async () => [{ address: '127.0.0.1', family: 4 }],
+    getJson: async (_url, opts) => {
+      seenGetJsonTimeout = opts.timeoutMs;
+      return {
+        Browser: 'Chrome/130',
+        'Protocol-Version': '1.3',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/browser/test-id',
+      };
+    },
+    connect: async (_wsUrl, opts) => {
+      seenConnectOptions = opts;
+      return {
+        send: async (method) => {
+          if (method === 'Target.createBrowserContext') return { browserContextId: 'ctx-1' };
+          if (method === 'Target.createTarget') return { targetId: 'tgt-1' };
+          if (method === 'Target.attachToTarget') return { sessionId: 'sess-1' };
+          if (method === 'Target.closeTarget') return { success: true };
+          return {};
+        },
+        on: () => () => {},
+        close: () => {},
+        socket: {},
+      };
+    },
+  });
+  await attached.cleanup();
+  assert.equal(seenGetJsonTimeout, 1_500);
+  assert.equal(seenConnectOptions.connectTimeoutMs, 1_500);
+  assert.equal(seenConnectOptions.commandTimeoutMs, 90_000);
+});
+
 test('clearManagedSession: throws BROWSER_PROFILE_BUSY if inspection.lock is present', async (t) => {
   const tempBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-auth-lock-test-'));
   const origDataDir = process.env.AGENTSEYE_DATA_DIR;

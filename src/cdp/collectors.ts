@@ -13,7 +13,11 @@ import { CdpClient, evaluate } from './client.js';
 
 export async function collectCookies(cdp: CdpClient, finalUrl: string, options: any): Promise<any> {
   try {
-    const result = await cdp.send('Network.getCookies', { urls: [finalUrl] });
+    const result = await cdp.send(
+      'Network.getCookies',
+      { urls: [finalUrl] },
+      { timeoutMs: options?.timeoutMs, signal: options?.signal },
+    );
     const cookies = Array.isArray(result.cookies) ? result.cookies : [];
     return {
       count: cookies.length,
@@ -43,8 +47,9 @@ export async function collectCookies(cdp: CdpClient, finalUrl: string, options: 
 export async function collectA11y(cdp: CdpClient, options: any, warnings: string[]): Promise<any> {
   if (!options.a11y) return null;
   try {
-    await cdp.send('Accessibility.enable');
-    const result = await cdp.send('Accessibility.getFullAXTree', { depth: -1 });
+    const cdpOptions = { timeoutMs: options?.timeoutMs, signal: options?.signal };
+    await cdp.send('Accessibility.enable', {}, cdpOptions);
+    const result = await cdp.send('Accessibility.getFullAXTree', { depth: -1 }, cdpOptions);
     const nodes = Array.isArray(result.nodes) ? result.nodes : [];
     const importantProperties = new Set([
       'level',
@@ -89,9 +94,17 @@ export async function collectA11y(cdp: CdpClient, options: any, warnings: string
   }
 }
 
-export async function collectFrameTree(cdp: CdpClient, warnings: string[]): Promise<any[]> {
+export async function collectFrameTree(
+  cdp: CdpClient,
+  warnings: string[],
+  options?: { timeoutMs?: number; signal?: AbortSignal },
+): Promise<any[]> {
   try {
-    const tree = await cdp.send('Page.getFrameTree');
+    const tree = await cdp.send(
+      'Page.getFrameTree',
+      {},
+      { timeoutMs: options?.timeoutMs, signal: options?.signal },
+    );
     const frames: any[] = [];
     const walk = (node: any) => {
       if (!node?.frame) return;
@@ -117,11 +130,16 @@ export async function collectFrameTree(cdp: CdpClient, warnings: string[]): Prom
 export async function installPerformanceObservers(
   cdp: CdpClient,
   warnings: string[] = [],
+  options?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<string | null> {
   try {
-    const result = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-      source: `(${inPagePerformanceObserver.toString()})()`,
-    });
+    const result = await cdp.send(
+      'Page.addScriptToEvaluateOnNewDocument',
+      {
+        source: `(${inPagePerformanceObserver.toString()})()`,
+      },
+      { timeoutMs: options?.timeoutMs, signal: options?.signal },
+    );
     return result.identifier ?? null;
   } catch (error: any) {
     warnings.push(
@@ -135,6 +153,7 @@ export async function collectPerformance(
   cdp: CdpClient,
   _page: any,
   warnings: string[],
+  options?: { timeoutMs?: number; signal?: AbortSignal },
 ): Promise<any> {
   const fromPage: any = {
     timeOrigin: null,
@@ -194,7 +213,7 @@ export async function collectPerformance(
           } : null,
         };
       })()`,
-      { timeoutMs: 10_000 },
+      { timeoutMs: options?.timeoutMs ?? DEFAULTS.timeoutMs, signal: options?.signal },
     );
     Object.assign(fromPage, evaluated || {});
     if (!fromPage.observers.installed) {
@@ -210,7 +229,11 @@ export async function collectPerformance(
 
   let cdpMetrics: any = null;
   try {
-    const metrics = await cdp.send('Performance.getMetrics');
+    const metrics = await cdp.send(
+      'Performance.getMetrics',
+      {},
+      { timeoutMs: options?.timeoutMs, signal: options?.signal },
+    );
     const wanted = new Set([
       'Timestamp',
       'Documents',
@@ -265,7 +288,11 @@ export async function takeScreenshot(
 
   if (options.fullPage) {
     try {
-      const metrics = await cdp.send('Page.getLayoutMetrics');
+      const metrics = await cdp.send(
+        'Page.getLayoutMetrics',
+        {},
+        { timeoutMs: options.timeoutMs, signal: options.signal },
+      );
       const content = metrics.cssContentSize || metrics.contentSize;
       if (content) {
         const maxDimension = 16_000;
@@ -290,6 +317,7 @@ export async function takeScreenshot(
     try {
       result = await cdp.send('Page.captureScreenshot', params, {
         timeoutMs: Math.max(options.timeoutMs, 30_000),
+        signal: options.signal,
       });
       if (result?.data) break;
       lastCaptureError = new Error('Screenshot returned no data');

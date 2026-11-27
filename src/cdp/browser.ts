@@ -206,6 +206,7 @@ export interface AttachedCdpResult {
 export interface AttachToCdpOptions {
   allowRemoteCdp?: boolean;
   timeoutMs?: number;
+  commandTimeoutMs?: number;
   lookup?: (hostname: string, options?: any) => Promise<any>;
   connect?: (wsUrl: string, options?: any) => Promise<any>;
   getJson?: (url: string, options?: any) => Promise<any>;
@@ -219,6 +220,7 @@ export async function attachToCdp(
   {
     allowRemoteCdp = false,
     timeoutMs = DEFAULTS.timeoutMs,
+    commandTimeoutMs = timeoutMs,
     lookup = dnsLookup as any,
     connect = connectCdp,
     getJson = httpJson,
@@ -267,7 +269,11 @@ export async function attachToCdp(
       );
     }
   }
-  const browserCdp = await connect(wsEndpoint.toString(), { commandTimeoutMs: timeoutMs, signal });
+  const browserCdp = await connect(wsEndpoint.toString(), {
+    connectTimeoutMs: timeoutMs,
+    commandTimeoutMs,
+    signal,
+  });
   const request = (
     method: string,
     params: Record<string, unknown> = {},
@@ -613,6 +619,7 @@ async function launchProfile(
     }
     attached = await attachToCdp(`http://127.0.0.1:${port}`, {
       timeoutMs: startTimeout,
+      commandTimeoutMs: options.timeoutMs,
       sharedProfile: persistent,
       background: !options.login,
       signal: options.signal,
@@ -957,6 +964,7 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
         sharedProfile: true,
         background: !options.login,
         timeoutMs: Math.min(options.timeoutMs, 1_500),
+        commandTimeoutMs: options.timeoutMs,
       }).catch((error: any) => {
         if (error.cleanupIncomplete) throw error;
         options.signal?.throwIfAborted();

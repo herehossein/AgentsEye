@@ -58,8 +58,9 @@ export async function connectCdp(
   wsUrl: string,
   {
     commandTimeoutMs = DEFAULTS.timeoutMs,
+    connectTimeoutMs = commandTimeoutMs,
     signal,
-  }: { commandTimeoutMs?: number; signal?: AbortSignal } = {},
+  }: { commandTimeoutMs?: number; connectTimeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<CdpClient> {
   signal?.throwIfAborted();
   const WebSocketCtor = await loadWebSocketCtor();
@@ -87,7 +88,7 @@ export async function connectCdp(
       () => {
         finish(new InspectorError('CDP connection timed out', 'CDP_CONNECT_TIMEOUT'));
       },
-      Math.min(commandTimeoutMs, 15_000),
+      Math.min(connectTimeoutMs, 15_000),
     );
     removers.push(addSocketListener(socket, 'open', () => finish()));
     removers.push(

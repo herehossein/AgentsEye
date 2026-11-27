@@ -739,6 +739,28 @@ test('Polish 1: collectPerformance returns cls: 0 when layout-shift observer is 
   assert.equal(result.page.webVitals.cls, 0, 'Zero shifts must yield cls: 0');
 });
 
+test('C1: collectPerformance forwards options.timeoutMs and options.signal to evaluate and Performance.getMetrics', async () => {
+  const controller = new AbortController();
+  const seen = [];
+  const fakeCdp = {
+    send: async (method, _params, opts) => {
+      seen.push({ method, timeoutMs: opts?.timeoutMs, signal: opts?.signal });
+      if (method === 'Runtime.evaluate') return { result: { value: {} } };
+      if (method === 'Performance.getMetrics') return { metrics: [] };
+      return {};
+    },
+  };
+  await collectPerformance(fakeCdp, null, [], {
+    timeoutMs: 75_000,
+    signal: controller.signal,
+  });
+  assert.equal(seen.length, 2);
+  for (const call of seen) {
+    assert.equal(call.timeoutMs, 75_000);
+    assert.equal(call.signal, controller.signal);
+  }
+});
+
 test('Polish 2: diff --summary-only emits compact summary object and omits added/removed/layout/styles', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-diff-summary-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
