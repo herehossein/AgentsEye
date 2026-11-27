@@ -30,18 +30,33 @@ export function dataRoot(): string {
   return path.join(base, TOOL_NAME);
 }
 
-async function assertOutsideGit(directory: string): Promise<void> {
+async function assertOutsideGit(
+  directory: string,
+  { stopAt, suggestEnv = true }: { stopAt?: string; suggestEnv?: boolean } = {},
+): Promise<void> {
   let current = path.resolve(directory);
+  const boundary = stopAt ? path.resolve(stopAt) : null;
   while (true) {
-    if (await fsp.lstat(path.join(current, '.git')).catch(() => null)) {
+    const gitPath = path.join(current, '.git');
+    if (await fsp.lstat(gitPath).catch(() => null)) {
       throw new UsageError(
-        'New agentsEye data must be outside Git repositories; set AGENTSEYE_DATA_DIR',
+        `New agentsEye data must be outside Git repositories (found ${gitPath})${suggestEnv ? '; set AGENTSEYE_DATA_DIR' : ''}`,
       );
     }
+    if (boundary && path.relative(boundary, current) === '') return;
     const parent = path.dirname(current);
     if (parent === current) return;
     current = parent;
   }
+}
+
+async function ensureRootGitignore(rootDir: string): Promise<void> {
+  await fsp.mkdir(rootDir, { recursive: true, mode: 0o700 });
+  await fsp
+    .writeFile(path.join(rootDir, '.gitignore'), '*\n', { flag: 'wx', mode: 0o600 })
+    .catch((error: any) => {
+      if (error?.code !== 'EEXIST') throw error;
+    });
 }
 
 async function physicalPath(directory: string): Promise<string> {
@@ -59,7 +74,13 @@ async function physicalPath(directory: string): Promise<string> {
 }
 
 export async function assertDataPath(base: string, directory: string): Promise<void> {
-  await assertOutsideGit(directory);
+  const resolvedBase = path.resolve(base);
+  const isTempBase = path.relative(path.join(os.tmpdir(), `.${TOOL_NAME}`), resolvedBase) === '';
+  const isOsDefaultBase =
+    process.env.AGENTSEYE_DATA_DIR === undefined && path.relative(dataRoot(), resolvedBase) === '';
+  const stopAt = isTempBase || isOsDefaultBase ? resolvedBase : undefined;
+  const suggestEnv = !isTempBase;
+  await assertOutsideGit(directory, { stopAt, suggestEnv });
   const baseStat = await fsp.lstat(base).catch((error) => {
     if (error.code === 'ENOENT') return null;
     throw error;
@@ -77,7 +98,7 @@ export async function assertDataPath(base: string, directory: string): Promise<v
       'agentsEye data folders must not redirect through symbolic links or junctions',
     );
   }
-  await assertOutsideGit(realDirectory);
+  await assertOutsideGit(realDirectory, { stopAt: stopAt ? realBase : undefined, suggestEnv });
 }
 
 export async function listRuns(options: any = {}): Promise<any> {
@@ -286,6 +307,7 @@ export async function createRun(options: any = {}): Promise<RunLocation> {
         ? path.join(os.tmpdir(), `.${TOOL_NAME}`)
         : dataRoot();
     await assertDataPath(storageBase, root);
+    await ensureRootGitignore(storageBase);
   }
   await fsp.mkdir(root, { recursive: true, mode: 0o700 });
   const realRoot = await fsp.realpath(root);

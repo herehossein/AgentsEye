@@ -258,6 +258,74 @@ test('new storage refuses Git-contained data before creating report directories'
   assert.ok(!fs.existsSync(directory));
 });
 
+test('OS-default and temp roots tolerate ancestor .git above standard root, write top-level .gitignore, and reject .git inside root', t => {
+  const fixture = workspace(t);
+  const gitHome = path.join(fixture.root, 'git-home');
+  fs.mkdirSync(gitHome, { recursive: true });
+  fs.mkdirSync(path.join(gitHome, '.git'));
+  const localAppData = path.join(gitHome, 'AppData', 'Local');
+  const xdgDataHome = path.join(gitHome, '.local', 'share');
+  const tempRoot = path.join(gitHome, 'tmp');
+  fs.mkdirSync(localAppData, { recursive: true });
+  fs.mkdirSync(xdgDataHome, { recursive: true });
+  fs.mkdirSync(tempRoot, { recursive: true });
+  const env = {
+    ...fixture.env,
+    LOCALAPPDATA: localAppData,
+    XDG_DATA_HOME: xdgDataHome,
+    TEMP: tempRoot,
+    TMP: tempRoot,
+    TMPDIR: tempRoot,
+  };
+  delete env.AGENTSEYE_DATA_DIR;
+
+  const code = `import {createRun} from ${JSON.stringify(pathToFileURL(bundle).href)};
+    const defRun = await createRun({ url: 'https://example.com' });
+    const tempRun = await createRun({ url: 'https://example.com', temp: true });
+    console.log(JSON.stringify({ defDir: defRun.directory, tempDir: tempRun.directory }));`;
+  const okRes = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+    cwd: fixture.cwd,
+    env,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(okRes.status, 0, okRes.stderr);
+  const parsed = JSON.parse(okRes.stdout);
+  const defaultBase = path.join(
+    process.platform === 'win32'
+      ? localAppData
+      : process.platform === 'darwin'
+        ? path.join(os.homedir(), 'Library', 'Application Support')
+        : xdgDataHome,
+    'agentsEye',
+  );
+  if (process.platform !== 'darwin') {
+    assert.equal(fs.readFileSync(path.join(defaultBase, '.gitignore'), 'utf8'), '*\n');
+    assert.ok(!fs.existsSync(path.join(path.dirname(parsed.defDir), '.gitignore')));
+  }
+  const tmpBase = path.join(tempRoot, '.agentsEye');
+  assert.equal(fs.readFileSync(path.join(tmpBase, '.gitignore'), 'utf8'), '*\n');
+  assert.ok(!fs.existsSync(path.join(path.dirname(parsed.tempDir), '.gitignore')));
+
+  // .git inside temp root itself must still fail, without suggesting AGENTSEYE_DATA_DIR
+  const innerGit = path.join(tmpBase, '.git');
+  fs.mkdirSync(innerGit, { recursive: true });
+  const failCode = `import {createRun} from ${JSON.stringify(pathToFileURL(bundle).href)};
+    try { await createRun({ temp: true }); }
+    catch (error) { console.log(JSON.stringify({ name: error.name, message: error.message })); }`;
+  const failRes = spawnSync(process.execPath, ['--input-type=module', '-e', failCode], {
+    cwd: fixture.cwd,
+    env,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(failRes.status, 0, failRes.stderr);
+  const errObj = JSON.parse(failRes.stdout);
+  assert.equal(errObj.name, 'UsageError');
+  assert.ok(errObj.message.includes('.git'), errObj.message);
+  assert.ok(!errObj.message.includes('AGENTSEYE_DATA_DIR'), errObj.message);
+});
+
 test('new profile folders cannot redirect writes through a junction or symlink', t => {
   const fixture = workspace(t);
   const outside = path.join(fixture.root, 'protected');

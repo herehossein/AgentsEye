@@ -42,7 +42,7 @@ Retained data defaults to these locations, independent of the current project:
 - macOS: `~/Library/Application Support/agentsEye`
 - Linux: `$XDG_DATA_HOME/agentsEye`, or `~/.local/share/agentsEye`
 
-`AGENTSEYE_DATA_DIR` overrides the base with an absolute, non-empty path. New data must stay outside Git repositories; profile/session symlink or junction redirects are rejected. Personal browser state remains in its original browser data root, not copied here.
+`AGENTSEYE_DATA_DIR` overrides the base with an absolute, non-empty path (which must stay strictly outside Git repositories). OS-default user data roots and OS-temp `.agentsEye` roots reject `.git` markers inside the target root and write a top-level `.gitignore` (`*`), while allowing ancestor `.git` markers strictly above the OS-standard root (such as a Git-managed home directory). Profile/session symlink or junction redirects are rejected. Personal browser state remains in its original browser data root, not copied here.
 
 ```text
 <data-root>/
