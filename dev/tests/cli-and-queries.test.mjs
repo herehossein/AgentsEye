@@ -619,3 +619,37 @@ test('serializeOutput: --include filtering omits action status lines unless inte
   });
   assert.match(interactionsIncludedOut, /✓ Executed click on #btn/);
 });
+
+test('focusReport(console): strips stateful g/y flags and preserves explicit regex case sensitivity', () => {
+  const report = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    target: { title: 'Console Filter Test' },
+    console: {
+      entries: [
+        { type: 'log', text: 'API Call 1', args: ['API Call 1'] },
+        { type: 'log', text: 'API Call 2', args: ['API Call 2'] },
+        { type: 'log', text: 'API Call 3', args: ['API Call 3'] },
+        { type: 'error', text: 'api lowercase error', args: ['api lowercase error'] },
+      ],
+    },
+    errors: { uncaught: [] },
+    dialogs: { count: 0 },
+  };
+
+  const globalRegex = focusReport(report, 'console', { consoleFilter: '/API/g' });
+  assert.equal(globalRegex.console.matched, 3, 'g flag must not drop alternating entries');
+  assert.equal(globalRegex.console.entries.length, 3);
+
+  const stickyRegex = focusReport(report, 'console', { consoleFilter: '/API/y' });
+  assert.equal(stickyRegex.console.matched, 3, 'y flag must not drop entries');
+
+  const caseSensitive = focusReport(report, 'console', { consoleFilter: '/API/' });
+  assert.equal(caseSensitive.console.matched, 3, '/API/ without i must stay case-sensitive');
+
+  const explicitInsensitive = focusReport(report, 'console', { consoleFilter: '/API/gi' });
+  assert.equal(explicitInsensitive.console.matched, 4, '/API/gi must match all 4 entries');
+
+  const plainText = focusReport(report, 'console', { consoleFilter: 'API' });
+  assert.equal(plainText.console.matched, 4, 'Plain substring filter remains case-insensitive');
+});

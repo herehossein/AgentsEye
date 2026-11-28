@@ -870,16 +870,20 @@ export function focusReport(report: any, slice: string, options: any = {}): any 
       }
       if (textFilter) {
         let matcher: RegExp | undefined;
-        const filterStr = String(textFilter);
-        const slashMatch = /^\/(.+)\/([a-z]*)$/i.exec(filterStr);
-        if (slashMatch) {
-          try {
-            const flags = slashMatch[2].includes('i') ? slashMatch[2] : `${slashMatch[2]}i`;
-            matcher = new RegExp(slashMatch[1], flags);
-          } catch {}
-        }
-        if (!matcher) {
-          matcher = new RegExp(filterStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        if (textFilter instanceof RegExp) {
+          matcher = new RegExp(textFilter.source, textFilter.flags.replace(/[gy]/g, ''));
+        } else {
+          const filterStr = String(textFilter);
+          const slashMatch = /^\/(.+)\/([a-z]*)$/i.exec(filterStr);
+          if (slashMatch) {
+            try {
+              const safeFlags = slashMatch[2].replace(/[gy]/g, '');
+              matcher = new RegExp(slashMatch[1], safeFlags);
+            } catch {}
+          }
+          if (!matcher) {
+            matcher = new RegExp(filterStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+          }
         }
         entries = entries.filter((e: any) => {
           const serialized = (e.args || [])
