@@ -364,8 +364,19 @@ export async function createRun(options: any = {}): Promise<RunLocation> {
 
 function storageError(filePath: string, failures?: string[]): (error: any) => null {
   return (error) => {
-    if (error.code !== 'ENOENT' && failures && !failures.includes(filePath))
-      failures.push(filePath);
+    if (error?.code !== 'ENOENT' && failures) {
+      const prefix = `${filePath}: `;
+      if (!failures.some((entry) => entry === filePath || entry.startsWith(prefix))) {
+        const code = typeof error?.code === 'string' && error.code ? error.code : null;
+        const message =
+          typeof error?.message === 'string' && error.message ? error.message : 'Unknown error';
+        const reason =
+          code && !message.startsWith(`${code}:`) && !message.startsWith(`${code} `)
+            ? `${code}: ${message}`
+            : message;
+        failures.push(`${filePath}: ${reason}`);
+      }
+    }
     return null;
   };
 }

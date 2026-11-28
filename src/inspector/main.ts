@@ -120,7 +120,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     if (options.command === 'clean') {
       const result = await cleanRuns(options);
       if (options.format === 'text') {
-        let text = `${result.message}\nCleaned ${result.count} run directories.\n`;
+        let text = `${result.message}\n`;
         if (result.failures?.length) {
           text += `Failed to clean:\n${result.failures.map((f: string) => `  ${f}`).join('\n')}\n`;
         }

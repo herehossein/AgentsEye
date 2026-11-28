@@ -255,7 +255,10 @@ test('clean in text mode prints failed paths and exits with code 1', async () =>
       encoding: 'utf8',
     });
     assert.equal(textRes.status, 1, `Clean failures must exit with code 1, got ${textRes.status}`);
+    assert.match(textRes.stdout, /^Cleaned 0 run\(s\)\. Browser profiles were not removed\./);
+    assert.doesNotMatch(textRes.stdout, /run directories\./);
     assert.match(textRes.stdout, /Failed to clean:/i);
+    assert.match(textRes.stdout, /Failed to clean:\r?\n  .+:\s+\S+/);
     assert.ok(textRes.stdout.includes(runPath) || textRes.stdout.includes(runId));
 
     const jsonRes = spawnSync(process.execPath, [SCRIPT_PATH, 'clean', runId, '--format', 'json'], {
@@ -267,6 +270,7 @@ test('clean in text mode prints failed paths and exits with code 1', async () =>
     const parsed = JSON.parse(jsonRes.stdout);
     assert.equal(parsed.ok, false);
     assert.ok(Array.isArray(parsed.failures) && parsed.failures.length > 0);
+    assert.match(parsed.failures[0], /:\s+\S+/);
   } finally {
     if (locker) {
       locker.kill();
