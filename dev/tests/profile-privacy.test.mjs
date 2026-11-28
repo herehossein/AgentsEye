@@ -792,3 +792,53 @@ test('lost shared-browser cleanup reports the owned target instead of hiding fai
   assert.ok((await control.send('Browser.getVersion')).product);
   await control.send('Target.closeTarget', { targetId: orphan.targetId });
 });
+
+
+test('F-R1: --managed --temp under Git-managed home writes dataRoot()/.gitignore before profile creation without clearManagedSession creating .gitignore', { timeout: 45000 }, async (t) => {
+  const fixture = workspace(t);
+  fs.mkdirSync(path.join(fixture.home, '.git'), { recursive: true });
+
+  // Standalone --clear-session must not write dataRoot()/.gitignore.
+  const clearRes = fixture.cli(['--clear-session', '--quiet']);
+  assert.equal(clearRes.status, 0, clearRes.stderr);
+  assert.equal(fs.existsSync(path.join(fixture.dataDirectory, '.gitignore')), false);
+
+  let browser;
+  try {
+    browser = findBrowser(process.env.AGENTSEYE_BROWSER);
+  } catch {
+    t.skip('No installed Chromium browser');
+    return;
+  }
+
+  const server = http.createServer((_req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end('<!doctype html><title>Git-home managed temp</title><h1>OK</h1>');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => {
+    server.closeAllConnections();
+    server.close(resolve);
+  }));
+  const url = `http://127.0.0.1:${server.address().port}/`;
+
+  // Run against isolated temp git-home (no AGENTSEYE_DATA_DIR override) so OS-default dataRoot() is exercised.
+  const runRes = await fixture.inspect([
+    url,
+    '--browser',
+    browser,
+    '--no-sandbox',
+    '--managed',
+    '--temp',
+    '--quiet',
+    '--wait-ms',
+    '0',
+    '--no-network-idle',
+  ]);
+  assert.equal(runRes.status, 0, runRes.stderr);
+  if (process.platform !== 'darwin') {
+    assert.equal(fs.readFileSync(path.join(fixture.dataDirectory, '.gitignore'), 'utf8'), '*\n');
+  }
+  const tmpBase = path.join(fixture.root, '.agentsEye');
+  assert.equal(fs.readFileSync(path.join(tmpBase, '.gitignore'), 'utf8'), '*\n');
+});

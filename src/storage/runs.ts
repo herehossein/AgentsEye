@@ -51,7 +51,7 @@ async function assertOutsideGit(
   }
 }
 
-async function ensureRootGitignore(rootDir: string): Promise<void> {
+export async function ensureRootGitignore(rootDir: string): Promise<void> {
   await fsp.mkdir(rootDir, { recursive: true, mode: 0o700 });
   await fsp
     .writeFile(path.join(rootDir, '.gitignore'), '*\n', { flag: 'wx', mode: 0o600 })

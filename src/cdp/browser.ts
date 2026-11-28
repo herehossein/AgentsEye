@@ -17,7 +17,7 @@ import {
   validateResolvedTargetUrl,
 } from '../security/url-guard.js';
 import { loadWebSocketCtor, connectCdp, CdpClient } from './client.js';
-import { dataRoot, assertDataPath } from '../storage/runs.js';
+import { dataRoot, assertDataPath, ensureRootGitignore } from '../storage/runs.js';
 
 export function browserCandidates(): string[] {
   const candidates: string[] = [];
@@ -935,6 +935,7 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
   const { profileId, profileDirectory } = getManagedProfileInfo(options.browser);
   const base = dataRoot();
   await assertDataPath(base, profileDirectory);
+  await ensureRootGitignore(base);
   await fsp.mkdir(profileDirectory, { recursive: true, mode: 0o700 });
   const lockPath = path.join(base, 'profiles', profileId, 'inspection.lock');
   const lock = await acquireProfileLock(lockPath, {
