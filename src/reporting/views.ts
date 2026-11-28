@@ -185,27 +185,72 @@ function compactSelectorDom(
   opts: { stripStyles?: boolean; stripRect?: boolean } = {},
 ): any {
   if (!dom || typeof dom !== 'object') return dom;
-  let emitted = 0;
   let truncated = Boolean(dom.truncated);
-  const walk = (node: any, depth = 0): any => {
-    if (!node || typeof node !== 'object') return null;
-    if (node.type === 'text') {
-      if (emitted >= maxNodes) {
+  const walkWithBudget = (rootNode: any, rootBudget: number): { tree: any; count: number } => {
+    let emitted = 0;
+    const walk = (node: any, depth = 0): any => {
+      if (!node || typeof node !== 'object') return null;
+      if (node.type === 'text') {
+        if (emitted >= rootBudget) {
+          truncated = true;
+          return null;
+        }
+        emitted += 1;
+        return { type: 'text', text: shortText(node.text, 120) };
+      }
+      if (node.type === 'fragment') {
+        if (emitted >= rootBudget) {
+          truncated = true;
+          return null;
+        }
+        emitted += 1;
+        const out: Record<string, any> = { type: 'fragment' };
+        if (depth >= maxDepth) {
+          if (Array.isArray(node.children) && node.children.length > 0) {
+            truncated = true;
+          }
+          return out;
+        }
+        const rawChildren = Array.isArray(node.children) ? node.children : [];
+        const children = rawChildren.map((child: any) => walk(child, depth + 1)).filter(Boolean);
+        if (children.length) out.children = children;
+        return out;
+      }
+      if (
+        ['script', 'style', 'noscript'].includes(node.tag) ||
+        (node.tag === 'template' && !node.templateContent)
+      ) {
+        return null;
+      }
+      if (emitted >= rootBudget) {
         truncated = true;
         return null;
       }
       emitted += 1;
-      return { type: 'text', text: shortText(node.text, 120) };
-    }
-    if (node.type === 'fragment') {
-      if (emitted >= maxNodes) {
-        truncated = true;
-        return null;
-      }
-      emitted += 1;
-      const out: Record<string, any> = { type: 'fragment' };
+      const out: Record<string, any> = {
+        tag: node.tag ?? node.node ?? 'element',
+        ...(node.id ? { id: node.id } : {}),
+        ...(node.selector ? { selector: node.selector } : {}),
+        ...(node.rendered !== undefined ? { rendered: node.rendered } : {}),
+        ...(node.hiddenReason ? { hiddenReason: node.hiddenReason } : {}),
+        ...(node.hasBox !== undefined ? { hasBox: node.hasBox } : {}),
+        ...(node.inViewport !== undefined ? { inViewport: node.inViewport } : {}),
+        ...(node.interactive ? { interactive: true } : {}),
+        ...(node.positioning ? { positioning: node.positioning } : {}),
+        ...(node.role ? { role: node.role } : {}),
+        ...(node.ownText ? { ownText: shortText(node.ownText, 120) } : {}),
+        ...(!opts.stripRect && node.rect?.viewport
+          ? { rect: { viewport: node.rect.viewport } }
+          : {}),
+        ...(!opts.stripStyles && node.styles && depth <= 1 ? { styles: node.styles } : {}),
+      };
       if (depth >= maxDepth) {
-        if (Array.isArray(node.children) && node.children.length > 0) {
+        if (
+          (Array.isArray(node.children) && node.children.length > 0) ||
+          node.shadowRoot?.children?.length ||
+          node.templateContent?.children?.length ||
+          node.frameContent
+        ) {
           truncated = true;
         }
         return out;
@@ -213,88 +258,61 @@ function compactSelectorDom(
       const rawChildren = Array.isArray(node.children) ? node.children : [];
       const children = rawChildren.map((child: any) => walk(child, depth + 1)).filter(Boolean);
       if (children.length) out.children = children;
+      if (node.shadowRoot) {
+        const rawShadowChildren = Array.isArray(node.shadowRoot.children)
+          ? node.shadowRoot.children
+          : [];
+        const shadowChildren = rawShadowChildren
+          .map((child: any) => walk(child, depth + 1))
+          .filter(Boolean);
+        if (shadowChildren.length) {
+          out.shadowRoot = { mode: node.shadowRoot.mode || 'open', children: shadowChildren };
+        } else if (rawShadowChildren.length > 0) {
+          truncated = true;
+        }
+      }
+      if (node.templateContent) {
+        const rawTemplateChildren = Array.isArray(node.templateContent.children)
+          ? node.templateContent.children
+          : [];
+        const templateChildren = rawTemplateChildren
+          .map((child: any) => walk(child, depth + 1))
+          .filter(Boolean);
+        if (templateChildren.length) {
+          out.templateContent = { children: templateChildren };
+        } else if (rawTemplateChildren.length > 0) {
+          truncated = true;
+        }
+      }
+      if (node.frameContent) {
+        const frameContent = walk(node.frameContent, depth + 1);
+        if (frameContent) out.frameContent = frameContent;
+      }
       return out;
-    }
-    if (
-      ['script', 'style', 'noscript'].includes(node.tag) ||
-      (node.tag === 'template' && !node.templateContent)
-    ) {
-      return null;
-    }
-    if (emitted >= maxNodes) {
-      truncated = true;
-      return null;
-    }
-    emitted += 1;
-    const out: Record<string, any> = {
-      tag: node.tag ?? node.node ?? 'element',
-      ...(node.id ? { id: node.id } : {}),
-      ...(node.selector ? { selector: node.selector } : {}),
-      ...(node.rendered !== undefined ? { rendered: node.rendered } : {}),
-      ...(node.hiddenReason ? { hiddenReason: node.hiddenReason } : {}),
-      ...(node.hasBox !== undefined ? { hasBox: node.hasBox } : {}),
-      ...(node.inViewport !== undefined ? { inViewport: node.inViewport } : {}),
-      ...(node.interactive ? { interactive: true } : {}),
-      ...(node.positioning ? { positioning: node.positioning } : {}),
-      ...(node.role ? { role: node.role } : {}),
-      ...(node.ownText ? { ownText: shortText(node.ownText, 120) } : {}),
-      ...(!opts.stripRect && node.rect?.viewport ? { rect: { viewport: node.rect.viewport } } : {}),
-      ...(!opts.stripStyles && node.styles && depth <= 1 ? { styles: node.styles } : {}),
     };
-    if (depth >= maxDepth) {
-      if (
-        (Array.isArray(node.children) && node.children.length > 0) ||
-        node.shadowRoot?.children?.length ||
-        node.templateContent?.children?.length ||
-        node.frameContent
-      ) {
-        truncated = true;
-      }
-      return out;
-    }
-    const rawChildren = Array.isArray(node.children) ? node.children : [];
-    const children = rawChildren.map((child: any) => walk(child, depth + 1)).filter(Boolean);
-    if (children.length) out.children = children;
-    if (node.shadowRoot) {
-      const rawShadowChildren = Array.isArray(node.shadowRoot.children)
-        ? node.shadowRoot.children
-        : [];
-      const shadowChildren = rawShadowChildren
-        .map((child: any) => walk(child, depth + 1))
-        .filter(Boolean);
-      if (shadowChildren.length) {
-        out.shadowRoot = { mode: node.shadowRoot.mode || 'open', children: shadowChildren };
-      } else if (rawShadowChildren.length > 0) {
-        truncated = true;
-      }
-    }
-    if (node.templateContent) {
-      const rawTemplateChildren = Array.isArray(node.templateContent.children)
-        ? node.templateContent.children
-        : [];
-      const templateChildren = rawTemplateChildren
-        .map((child: any) => walk(child, depth + 1))
-        .filter(Boolean);
-      if (templateChildren.length) {
-        out.templateContent = { children: templateChildren };
-      } else if (rawTemplateChildren.length > 0) {
-        truncated = true;
-      }
-    }
-    if (node.frameContent) {
-      const frameContent = walk(node.frameContent, depth + 1);
-      if (frameContent) out.frameContent = frameContent;
-    }
-    return out;
+    return { tree: walk(rootNode, 0), count: emitted };
   };
   const rawTree = dom.tree ?? dom.trees;
   let compactTree: any = null;
   if (dom.selectorMatched === false && !rawTree) {
     compactTree = dom.allMatches ? [] : null;
   } else if (Array.isArray(rawTree)) {
-    compactTree = rawTree.map((root) => walk(root, 0)).filter(Boolean);
+    let remaining = maxNodes;
+    const compactRoots: any[] = [];
+    for (let i = 0; i < rawTree.length; i += 1) {
+      if (remaining <= 0) {
+        truncated = true;
+        break;
+      }
+      const rootsLeft = rawTree.length - i;
+      const budget = Math.max(1, Math.floor(remaining / rootsLeft));
+      const { tree, count } = walkWithBudget(rawTree[i], budget);
+      if (tree) compactRoots.push(tree);
+      remaining -= count;
+    }
+    compactTree = compactRoots;
   } else if (rawTree && typeof rawTree === 'object') {
-    compactTree = walk(rawTree, 0);
+    compactTree = walkWithBudget(rawTree, maxNodes).tree;
   } else {
     compactTree = dom.allMatches ? [] : null;
   }
@@ -481,7 +499,6 @@ export function minimalSummary(report: any): any {
     },
     landmarks,
     headings,
-    headingsOutline: headings ? headings.outline : undefined,
     warnings: initialWarnings,
     ...(allWarnings.length > initialWarnings.length ? { warningsCount: allWarnings.length } : {}),
     truncated: (() => {
@@ -501,7 +518,7 @@ export function minimalSummary(report: any): any {
     if (varEntries.length > 25) {
       summary.cssVars = {
         count: report.cssVars.count || varEntries.length,
-        vars: Object.fromEntries(varEntries.slice(0, 15)),
+        vars: {},
         truncated: true,
       };
     } else {
@@ -577,6 +594,11 @@ export function minimalSummary(report: any): any {
   // Budget the default view, never the persisted report. Diagnostics retain counts
   // and samples even when a particularly noisy page exceeds the normal budget.
   const byteSize = () => Buffer.byteLength(safeJsonStringify(summary));
+  if (byteSize() > 5800 && summary.cssVars?.vars && Object.keys(summary.cssVars.vars).length > 0) {
+    summary.cssVars.vars = {};
+    summary.cssVars.truncated = true;
+    summary.truncated = { ...(summary.truncated ?? {}), cssVars: true };
+  }
   if (byteSize() > 5800) {
     if (summary.interactive?.items && summary.interactive.items.length > 4) {
       summary.interactive.items = summary.interactive.items.slice(0, 4);
@@ -608,13 +630,11 @@ export function minimalSummary(report: any): any {
       if (summary.headings.items && summary.headings.items.length > 5) {
         summary.headings.items = summary.headings.items.slice(0, 5);
         summary.headings.outline = summary.headings.outline.slice(0, 5);
-        if (summary.headingsOutline) summary.headingsOutline = summary.headings.outline;
         summary.truncated = { ...(summary.truncated ?? {}), headings: true };
       }
     }
     if (summary.cssVars?.vars) {
-      const entries = Object.entries(summary.cssVars.vars).slice(0, 5);
-      summary.cssVars.vars = Object.fromEntries(entries);
+      summary.cssVars.vars = {};
       summary.cssVars.truncated = true;
       summary.truncated = { ...(summary.truncated ?? {}), cssVars: true };
     }
@@ -625,18 +645,10 @@ export function minimalSummary(report: any): any {
       summary.truncated = { ...(summary.truncated ?? {}), warnings: true };
     }
     if (report.dom?.selector) {
-      summary.dom = compactSelectorDom(report.dom, 10, 3);
+      summary.dom = compactSelectorDom(report.dom, 18, 4);
       summary.truncated = { ...(summary.truncated ?? {}), dom: true };
     }
     summary.details ??= 'Additional telemetry is in run.report; use show or --focus';
-  }
-  if (byteSize() >= 5950 && 'headingsOutline' in summary) {
-    delete summary.headingsOutline;
-  }
-  if (byteSize() >= 5950 && summary.cssVars?.vars) {
-    summary.cssVars.vars = {};
-    summary.cssVars.truncated = true;
-    summary.truncated = { ...(summary.truncated ?? {}), cssVars: true };
   }
   if (
     byteSize() >= 5950 &&
@@ -648,11 +660,6 @@ export function minimalSummary(report: any): any {
       severity: f?.severity,
       field: shortText(f?.field, 80),
     }));
-  }
-  if (byteSize() >= 5950 && summary.interactive?.items) {
-    summary.interactive.items = [];
-    summary.interactive.showing = 0;
-    summary.truncated = { ...(summary.truncated ?? {}), interactive: true };
   }
   if (byteSize() >= 5950 && summary.headings) {
     summary.headings.items = [];
@@ -672,7 +679,15 @@ export function minimalSummary(report: any): any {
     delete summary.interactions.skipReasons;
   }
   if (byteSize() >= 5950 && report.dom?.selector) {
-    summary.dom = compactSelectorDom(report.dom, 3, 2, { stripRect: true });
+    summary.dom = compactSelectorDom(report.dom, 18, 4, { stripStyles: true, stripRect: true });
+  }
+  if (byteSize() >= 5950 && report.dom?.selector) {
+    summary.dom = compactSelectorDom(report.dom, 10, 3, { stripStyles: true, stripRect: true });
+  }
+  if (byteSize() >= 5950 && summary.interactive?.items) {
+    summary.interactive.items = [];
+    summary.interactive.showing = 0;
+    summary.truncated = { ...(summary.truncated ?? {}), interactive: true };
   }
   if (byteSize() >= 5950 && report.dom?.selector) {
     summary.dom = compactSelectorDom(report.dom, 3, 2, { stripStyles: true, stripRect: true });

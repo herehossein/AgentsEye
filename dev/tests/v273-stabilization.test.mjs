@@ -566,3 +566,92 @@ test('Task 4: truncateOutput includes --no-max-output in the truncation footer',
     `Truncation footer must mention --no-max-output, got: ${truncated}`,
   );
 });
+
+test('C7: massive cssVars (>25) does not starve interactive, headings, or 17-node selector DOM', () => {
+  const dlChildren = Array.from({ length: 4 }, (_, i) => ({
+    tag: 'div',
+    selector: `div.row-${i}`,
+    rendered: true,
+    styles: { display: 'flex', padding: '12px', borderBottom: '1px solid #eee', gap: '8px' },
+    children: [
+      { tag: 'dt', selector: `dt.k-${i}`, ownText: `Term ${i}` },
+      { tag: 'dd', selector: `dd.v-${i}`, ownText: `Value ${i}` },
+    ],
+  }));
+
+  const report = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    target: { requestedUrl: 'https://example.com', finalUrl: 'https://example.com', httpStatus: 200 },
+    dom: {
+      selector: 'section.order-2 dl',
+      selectorMatched: true,
+      matchCount: 1,
+      allMatches: false,
+      stats: { elementNodes: 13 },
+      tree: {
+        tag: 'dl',
+        selector: 'section.order-2 dl',
+        rendered: true,
+        styles: { display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '16px', margin: '0px' },
+        children: dlChildren,
+      },
+    },
+    cssVars: {
+      count: 185,
+      vars: Object.fromEntries(
+        Array.from({ length: 185 }, (_, i) => [`--color-slate-${i}`, `oklch(0.${i % 9} 0.02 250)`]),
+      ),
+    },
+    headings: {
+      count: 6,
+      items: Array.from({ length: 6 }, (_, i) => ({ level: 2, text: `Heading ${i + 1}` })),
+    },
+    interactive: {
+      items: Array.from({ length: 6 }, (_, i) => ({
+        ref: `@e${i + 1}`,
+        tag: 'button',
+        role: 'button',
+        name: `Action ${i + 1}`,
+        rendered: true,
+      })),
+    },
+  };
+
+  const summary = minimalSummary(report);
+  assert.ok(Buffer.byteLength(JSON.stringify(summary)) < 6000);
+  assert.equal(summary.headingsOutline, undefined, 'Must not emit 3rd headingsOutline duplicate');
+  assert.deepEqual(summary.cssVars, { count: 185, vars: {}, truncated: true });
+  assert.ok(summary.interactive.items.length > 0, 'interactive.items must not be emptied');
+  assert.ok(summary.headings.items.length > 0, 'headings.items must not be emptied');
+  assert.equal(summary.dom.tree.children.length, 4, 'All 4 dl rows must survive');
+  assert.equal(summary.dom.tree.children[0].children[1].ownText, 'Value 0');
+});
+
+test('C7: --all-matches splits compactSelectorDom node budget across multiple roots', () => {
+  const makeRoot = (idx) => ({
+    tag: 'section',
+    id: `root-${idx}`,
+    children: Array.from({ length: 35 }, (_, c) => ({
+      tag: 'a',
+      ownText: `Link ${idx}-${c}`,
+    })),
+  });
+  const summary = minimalSummary({
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    target: { requestedUrl: 'https://example.com', finalUrl: 'https://example.com', httpStatus: 200 },
+    dom: {
+      selector: 'section',
+      selectorMatched: true,
+      matchCount: 2,
+      allMatches: true,
+      stats: { elementNodes: 72 },
+      tree: [makeRoot(1), makeRoot(2)],
+    },
+  });
+
+  assert.equal(summary.dom.tree.length, 2, 'Both matching roots must be present');
+  assert.ok(summary.dom.tree[0].children.length > 0, 'Root 1 must retain children');
+  assert.ok(summary.dom.tree[1].children.length > 0, 'Root 2 must not be starved to 0 children');
+});
