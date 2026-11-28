@@ -892,3 +892,35 @@ test('Polish 2: diff --summary-only emits compact summary object and omits added
   assert.equal(textDiff.status, 0, textDiff.stderr);
   assert.match(textDiff.stdout, /Summary:/, 'Text output must retain Summary line');
 });
+
+test('C13: CLI emits USAGE_ERROR and guard-specific JSON error codes on exit 2 instead of generic ERROR', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-c13-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const env = { ...process.env, AGENTSEYE_DATA_DIR: path.join(tmp, 'data') };
+
+  const ssrf = spawnSync(process.execPath, [bundle, 'http://169.254.169.254/latest/meta-data/'], {
+    cwd: tmp,
+    env,
+    encoding: 'utf8',
+  });
+  assert.equal(ssrf.status, 2);
+  assert.equal(JSON.parse(ssrf.stdout).error.code, 'SSRF_BLOCKED');
+
+  const missingRun = spawnSync(process.execPath, [bundle, 'show', 'nonexistent-run-id-c13'], {
+    cwd: tmp,
+    env,
+    encoding: 'utf8',
+  });
+  assert.equal(missingRun.status, 2);
+  assert.equal(JSON.parse(missingRun.stdout).error.code, 'USAGE_ERROR');
+
+  const gitRepo = path.join(tmp, 'repo');
+  fs.mkdirSync(path.join(gitRepo, '.git'), { recursive: true });
+  const inGit = spawnSync(process.execPath, [bundle, 'https://example.com'], {
+    cwd: tmp,
+    env: { ...process.env, AGENTSEYE_DATA_DIR: path.join(gitRepo, 'data') },
+    encoding: 'utf8',
+  });
+  assert.equal(inGit.status, 2);
+  assert.equal(JSON.parse(inGit.stdout).error.code, 'STORAGE_IN_GIT');
+});

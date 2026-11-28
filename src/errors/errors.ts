@@ -1,10 +1,12 @@
 /** Usage or input-validation error (exit code 2). */
 export class UsageError extends Error {
+  code: string;
   exitCode: number;
 
-  constructor(message: string) {
+  constructor(message: string, code: string = 'USAGE_ERROR') {
     super(message);
     this.name = 'UsageError';
+    this.code = code;
     this.exitCode = 2;
   }
 }

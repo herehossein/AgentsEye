@@ -38,6 +38,7 @@ export function resolveSafePath(
       throw new UsageError(
         `${label} must resolve inside the current working directory (${cwd}). ` +
           'Pass --allow-outside-cwd to override.',
+        'PATH_GUARD',
       );
     }
     const boundary = inTemp ? tempRuns : cwd;
@@ -51,6 +52,7 @@ export function resolveSafePath(
           if (!isWithin(realCwd, realParent) && !isWithin(realTemp, realParent)) {
             throw new UsageError(
               `${label} resolves outside working directory via symbolic link: ${absolute}`,
+              'PATH_GUARD',
             );
           }
         } catch (e) {
@@ -79,6 +81,7 @@ export function resolveArtifactPath(value: unknown, directory: string): string {
   ) {
     throw new UsageError(
       'Internal screenshots must stay directly inside their allocated run directory',
+      'PATH_GUARD',
     );
   }
   return absolute;

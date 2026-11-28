@@ -587,3 +587,22 @@ test('C12: --cdp and loopbackOnly reject unspecified 0.0.0.0 and IPv4-mapped ::f
   // Default target URL validation still allows 0.0.0.0 as a local/private target.
   await assert.doesNotReject(() => validateResolvedHostname('0.0.0.0'));
 });
+
+test('C13: UsageError carries USAGE_ERROR by default and guard-specific codes on security boundaries', async () => {
+  assert.throws(
+    () => validateTargetUrl('http://169.254.169.254/'),
+    { name: 'UsageError', code: 'SSRF_BLOCKED', exitCode: 2 },
+  );
+  assert.throws(
+    () => validateCdpEndpoint('http://remote.host:9222'),
+    { name: 'UsageError', code: 'SSRF_BLOCKED', exitCode: 2 },
+  );
+  assert.throws(
+    () => resolveSafePath('../escape-test.json'),
+    { name: 'UsageError', code: 'PATH_GUARD', exitCode: 2 },
+  );
+  assert.throws(
+    () => validateRunId('../bad-id'),
+    { name: 'UsageError', code: 'USAGE_ERROR', exitCode: 2 },
+  );
+});

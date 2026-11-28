@@ -41,6 +41,7 @@ async function assertOutsideGit(
     if (await fsp.lstat(gitPath).catch(() => null)) {
       throw new UsageError(
         `New agentsEye data must be outside Git repositories (found ${gitPath})${suggestEnv ? '; set AGENTSEYE_DATA_DIR' : ''}`,
+        'STORAGE_IN_GIT',
       );
     }
     if (boundary && path.relative(boundary, current) === '') return;
@@ -88,6 +89,7 @@ export async function assertDataPath(base: string, directory: string): Promise<v
   if (baseStat?.isSymbolicLink()) {
     throw new UsageError(
       'agentsEye data roots must not redirect through symbolic links or junctions',
+      'STORAGE_SYMLINK',
     );
   }
   const realBase = await physicalPath(base);
@@ -96,6 +98,7 @@ export async function assertDataPath(base: string, directory: string): Promise<v
   if (!isWithin(base, directory) || path.relative(expected, realDirectory) !== '') {
     throw new UsageError(
       'agentsEye data folders must not redirect through symbolic links or junctions',
+      'STORAGE_SYMLINK',
     );
   }
   await assertOutsideGit(realDirectory, { stopAt: stopAt ? realBase : undefined, suggestEnv });

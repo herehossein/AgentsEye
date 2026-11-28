@@ -129,7 +129,7 @@ export function validateTargetUrl(raw: unknown): URL {
     throw new UsageError('URLs containing credentials are not allowed');
   }
   if (isMetadataHost(url.hostname)) {
-    throw new UsageError('Cloud metadata endpoints are blocked');
+    throw new UsageError('Cloud metadata endpoints are blocked', 'SSRF_BLOCKED');
   }
   if (url.port && Number(url.port) > 65_535) {
     throw new UsageError('Invalid URL port');
@@ -162,9 +162,11 @@ export async function validateResolvedHostname(
 ): Promise<void> {
   signal?.throwIfAborted();
   const host = normalizeHost(hostname);
-  if (isMetadataHost(host)) throw new UsageError('Cloud metadata endpoints are blocked');
+  if (isMetadataHost(host)) {
+    throw new UsageError('Cloud metadata endpoints are blocked', 'SSRF_BLOCKED');
+  }
   if (!allowPrivate && isPrivateHost(host)) {
-    throw new UsageError('Private network addresses are blocked');
+    throw new UsageError('Private network addresses are blocked', 'SSRF_BLOCKED');
   }
   let addresses: DnsLookupEntry[];
   if (net.isIP(host)) {
@@ -212,13 +214,13 @@ export async function validateResolvedHostname(
     throw new InspectorError('DNS validation returned no valid addresses', 'DNS_LOOKUP_FAILED');
   }
   if (addresses.some((entry) => isMetadataHost(entry.address))) {
-    throw new UsageError('Cloud metadata endpoints are blocked by DNS validation');
+    throw new UsageError('Cloud metadata endpoints are blocked by DNS validation', 'SSRF_BLOCKED');
   }
   if (!allowPrivate && addresses.some((entry) => isPrivateHost(entry.address))) {
-    throw new UsageError('Private network addresses are blocked by DNS validation');
+    throw new UsageError('Private network addresses are blocked by DNS validation', 'SSRF_BLOCKED');
   }
   if (loopbackOnly && addresses.some((entry) => !isLoopbackHost(entry.address))) {
-    throw new UsageError('--cdp must resolve only to loopback addresses');
+    throw new UsageError('--cdp must resolve only to loopback addresses', 'SSRF_BLOCKED');
   }
 }
 
@@ -247,10 +249,11 @@ export function validateCdpEndpoint(raw: unknown, allowRemote?: boolean): URL {
   if (!allowRemote && !isLoopbackHost(parsed.hostname)) {
     throw new UsageError(
       '--cdp is restricted to loopback endpoints. Pass --allow-remote-cdp to override (unsafe).',
+      'SSRF_BLOCKED',
     );
   }
   if (isMetadataHost(parsed.hostname)) {
-    throw new UsageError('Cloud metadata endpoints are blocked');
+    throw new UsageError('Cloud metadata endpoints are blocked', 'SSRF_BLOCKED');
   }
   return parsed;
 }
