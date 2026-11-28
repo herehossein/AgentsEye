@@ -509,7 +509,13 @@ export function minimalSummary(report: any): any {
       return Object.keys(trunc).length > 0 ? trunc : undefined;
     })(),
   };
-  if (report.dom?.selector) summary.dom = compactSelectorDom(report.dom, 30, 4);
+  const applyDom = (nextDom: any) => {
+    summary.dom = nextDom;
+    if (nextDom?.truncated) {
+      summary.truncated = { ...(summary.truncated ?? {}), dom: true };
+    }
+  };
+  if (report.dom?.selector) applyDom(compactSelectorDom(report.dom, 30, 4));
   if (
     report.cssVars &&
     (report.cssVars.count > 0 || Object.keys(report.cssVars.vars || {}).length > 0)
@@ -645,8 +651,7 @@ export function minimalSummary(report: any): any {
       summary.truncated = { ...(summary.truncated ?? {}), warnings: true };
     }
     if (report.dom?.selector) {
-      summary.dom = compactSelectorDom(report.dom, 18, 4);
-      summary.truncated = { ...(summary.truncated ?? {}), dom: true };
+      applyDom(compactSelectorDom(report.dom, 18, 4));
     }
     summary.details ??= 'Additional telemetry is in run.report; use show or --focus';
   }
@@ -679,10 +684,10 @@ export function minimalSummary(report: any): any {
     delete summary.interactions.skipReasons;
   }
   if (byteSize() >= 5950 && report.dom?.selector) {
-    summary.dom = compactSelectorDom(report.dom, 18, 4, { stripStyles: true, stripRect: true });
+    applyDom(compactSelectorDom(report.dom, 18, 4, { stripStyles: true, stripRect: true }));
   }
   if (byteSize() >= 5950 && report.dom?.selector) {
-    summary.dom = compactSelectorDom(report.dom, 10, 3, { stripStyles: true, stripRect: true });
+    applyDom(compactSelectorDom(report.dom, 10, 3, { stripStyles: true, stripRect: true }));
   }
   if (byteSize() >= 5950 && summary.interactive?.items) {
     summary.interactive.items = [];
@@ -690,7 +695,7 @@ export function minimalSummary(report: any): any {
     summary.truncated = { ...(summary.truncated ?? {}), interactive: true };
   }
   if (byteSize() >= 5950 && report.dom?.selector) {
-    summary.dom = compactSelectorDom(report.dom, 3, 2, { stripStyles: true, stripRect: true });
+    applyDom(compactSelectorDom(report.dom, 3, 2, { stripStyles: true, stripRect: true }));
   }
   if (byteSize() >= 5950) {
     if (summary.security?.findings) {
@@ -729,14 +734,17 @@ export function minimalSummary(report: any): any {
     };
   }
   if (byteSize() >= 5950 && summary.dom) {
-    summary.dom = {
+    const hadTree = Array.isArray(summary.dom.tree)
+      ? summary.dom.tree.length > 0
+      : Boolean(summary.dom.tree);
+    applyDom({
       selector: summary.dom.selector ?? null,
       selectorMatched: Boolean(summary.dom.selectorMatched),
       matchCount: summary.dom.matchCount ?? 0,
       allMatches: Boolean(summary.dom.allMatches),
       tree: null,
-      truncated: true,
-    };
+      truncated: Boolean(summary.dom.truncated || hadTree),
+    });
   }
   if (byteSize() >= 5950) {
     summary.issues = summary.issues.slice(0, 1).map((issue: any) => ({

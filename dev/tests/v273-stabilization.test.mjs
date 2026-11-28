@@ -655,3 +655,128 @@ test('C7: --all-matches splits compactSelectorDom node budget across multiple ro
   assert.ok(summary.dom.tree[0].children.length > 0, 'Root 1 must retain children');
   assert.ok(summary.dom.tree[1].children.length > 0, 'Root 2 must not be starved to 0 children');
 });
+
+
+test('F-R4: minimalSummary syncs summary.truncated.dom with actual DOM compaction across all tiers', () => {
+  // 1. Over-budget summary (>= 5950) with tiny selector DOM fitting in (18, 4) -> must NOT set truncated.dom
+  const noTruncReport = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    target: { requestedUrl: 'https://example.com', finalUrl: 'https://example.com', httpStatus: 200 },
+    meta: { truncation: { dom: false } },
+    dom: {
+      selector: 'button#cta',
+      selectorMatched: true,
+      matchCount: 1,
+      allMatches: false,
+      stats: { elementNodes: 1 },
+      truncated: false,
+      tree: { tag: 'button', id: 'cta', ownText: 'Save' },
+    },
+    warnings: Array.from({ length: 12 }, (_, i) => `Operational warning ${i}: ${'w'.repeat(180)}`),
+    issues: Array.from({ length: 10 }, (_, i) => ({
+      code: `issue-${i}`,
+      severity: 'warn',
+      message: `Issue description ${i}: ${'x'.repeat(240)}`,
+    })),
+    interactive: {
+      items: Array.from({ length: 15 }, (_, i) => ({
+        ref: `@e${i + 1}`,
+        tag: 'button',
+        role: 'button',
+        name: `Interactive control label ${i} ${'n'.repeat(40)}`,
+        rendered: true,
+      })),
+    },
+  };
+  const noTruncSummary = minimalSummary(noTruncReport);
+  assert.equal(noTruncSummary.dom.truncated, false);
+  assert.notEqual(noTruncSummary.truncated?.dom, true);
+
+  // 2. Under-budget summary (< 5950) where compactSelectorDom(30, 4) truncates -> must set truncated.dom = true
+  const underBudgetTruncReport = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    target: { requestedUrl: 'https://example.com', finalUrl: 'https://example.com', httpStatus: 200 },
+    dom: {
+      selector: 'ul.list',
+      selectorMatched: true,
+      matchCount: 1,
+      allMatches: false,
+      stats: { elementNodes: 40 },
+      truncated: false,
+      tree: {
+        tag: 'ul',
+        children: Array.from({ length: 35 }, (_, i) => ({ tag: 'li', ownText: `Item ${i}` })),
+      },
+    },
+  };
+  const underBudgetSummary = minimalSummary(underBudgetTruncReport);
+  assert.equal(underBudgetSummary.dom.truncated, true);
+  assert.equal(underBudgetSummary.truncated?.dom, true);
+
+  // 3. Over-budget where (18, 4) does not truncate (14 nodes), then (10, 3) truncates -> must set truncated.dom = true
+  const laterTierReport = {
+    ok: true,
+    schemaVersion: SCHEMA_VERSION,
+    target: { requestedUrl: 'https://example.com', finalUrl: 'https://example.com', httpStatus: 200 },
+    dom: {
+      selector: 'div.panel',
+      selectorMatched: true,
+      matchCount: 1,
+      allMatches: false,
+      stats: { elementNodes: 14 },
+      truncated: false,
+      tree: {
+        tag: 'div',
+        children: Array.from({ length: 13 }, (_, i) => ({
+          tag: 'div',
+          id: `row-identifier-with-long-suffix-${i}-${'id'.repeat(30)}`,
+          selector: `div.panel-row-selector-${i}.${'cls-'.repeat(40)}item`,
+          ownText: `Row ${i} ${'a'.repeat(110)}`,
+        })),
+      },
+    },
+    issues: Array.from({ length: 8 }, (_, i) => ({
+      code: `c-${i}`,
+      severity: 'warn',
+      message: `M ${i} ${'z'.repeat(180)}`,
+    })),
+    interactive: {
+      items: Array.from({ length: 20 }, (_, i) => ({
+        ref: `@e${i + 1}`,
+        tag: 'a',
+        role: 'link',
+        name: `Navigation item ${i} ${'k'.repeat(40)}`,
+        href: `https://example.com/item/${i}/${'p'.repeat(50)}`,
+        rendered: true,
+      })),
+    },
+    headings: {
+      count: 15,
+      items: Array.from({ length: 15 }, (_, i) => ({ level: 2, text: `Heading ${i} ${'h'.repeat(100)}` })),
+    },
+    warnings: Array.from({ length: 10 }, (_, i) => `Warning ${i} ${'w'.repeat(200)}`),
+  };
+  const laterTierSummary = minimalSummary(laterTierReport);
+  assert.equal(laterTierSummary.dom.truncated, true);
+  assert.equal(laterTierSummary.truncated?.dom, true);
+
+  // 4. Unmatched selector with tree: null under >= 5950 must NOT be marked truncated
+  const unmatchedReport = {
+    ...noTruncReport,
+    dom: {
+      selector: '#does-not-exist',
+      selectorMatched: false,
+      matchCount: 0,
+      allMatches: false,
+      stats: { elementNodes: 5 },
+      truncated: false,
+      tree: null,
+    },
+  };
+  const unmatchedSummary = minimalSummary(unmatchedReport);
+  assert.equal(unmatchedSummary.dom.tree, null);
+  assert.equal(unmatchedSummary.dom.truncated, false);
+  assert.notEqual(unmatchedSummary.truncated?.dom, true);
+});
