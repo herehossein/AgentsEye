@@ -268,15 +268,17 @@ export async function takeScreenshot(
 ): Promise<any[]> {
   options.signal?.throwIfAborted();
   if (!options.screenshot) return [];
+  const baseTimeoutMs =
+    typeof options.timeoutMs === 'number' && options.timeoutMs > 0 ? options.timeoutMs : 30_000;
   // Flush two animation frames so layout and compositor surfaces settle after resize/emulation.
   await evaluate(
     cdp,
     'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
     options,
-    { timeoutMs: 2_000 },
+    { timeoutMs: 2_000, awaitPromise: true },
   ).catch(() => {});
 
-  const format = options.screenshotFormat;
+  const format = options.screenshotFormat || 'png';
   const quality =
     format === 'png' ? undefined : Math.max(0, Math.min(100, options.screenshotQuality));
   const params: any = {
@@ -291,7 +293,7 @@ export async function takeScreenshot(
       const metrics = await cdp.send(
         'Page.getLayoutMetrics',
         {},
-        { timeoutMs: options.timeoutMs, signal: options.signal },
+        { timeoutMs: baseTimeoutMs, signal: options.signal },
       );
       const content = metrics.cssContentSize || metrics.contentSize;
       if (content) {
@@ -306,6 +308,7 @@ export async function takeScreenshot(
         params.clip = { x: 0, y: 0, width, height, scale: 1 };
       }
     } catch (error: any) {
+      if (options.signal?.aborted) throw error;
       warnings.push(`Full-page metrics unavailable: ${error.message}`);
     }
   }
@@ -316,20 +319,24 @@ export async function takeScreenshot(
     options.signal?.throwIfAborted();
     try {
       result = await cdp.send('Page.captureScreenshot', params, {
-        timeoutMs: Math.max(options.timeoutMs, 30_000),
+        timeoutMs: attempt === 0 ? baseTimeoutMs : Math.max(baseTimeoutMs, 30_000),
         signal: options.signal,
       });
       if (result?.data) break;
       lastCaptureError = new Error('Screenshot returned no data');
     } catch (error: any) {
+      if (options.signal?.aborted) throw error;
       lastCaptureError = error;
     }
     if (attempt === 0) {
+      warnings.push(
+        `Screenshot capture attempt 1 failed (${lastCaptureError?.message || 'no data returned'}); retrying.`,
+      );
       await evaluate(
         cdp,
         'new Promise((resolve) => setTimeout(() => requestAnimationFrame(() => resolve()), 100))',
         options,
-        { timeoutMs: 2_000 },
+        { timeoutMs: 2_000, awaitPromise: true },
       ).catch(() => {});
     }
   }

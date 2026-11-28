@@ -82,7 +82,11 @@ import {
   waitForNetworkIdle,
 } from './cdp/capture.js';
 
-import { collectPerformance, installPerformanceObservers } from './cdp/collectors.js';
+import {
+  collectPerformance,
+  installPerformanceObservers,
+  takeScreenshot,
+} from './cdp/collectors.js';
 
 import { inPageProbe, makeProbeConfig } from './probes/dom-probe.js';
 
@@ -149,6 +153,7 @@ export {
   DOM_CLEANUP_SCRIPT,
   installPerformanceObservers,
   collectPerformance,
+  takeScreenshot,
   interactionSafety,
   inPageInteractionProbe,
   diffInteractionSnapshots,

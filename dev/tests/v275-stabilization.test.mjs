@@ -17,6 +17,7 @@ import {
   detectAuthStatus,
   focusReport,
   collectPerformance,
+  takeScreenshot,
   TOOL_VERSION,
 } from '../../dist/agentsEye.mjs';
 
@@ -759,6 +760,57 @@ test('C1: collectPerformance forwards options.timeoutMs and options.signal to ev
     assert.equal(call.timeoutMs, 75_000);
     assert.equal(call.signal, controller.signal);
   }
+});
+
+test('C15: takeScreenshot awaits rAF flushes, respects attempt-1 timeout, and warns on retry recovery', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-c15-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const screenshotPath = path.join(dir, 'shot.png');
+  const pngBase64 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 1]).toString('base64');
+
+  const evalCalls = [];
+  const captureTimeouts = [];
+  let captureCount = 0;
+  const fakeCdp = {
+    send: async (method, params, opts) => {
+      if (method === 'Runtime.evaluate') {
+        evalCalls.push({ expression: params?.expression, awaitPromise: params?.awaitPromise });
+        return { result: { value: true } };
+      }
+      if (method === 'Page.captureScreenshot') {
+        captureCount += 1;
+        captureTimeouts.push(opts?.timeoutMs);
+        if (captureCount === 1) {
+          throw new Error('CDP command timed out after 8000ms: Page.captureScreenshot');
+        }
+        return { data: pngBase64 };
+      }
+      return {};
+    },
+  };
+
+  const warnings = [];
+  const artifacts = await takeScreenshot(
+    fakeCdp,
+    {
+      screenshot: screenshotPath,
+      screenshotFormat: 'png',
+      allowOutsideCwd: true,
+      timeoutMs: 8_000,
+    },
+    warnings,
+  );
+
+  assert.equal(artifacts.length, 1);
+  assert.equal(fs.existsSync(screenshotPath), true);
+  assert.equal(evalCalls.length, 2);
+  assert.equal(evalCalls[0].awaitPromise, true);
+  assert.equal(evalCalls[1].awaitPromise, true);
+  assert.deepEqual(captureTimeouts, [8_000, 30_000]);
+  assert.ok(
+    warnings.some((w) => w.includes('Screenshot capture attempt 1 failed') && w.includes('retrying')),
+    `Expected attempt-1 retry warning, got: ${JSON.stringify(warnings)}`,
+  );
 });
 
 test('Polish 2: diff --summary-only emits compact summary object and omits added/removed/layout/styles', (t) => {

@@ -621,7 +621,8 @@ async function launchProfile(
       timeoutMs: startTimeout,
       commandTimeoutMs: options.timeoutMs,
       sharedProfile: persistent,
-      background: !options.login,
+      // Activate freshly launched headless tabs so compositor surface captures don't throttle behind about:blank.
+      background: Boolean(options.headed && !options.login),
       signal: options.signal,
     });
     if (persistent && options.headed) {
