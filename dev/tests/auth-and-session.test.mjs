@@ -12,6 +12,7 @@ import {
   clearManagedSession,
   getManagedProfileInfo,
   attachToCdp,
+  inspectPage,
   minimalSummary,
   focusReport,
   selectSections,
@@ -1196,5 +1197,99 @@ test('focusReport, selectSections, and formatText preserve report.auth', () => {
   assert.match(
     focusText,
     /Auth:\s+AUTH_REQUIRED\s+-\s+Redirected to authentication page: https:\/\/example\.com\/login/,
+  );
+});
+
+test('C10: --login cookie polling queries full URLs so subpath-scoped cookies are detected', async () => {
+  const listeners = new Map();
+  const cookieQueries = [];
+  let cookiePolls = 0;
+
+  const fakeCdp = {
+    on: (event, handler) => {
+      const set = listeners.get(event) ?? new Set();
+      set.add(handler);
+      listeners.set(event, set);
+      return () => set.delete(handler);
+    },
+    send: async (method, params) => {
+      if (method === 'Page.navigate' || method === 'Page.reload') {
+        queueMicrotask(() => {
+          for (const fn of listeners.get('Page.loadEventFired') ?? []) fn({});
+        });
+        return { frameId: 'main-frame' };
+      }
+      if (method === 'Page.getFrameTree') {
+        return { frameTree: { frame: { id: 'main-frame', url: 'http://127.0.0.1/app/dashboard' } } };
+      }
+      if (method === 'Runtime.evaluate') {
+        const expr = String(params?.expression || '');
+        if (expr === 'location.href') return { result: { value: 'http://127.0.0.1/app/login' } };
+        if (expr.includes('sessionStorage')) return { result: { value: [] } };
+        if (expr.includes('input[type="password"]')) return { result: { value: false } };
+        return {
+          result: {
+            value: {
+              page: { url: 'http://127.0.0.1/app/dashboard', title: 'App', metrics: {} },
+              dom: { stats: { nodes: 1, elementNodes: 1 }, tree: { tag: 'body' } },
+              interactive: { items: [] },
+              forms: { items: [] },
+              issues: [],
+              warnings: [],
+              headings: { items: [] },
+              landmarks: {},
+            },
+          },
+        };
+      }
+      if (method === 'Network.getCookies') {
+        const urls = params?.urls ?? [];
+        cookieQueries.push(urls);
+        const hasSubpathUrl = urls.some((u) => {
+          try {
+            return new URL(u).pathname.startsWith('/app');
+          } catch {
+            return false;
+          }
+        });
+        cookiePolls += 1;
+        // Return the subpath-scoped cookie only when queried with the full /app/... URL.
+        if (cookiePolls >= 2 && hasSubpathUrl) {
+          return { cookies: [{ name: 'app_session', value: 'tok-123' }] };
+        }
+        return { cookies: [] };
+      }
+      return {};
+    },
+  };
+
+  const report = await inspectPage(
+    fakeCdp,
+    {
+      url: 'http://127.0.0.1/app/dashboard',
+      login: true,
+      loginTimeoutMs: 5_000,
+      timeoutMs: 5_000,
+      idleMs: 10,
+      waitMs: 0,
+      headers: [],
+      viewport: { width: 375, height: 667, dpr: 1, mobile: true },
+      sanitizeInjections: 'neutralize',
+      redact: 'sensitive',
+    },
+    { sharedProfile: true, browserMode: 'managed' },
+  );
+
+  assert.equal(report.ok, true);
+  // At least baseline + polling + final collectCookies queries ran, none using bare origin without path.
+  assert.ok(cookieQueries.length >= 3, `Expected >= 3 cookie queries, got ${cookieQueries.length}`);
+  assert.ok(
+    cookieQueries[0].includes('http://127.0.0.1/app/login') &&
+      cookieQueries[0].includes('http://127.0.0.1/app/dashboard'),
+    `Baseline query missing full URLs: ${JSON.stringify(cookieQueries[0])}`,
+  );
+  assert.ok(
+    !report.warnings.some((w) => /Interactive login timed out/i.test(w)),
+    `Unexpected login timeout warning: ${JSON.stringify(report.warnings)}`,
   );
 });

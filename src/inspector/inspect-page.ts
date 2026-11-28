@@ -51,11 +51,12 @@ async function waitForInteractiveLogin(
   );
   const loginPageUrl = String(loginPageUrlRaw || targetUrl.toString());
 
-  const readTargetCookies = async (): Promise<Map<string, string>> => {
+  const readTargetCookies = async (urls: string[]): Promise<Map<string, string>> => {
+    const queryUrls = [...new Set(urls.filter(Boolean))];
     const res = await cdp
       .send(
         'Network.getCookies',
-        { urls: [targetUrl.origin] },
+        { urls: queryUrls.length ? queryUrls : [targetUrl.toString()] },
         { timeoutMs: options.timeoutMs, signal: options.signal },
       )
       .catch(() => ({ cookies: [] }));
@@ -124,7 +125,7 @@ async function waitForInteractiveLogin(
     return Boolean(res);
   };
 
-  const baselineCookies = await readTargetCookies();
+  const baselineCookies = await readTargetCookies([loginPageUrl, targetUrl.toString()]);
   const baselineStorage = await readTargetStorage();
 
   const startTime = Date.now();
@@ -173,8 +174,8 @@ async function waitForInteractiveLogin(
 
       let autoReason: string | null = null;
 
-      // 1. New or modified target-origin auth cookie
-      const currentCookies = await readTargetCookies();
+      // 1. New or modified target-origin auth cookie (full URL preserves subpath cookies)
+      const currentCookies = await readTargetCookies([currentUrl, targetUrl.toString()]);
       for (const [name, value] of currentCookies) {
         if (
           /session|auth|token|jwt|sid|user|logged/i.test(name) &&
