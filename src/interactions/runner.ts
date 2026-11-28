@@ -658,8 +658,10 @@ export async function performInteractions(
         if (!found)
           waitWarning = `--wait-after selector did not appear before timeout: ${options.waitAfter}`;
       } catch (error: any) {
+        if (options.signal?.aborted) throw error;
         waitWarning = `--wait-after stopped: ${error.message}`;
       }
+      options.signal?.throwIfAborted();
       try {
         const afterFull = {
           ...(await probe({ op: 'snapshot' })),
@@ -680,6 +682,7 @@ export async function performInteractions(
           );
         }
       } catch (error: any) {
+        if (options.signal?.aborted) throw error;
         waitWarning = `--wait-after stopped: Post-wait interaction snapshot unavailable: ${error.message}`;
         stop = true;
       }
@@ -698,6 +701,7 @@ export async function performInteractions(
       delete telemetry.afterSnapshot.errors;
     }
     if (inputSent && beforeProbe) {
+      options.signal?.throwIfAborted();
       try {
         telemetry.finalProbe = await evaluate(
           cdp,
@@ -715,6 +719,7 @@ export async function performInteractions(
           };
         }
       } catch (error: any) {
+        if (options.signal?.aborted) throw error;
         telemetry.warnings.push(`Final DOM probe unavailable: ${error.message}`);
       }
     }

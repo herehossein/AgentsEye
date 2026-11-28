@@ -650,12 +650,14 @@ export async function waitForSelector(
         return true;
       }
     } catch (error) {
+      options.signal?.throwIfAborted();
       if (Date.now() >= deadline) break;
       if (checkCurrent) throw error;
       // The execution context may be replaced during a navigation; retry.
     }
     await sleep(Math.min(100, Math.max(0, deadline - Date.now())), options.signal);
   }
+  options.signal?.throwIfAborted();
   return false;
 }
 

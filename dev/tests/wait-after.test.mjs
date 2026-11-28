@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import { findBrowser } from '../../dist/agentsEye.mjs';
+import { findBrowser, performInteractions } from '../../dist/agentsEye.mjs';
 
 const bundle = fileURLToPath(new URL('../../dist/agentsEye.mjs', import.meta.url));
 
@@ -313,4 +313,77 @@ document.querySelector('#toggle').onclick = event => {
   assert.deepEqual(interactions.actions.map(action => [action.automatic, action.status]), [[false, 'performed'], [true, 'performed']]);
   assert.ok(interactions.actions[1].diff.added.some(node => node.name === 'Scoped result ready'));
   assert.ok(!interactions.warnings.some(warning => warning.includes('--wait-after')));
+});
+
+test('C9: performInteractions propagates AbortSignal errors during --wait-after without post-wait probes', async () => {
+  const controller = new AbortController();
+  let snapshotCount = 0;
+  let cleanupCalls = 0;
+  let waitPollCount = 0;
+  const baseSnapshot = {
+    url: 'https://example.com/',
+    docId: 'doc-1',
+    interactive: { items: [] },
+    interactiveTreeText: '',
+  };
+  const fakeCdp = {
+    send: async (method, params, opts) => {
+      if (method === 'Runtime.evaluate') {
+        const expr = String(params?.expression || '');
+        if (expr.includes('delete globalThis.__agentsEyeRefsV1')) {
+          cleanupCalls += 1;
+          return { result: { value: true } };
+        }
+        if (expr.startsWith('Boolean(document.querySelector(')) {
+          waitPollCount += 1;
+          controller.abort(new Error('Aborted during wait-after'));
+          throw opts?.signal?.reason || new Error('Aborted during wait-after');
+        }
+        if (expr.includes('"op":"context"')) {
+          return { result: { value: { url: baseSnapshot.url, docId: baseSnapshot.docId } } };
+        }
+        if (expr.includes('"op":"target"') || expr.includes('"op":"verify"')) {
+          return {
+            result: {
+              value: {
+                ok: true,
+                docId: baseSnapshot.docId,
+                target: { id: 1, tag: 'button', name: 'Go' },
+                point: { x: 10, y: 10 },
+              },
+            },
+          };
+        }
+        if (expr.includes('"op":"snapshot"')) {
+          snapshotCount += 1;
+          return { result: { value: { ...baseSnapshot, performed: true } } };
+        }
+        if (expr.startsWith('new Promise')) return { result: { value: true } };
+        return { result: { value: { ...baseSnapshot, performed: true } } };
+      }
+      if (method.startsWith('Input.')) return {};
+      return {};
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      performInteractions(
+        fakeCdp,
+        {
+          actions: [{ type: 'click', value: '#btn' }],
+          waitAfter: '#ready',
+          timeoutMs: 5_000,
+          signal: controller.signal,
+        },
+        { page: { url: baseSnapshot.url }, docId: baseSnapshot.docId, interactive: { items: [] } },
+        null,
+      ),
+    /Aborted during wait-after/,
+  );
+
+  assert.equal(waitPollCount, 1);
+  // Baseline + pre-action + action-finally snapshots run before --wait-after; none run after abort.
+  assert.equal(snapshotCount, 3);
+  assert.equal(cleanupCalls, 1);
 });
