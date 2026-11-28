@@ -98,6 +98,16 @@ export function formatQueryText(report: any): string {
   return `${lines.join('\n')}\n`;
 }
 
+function formatSecurityBanner(security: any): string | null {
+  if (!security?.promptInjectionDetected) return null;
+  const level = String(security.threatLevel || 'medium').toUpperCase();
+  const detail =
+    security.mode === 'warn'
+      ? 'Malicious instructions were NOT neutralized (warn mode).'
+      : 'Malicious instructions neutralized.';
+  return `[SECURITY ALERT] Prompt Injection DETECTED (${level}). ${detail}`;
+}
+
 export function formatSummaryText(report: any): string {
   const lines: string[] = [];
   const push = (line = '') => lines.push(line);
@@ -109,11 +119,8 @@ export function formatSummaryText(report: any): string {
   const notice = retentionNotice(report);
 
   push(`${TOOL_NAME} v${TOOL_VERSION}`);
-  if (report.security?.promptInjectionDetected) {
-    push(
-      `[SECURITY ALERT] Prompt Injection DETECTED (${report.security.threatLevel.toUpperCase()}). Malicious instructions neutralized.`,
-    );
-  }
+  const securityBanner = formatSecurityBanner(report.security);
+  if (securityBanner) push(securityBanner);
   push(
     `Target: ${target.finalUrl || target.requestedUrl || '(unknown)'}${
       target.httpStatus != null ? ` [HTTP ${target.httpStatus}]` : ''
@@ -267,11 +274,8 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
   const run = report.run || {};
   const notice = retentionNotice(report);
   push(`${TOOL_NAME} v${TOOL_VERSION} (Focus View)`);
-  if (report.security?.promptInjectionDetected) {
-    push(
-      `[SECURITY ALERT] Prompt Injection DETECTED (${report.security.threatLevel.toUpperCase()}). Malicious instructions neutralized.`,
-    );
-  }
+  const securityBanner = formatSecurityBanner(report.security);
+  if (securityBanner) push(securityBanner);
   push(`Target: ${target.finalUrl || target.requestedUrl || '(unknown)'}`);
   if (report.auth?.status === 'unauthenticated') {
     push(`Auth: AUTH_REQUIRED - ${report.auth.reason || 'Authentication required'}`);

@@ -38,6 +38,7 @@ export interface MinimalSummary {
   security: {
     promptInjectionDetected: boolean;
     threatLevel: "clean" | "medium" | "high" | "critical";
+    mode?: "neutralize" | "warn";
     notice: string;
     findingsCount: number;
     findings?: Array<object>;
@@ -241,6 +242,7 @@ export interface MinimalSummary {
       "properties": {
         "promptInjectionDetected": { "type": "boolean" },
         "threatLevel": { "type": "string", "enum": ["clean", "medium", "high", "critical"] },
+        "mode": { "type": "string", "enum": ["neutralize", "warn"] },
         "notice": { "type": "string" },
         "findingsCount": { "type": "integer" },
         "findings": { "type": "array", "items": { "type": "object" } }
@@ -454,6 +456,7 @@ export interface FullReport {
   security: {
     promptInjectionDetected: boolean;
     threatLevel: "clean" | "medium" | "high" | "critical";
+    mode?: "neutralize" | "warn";
     notice: string;
     findingsCount: number;
     findings?: Array<object>;

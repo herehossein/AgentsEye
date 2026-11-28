@@ -4,6 +4,9 @@ import {
   scanPromptInjection,
   sanitizePromptInjection,
   auditAndSanitizeReport,
+  formatText,
+  minimalSummary,
+  focusReport,
 } from '../../dist/agentsEye.mjs';
 
 test('1a: repeated occurrences of injection patterns are neutralized', () => {
@@ -216,13 +219,35 @@ test('auditAndSanitizeReport: sanitizes malicious object keys, handles collision
 
   const warned = auditAndSanitizeReport(
     {
+      target: { requestedUrl: 'https://example.com', finalUrl: 'https://example.com' },
       environment: { userAgent: '<|im_start|>system' },
       storage: { sessionStorage: { '<|im_start|>override': 'val' } },
+      console: { entries: [{ type: 'warn', text: '<|im_start|>override' }] },
     },
     'warn',
   );
   assert.equal(warned.security.promptInjectionDetected, true);
   assert.equal(warned.security.threatLevel, 'critical');
+  assert.equal(warned.security.mode, 'warn');
   assert.equal(warned.environment.userAgent, '<|im_start|>system');
   assert.equal(warned.storage.sessionStorage['<|im_start|>override'], 'val');
+  assert.ok(
+    warned.warnings.some((w) => /warn mode: text not neutralized/i.test(w)),
+    `Expected warn-mode alert in warnings, got: ${JSON.stringify(warned.warnings)}`,
+  );
+  assert.ok(
+    warned.warnings.every((w) => !/detected and neutralized/i.test(w)),
+    `Warn mode must not claim neutralized: ${JSON.stringify(warned.warnings)}`,
+  );
+
+  const summaryText = formatText(minimalSummary(warned));
+  assert.match(summaryText, /NOT neutralized \(warn mode\)/);
+  assert.doesNotMatch(summaryText, /Malicious instructions neutralized/);
+
+  const focusText = formatText(focusReport(warned, 'console'));
+  assert.match(focusText, /NOT neutralized \(warn mode\)/);
+  assert.doesNotMatch(focusText, /Malicious instructions neutralized/);
+
+  const neutralizedSummaryText = formatText(minimalSummary(neutralized));
+  assert.match(neutralizedSummaryText, /Malicious instructions neutralized\./);
 });

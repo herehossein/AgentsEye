@@ -326,6 +326,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
         0,
       );
       if (anyInjection || snapshots[0].security) {
+        const mergedMode = snapshots.some((snap: any) => snap.security?.mode === 'warn')
+          ? 'warn'
+          : snapshots[0].security?.mode;
         report.security = {
           ...(snapshots[0].security || {}),
           promptInjectionDetected: anyInjection,
@@ -334,6 +337,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
             : snapshots[0].security?.threatLevel && snapshots[0].security.threatLevel !== 'none'
               ? snapshots[0].security.threatLevel
               : 'clean',
+          ...(mergedMode ? { mode: mergedMode } : {}),
           findingsCount: Math.max(snapshots[0].security?.findingsCount ?? 0, findingsCount),
           ...(allFindings.length > 0 ? { findings: mergedFindings } : {}),
         };

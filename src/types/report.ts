@@ -11,6 +11,7 @@ export interface IssueItem {
 export interface SecurityAudit {
   promptInjectionDetected: boolean;
   threatLevel: 'clean' | 'medium' | 'high' | 'critical';
+  mode?: 'neutralize' | 'warn';
   notice: string;
   findingsCount: number;
   findings?: Array<{
