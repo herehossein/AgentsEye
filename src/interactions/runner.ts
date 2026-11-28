@@ -294,6 +294,7 @@ export async function performInteractions(
     );
   let baseline: any;
   try {
+    options.signal?.throwIfAborted();
     baseline = await probe({ op: 'snapshot' });
     const beforeInteractive = beforeProbe?.interactive || null;
     const beforeTreeText = beforeInteractive?.items
@@ -312,6 +313,7 @@ export async function performInteractions(
       ...getTelemetryState(),
     };
   } catch (error: any) {
+    if (options.signal?.aborted) throw error;
     telemetry.warnings.push(
       `Interaction snapshot unavailable; no inputs dispatched: ${error.message}`,
     );

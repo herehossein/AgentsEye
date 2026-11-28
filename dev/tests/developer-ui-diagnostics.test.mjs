@@ -470,3 +470,37 @@ test('8. Off-canvas left drawer and clipped html/body overflow-x do not trigger 
     );
   }
 });
+
+
+test('F-R5(c): nested shadow roots inside dev overlays are excluded from small-touch-target on mobile', async (t) => {
+  if (!getBrowserOrSkip(t)) return;
+
+  const html = `<!DOCTYPE html>
+<html>
+<head><meta name="viewport" content="width=device-width"></head>
+<body>
+  <button id="real-small" style="width: 24px; height: 24px; padding: 0; border: 0;"></button>
+  <nextjs-portal></nextjs-portal>
+  <vite-error-overlay></vite-error-overlay>
+  <script>
+    for (const hostSelector of ['nextjs-portal', 'vite-error-overlay']) {
+      const outer = document.querySelector(hostSelector);
+      const outerShadow = outer.attachShadow({ mode: 'open' });
+      const inner = document.createElement('overlay-panel');
+      outerShadow.appendChild(inner);
+      const innerShadow = inner.attachShadow({ mode: 'open' });
+      const btn = document.createElement('button');
+      btn.textContent = 'x';
+      btn.style.cssText = 'width: 18px; height: 18px; padding: 0; border: 0;';
+      innerShadow.appendChild(btn);
+    }
+  </script>
+</body>
+</html>`;
+
+  const mobile = await runInspectWithServer(html, ['--mobile', '--focus', 'issues', '--quiet']);
+  assert.equal(mobile.status, 0, mobile.stderr);
+  const mobileTouch = mobile.report.issues.filter((i) => i.code === 'small-touch-target');
+  assert.equal(mobileTouch.length, 1, `Nested shadow overlay buttons must be excluded: ${JSON.stringify(mobileTouch)}`);
+  assert.ok(mobileTouch[0].message.includes('24x24'), mobileTouch[0].message);
+});

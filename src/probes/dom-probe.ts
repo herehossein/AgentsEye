@@ -1017,6 +1017,18 @@ export function inPageProbe(config) {
       matchedEls.push({ el, rect, style, width, height });
     }
 
+    const insideDevOverlay = (node) => {
+      let cur = node;
+      let overlayGuard = 0;
+      while (cur && overlayGuard < 100) {
+        const tag = cur.tagName?.toLowerCase?.();
+        if (tag === 'nextjs-portal' || tag === 'vite-error-overlay') return true;
+        cur = composedParent(cur);
+        overlayGuard += 1;
+      }
+      return false;
+    };
+
     const matchedSet = new Set(matchedEls.map((entry) => entry.el));
     const items = [];
 
@@ -1124,10 +1136,7 @@ export function inPageProbe(config) {
         rendered: true,
         smallTouchTarget:
           config.touch !== false &&
-          !(
-            el.closest?.('nextjs-portal, vite-error-overlay') ||
-            el.getRootNode?.()?.host?.closest?.('nextjs-portal, vite-error-overlay')
-          ) &&
+          !insideDevOverlay(el) &&
           !el.disabled &&
           el.getAttribute('aria-disabled') !== 'true' &&
           !(el.tagName === 'A' && el.closest('p') && styleValue(style, 'display') === 'inline') &&

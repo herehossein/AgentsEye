@@ -387,3 +387,35 @@ test('C9: performInteractions propagates AbortSignal errors during --wait-after 
   assert.equal(snapshotCount, 3);
   assert.equal(cleanupCalls, 1);
 });
+
+
+test('F-R5(b): performInteractions propagates AbortSignal errors during baseline snapshot', async () => {
+  const controller = new AbortController();
+  let probeCalls = 0;
+  const fakeCdp = {
+    send: async (method) => {
+      if (method === 'Runtime.evaluate') {
+        probeCalls += 1;
+        controller.abort(new Error('Aborted during baseline snapshot'));
+        throw controller.signal.reason;
+      }
+      return {};
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      performInteractions(
+        fakeCdp,
+        {
+          actions: [{ type: 'click', value: '#btn' }],
+          timeoutMs: 5_000,
+          signal: controller.signal,
+        },
+        { page: { url: 'https://example.com/' }, docId: 'doc-1', interactive: { items: [] } },
+        null,
+      ),
+    /Aborted during baseline snapshot/,
+  );
+  assert.equal(probeCalls, 1);
+});
