@@ -337,3 +337,42 @@ test('redactReport: sanitizes secrets inside storage.localStorage.error and stor
   assert.doesNotMatch(redacted.storage.sessionStorage.error, /sk_live_51AbCDeFgHiJkLmNoPqRsTuVwXyZ123456/);
   assert.ok(redacted.storage.sessionStorage.error.includes('[REDACTED:KEY]'));
 });
+
+test('redactString: redacts Persian and Arabic-Indic Luhn-valid cards while leaving non-Luhn or alphanumeric IDs untouched', () => {
+  const persianCard = 'کارت: ۴۱۱۱ ۱۱۱۱ ۱۱۱۱ ۱۱۱۱';
+  const arabicCard = 'بطاقة: ٤١١١-١١١١-١١١١-١١١١';
+  const nonLuhn = 'شماره پیگیری: ۴۱۱۱ ۱۱۱۱ ۱۱۱۱ ۱۱۱۲';
+  const attachedAlnum = 'order4111111111111111';
+
+  assert.equal(redactString(persianCard, 'sensitive'), 'کارت: [REDACTED:CARD]');
+  assert.equal(redactString(arabicCard, 'sensitive'), 'بطاقة: [REDACTED:CARD]');
+  assert.equal(redactString(nonLuhn, 'sensitive'), nonLuhn);
+  assert.equal(redactString(attachedAlnum, 'sensitive'), attachedAlnum);
+});
+
+test('redactReport: applies redactUrl to action property and attributes.action while preserving non-URL action labels', () => {
+  const report = {
+    forms: [
+      {
+        action: 'https://admin:secretpass@example.com/submit?token=abc123&next=/home#access_token=xyz',
+        attributes: {
+          action: 'https://user:pw@example.com/login?api_key=k999&tab=info#code=c123',
+        },
+      },
+    ],
+    interactions: {
+      actions: [{ action: 'click', target: '#btn' }],
+    },
+  };
+
+  const redacted = redactReport(report, 'sensitive');
+  assert.doesNotMatch(redacted.forms[0].action, /admin|secretpass|abc123|xyz/);
+  assert.ok(redacted.forms[0].action.includes('token=[REDACTED]'));
+  assert.ok(redacted.forms[0].action.endsWith('#[REDACTED]'));
+
+  assert.doesNotMatch(redacted.forms[0].attributes.action, /user|pw|k999|c123/);
+  assert.ok(redacted.forms[0].attributes.action.includes('api_key=[REDACTED]'));
+  assert.ok(redacted.forms[0].attributes.action.endsWith('#[REDACTED]'));
+
+  assert.equal(redacted.interactions.actions[0].action, 'click');
+});

@@ -29,8 +29,9 @@ export function redactString(input: unknown, mode: string = 'sensitive'): string
   for (const [pattern, replacement] of REDACTION_PATTERNS) {
     value = value.replace(pattern, replacement);
   }
-  value = value.replace(/\b(?:\d[ -]*?){13,19}\b/g, (match) =>
-    luhnValid(match) ? '[REDACTED:CARD]' : match,
+  value = value.replace(
+    /(?<![\d۰-۹٠-٩a-zA-Z_])(?:[\d۰-۹٠-٩][ -]*?){13,19}(?![\d۰-۹٠-٩a-zA-Z_])/gu,
+    (match) => (luhnValid(match) ? '[REDACTED:CARD]' : match),
   );
   if (mode === 'all') {
     value = value.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[REDACTED:EMAIL]');
@@ -212,7 +213,11 @@ export function redactReport(value: any, mode: string, parentKey: string | null 
     if (key === 'attributes' && item && typeof item === 'object' && !Array.isArray(item)) {
       const attrs: Record<string, unknown> = {};
       for (const [attrName, attrValue] of Object.entries(item as Record<string, unknown>)) {
-        attrs[attrName] = redactValueForKey(attrName, String(attrValue), mode);
+        const rawAttr = String(attrValue);
+        attrs[attrName] =
+          URL_KEYS.has(attrName) && !SENSITIVE_KEY_RE.test(attrName)
+            ? redactUrl(rawAttr, mode)
+            : redactValueForKey(attrName, rawAttr, mode);
       }
       out[key] = attrs;
       continue;
@@ -225,12 +230,12 @@ export function redactReport(value: any, mode: string, parentKey: string | null 
       out[key] = redactCookieSection(item, mode);
       continue;
     }
-    if (TEXT_KEYS.has(key) && typeof item === 'string') {
-      out[key] = redactString(item, mode);
-      continue;
-    }
     if (URL_KEYS.has(key) && typeof item === 'string') {
       out[key] = redactUrl(item, mode);
+      continue;
+    }
+    if (TEXT_KEYS.has(key) && typeof item === 'string') {
+      out[key] = redactString(item, mode);
       continue;
     }
     out[key] = redactReport(item, mode, key);
