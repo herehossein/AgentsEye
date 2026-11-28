@@ -52,7 +52,6 @@ export function isLoopbackHost(hostname: unknown): boolean {
     host === 'localhost' ||
     host.endsWith('.localhost') ||
     host === '::1' ||
-    ipv4 === '0.0.0.0' ||
     (net.isIP(ipv4) === 4 && ipv4.startsWith('127.'))
   );
 }

@@ -564,3 +564,26 @@ test('resolveSafePath: allows non-existent path in temp runs without false symli
   const resolved = resolveSafePath(target);
   assert.equal(resolved, path.resolve(target));
 });
+
+test('C12: --cdp and loopbackOnly reject unspecified 0.0.0.0 and IPv4-mapped ::ffff:0.0.0.0', async () => {
+  for (const unspecified of ['0.0.0.0', '::ffff:0.0.0.0']) {
+    await assert.rejects(
+      () => validateResolvedHostname(unspecified, { loopbackOnly: true }),
+      { name: 'UsageError', message: /--cdp must resolve only to loopback addresses/i },
+      `Expected ${unspecified} to be rejected under loopbackOnly`,
+    );
+  }
+  for (const ep of [
+    'http://0.0.0.0:9222',
+    'http://0:9222',
+    'ws://[::ffff:0.0.0.0]:9222/devtools',
+  ]) {
+    assert.throws(
+      () => validateCdpEndpoint(ep),
+      { name: 'UsageError', message: /--cdp is restricted to loopback endpoints/i },
+      `Expected ${ep} to be rejected without --allow-remote-cdp`,
+    );
+  }
+  // Default target URL validation still allows 0.0.0.0 as a local/private target.
+  await assert.doesNotReject(() => validateResolvedHostname('0.0.0.0'));
+});
