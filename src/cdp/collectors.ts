@@ -270,10 +270,16 @@ export async function takeScreenshot(
   if (!options.screenshot) return [];
   const baseTimeoutMs =
     typeof options.timeoutMs === 'number' && options.timeoutMs > 0 ? options.timeoutMs : 30_000;
-  // Flush two animation frames so layout and compositor surfaces settle after resize/emulation.
+  // Flush two animation frames (with timer fallback for throttled background tabs) so layout/compositor settle.
   await evaluate(
     cdp,
-    'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+    `new Promise((resolve) => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(true); } };
+      setTimeout(finish, 250);
+      if (typeof requestAnimationFrame !== 'function') { finish(); return; }
+      requestAnimationFrame(() => requestAnimationFrame(finish));
+    })`,
     options,
     { timeoutMs: 2_000, awaitPromise: true },
   ).catch(() => {});
@@ -334,7 +340,15 @@ export async function takeScreenshot(
       );
       await evaluate(
         cdp,
-        'new Promise((resolve) => setTimeout(() => requestAnimationFrame(() => resolve()), 100))',
+        `new Promise((resolve) => {
+          let done = false;
+          const finish = () => { if (!done) { done = true; resolve(true); } };
+          setTimeout(finish, 250);
+          setTimeout(() => {
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(finish);
+            else finish();
+          }, 100);
+        })`,
         options,
         { timeoutMs: 2_000, awaitPromise: true },
       ).catch(() => {});

@@ -924,3 +924,46 @@ test('C13: CLI emits USAGE_ERROR and guard-specific JSON error codes on exit 2 i
   assert.equal(inGit.status, 2);
   assert.equal(JSON.parse(inGit.stdout).error.code, 'STORAGE_IN_GIT');
 });
+
+
+test('F-R3(a): takeScreenshot rAF flushes resolve via in-page timer fallback when requestAnimationFrame is throttled', async (t) => {
+  const { runInNewContext } = await import('node:vm');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-fr3a-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const screenshotPath = path.join(dir, 'shot.png');
+  const pngBase64 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 1]).toString('base64');
+
+  const flushDurations = [];
+  let captureCount = 0;
+  const fakeCdp = {
+    send: async (method, params) => {
+      if (method === 'Runtime.evaluate') {
+        const started = Date.now();
+        // Simulate a throttled background tab where requestAnimationFrame never fires.
+        await runInNewContext(String(params?.expression || ''), {
+          setTimeout,
+          requestAnimationFrame: () => {},
+        });
+        flushDurations.push(Date.now() - started);
+        return { result: { value: true } };
+      }
+      if (method === 'Page.captureScreenshot') {
+        captureCount += 1;
+        if (captureCount === 1) throw new Error('Transient surface miss');
+        return { data: pngBase64 };
+      }
+      return {};
+    },
+  };
+
+  const artifacts = await takeScreenshot(
+    fakeCdp,
+    { screenshot: screenshotPath, screenshotFormat: 'png', allowOutsideCwd: true, timeoutMs: 5_000 },
+    [],
+  );
+  assert.equal(artifacts.length, 1);
+  assert.equal(flushDurations.length, 2);
+  for (const elapsed of flushDurations) {
+    assert.ok(elapsed < 1_000, `Expected in-page fallback before 2s CDP timeout, took ${elapsed}ms`);
+  }
+});
