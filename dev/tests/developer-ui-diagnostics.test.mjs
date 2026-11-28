@@ -267,6 +267,38 @@ test('5. Form Inputs and Small Touch Targets on Mobile', async (t) => {
   assert.ok(touchIssue.message?.includes('20x20') || touchIssue.cssPath?.includes('btn'), 'Expected touch target issue to reference 20x20 or btn');
 });
 
+test('5b. Desktop viewport suppresses small-touch-target, ignores dev overlays, and mobile keeps dimensions before long cssPath', async (t) => {
+  if (!getBrowserOrSkip(t)) return;
+
+  const deepOpen = '<div class="nested-wrapper-container">'.repeat(8);
+  const deepClose = '</div>'.repeat(8);
+  const html = `<!DOCTYPE html>
+<html>
+<head><meta name="viewport" content="width=device-width"></head>
+<body>
+  ${deepOpen}<button id="nameless-icon" style="width: 24px; height: 24px; padding: 0; border: 0;"></button>${deepClose}
+  <nextjs-portal><button id="dev-overlay-btn" style="width: 20px; height: 20px;">Dev</button></nextjs-portal>
+</body>
+</html>`;
+
+  const desktop = await runInspectWithServer(html, ['--desktop', '--focus', 'issues', '--quiet']);
+  assert.equal(desktop.status, 0, desktop.stderr);
+  assert.equal(
+    desktop.report.issues.filter((i) => i.code === 'small-touch-target').length,
+    0,
+    'Desktop viewport must not emit small-touch-target issues',
+  );
+
+  const mobile = await runInspectWithServer(html, ['--mobile', '--summary-only', '--quiet']);
+  assert.equal(mobile.status, 0, mobile.stderr);
+  const mobileTouch = mobile.report.issues.filter((i) => i.code === 'small-touch-target');
+  assert.equal(mobileTouch.length, 1, 'Dev overlay button must be excluded on mobile too');
+  assert.ok(
+    mobileTouch[0].message.includes('24x24'),
+    `Dimensions must precede long cssPath in 140-char summary truncation: ${mobileTouch[0].message}`,
+  );
+});
+
 test('6. Interactive control states (checked, expanded, selected, required)', async (t) => {
   if (!getBrowserOrSkip(t)) return;
 

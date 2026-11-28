@@ -152,4 +152,5 @@ export interface ProbeConfig {
   pageTextLimit: number;
   breakpoints: readonly number[];
   maxIssues: number;
+  touch?: boolean;
 }

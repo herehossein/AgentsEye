@@ -34,6 +34,7 @@ export function makeProbeConfig(options: InspectorOptions): ProbeConfig {
     pageTextLimit: DEFAULTS.pageTextLimit,
     breakpoints: DEFAULTS.breakpoints,
     maxIssues: DEFAULTS.maxIssues,
+    touch: Boolean(options.touch || options.viewport?.mobile),
   };
 }
 
@@ -1122,6 +1123,11 @@ export function inPageProbe(config) {
         ...(required !== undefined ? { required } : {}),
         rendered: true,
         smallTouchTarget:
+          config.touch !== false &&
+          !(
+            el.closest?.('nextjs-portal, vite-error-overlay') ||
+            el.getRootNode?.()?.host?.closest?.('nextjs-portal, vite-error-overlay')
+          ) &&
           !el.disabled &&
           el.getAttribute('aria-disabled') !== 'true' &&
           !(el.tagName === 'A' && el.closest('p') && styleValue(style, 'display') === 'inline') &&
@@ -1618,12 +1624,17 @@ export function inPageProbe(config) {
       message: `vertical scrolling is locked with content height ${contentBottom}px > viewport ${innerHeight}px`,
     });
   }
-  const smallTargets = interactive.items.filter((item) => item.smallTouchTarget).slice(0, 20);
+  const smallTargets =
+    config.touch === false
+      ? []
+      : interactive.items.filter((item) => item.smallTouchTarget).slice(0, 20);
   for (const target of smallTargets) {
+    const dims = `${target.rect?.viewport.width}x${target.rect?.viewport.height}`;
+    const label = target.accessibleName || target.text || target.cssPath;
     issues.push({
       code: 'small-touch-target',
       severity: 'info',
-      message: `${target.tag} ${target.accessibleName || target.text || target.cssPath} is ${target.rect?.viewport.width}x${target.rect?.viewport.height}`,
+      message: `${target.tag} (${dims}) ${label}`,
       cssPath: target.cssPath,
     });
   }
