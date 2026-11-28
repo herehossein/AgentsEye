@@ -181,7 +181,6 @@ export interface MinimalSummary {
     items: Array<{ level: number; tag: string; text: string }>;
     outline: string[];
   } | null;
-  headingsOutline?: string[];
   dom?: {
     selector: string;
     selectorMatched: boolean;
