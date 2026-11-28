@@ -51,8 +51,17 @@ async function waitForInteractiveLogin(
   );
   const loginPageUrl = String(loginPageUrlRaw || targetUrl.toString());
 
-  const readTargetCookies = async (urls: string[]): Promise<Map<string, string>> => {
-    const queryUrls = [...new Set(urls.filter(Boolean))];
+  const readTargetCookies = async (
+    urls: string[],
+  ): Promise<Map<string, { name: string; value: string }>> => {
+    const sameOriginUrls = urls.filter((raw) => {
+      try {
+        return Boolean(raw) && new URL(raw).origin === targetUrl.origin;
+      } catch {
+        return false;
+      }
+    });
+    const queryUrls = [...new Set(sameOriginUrls)];
     const res = await cdp
       .send(
         'Network.getCookies',
@@ -60,10 +69,11 @@ async function waitForInteractiveLogin(
         { timeoutMs: options.timeoutMs, signal: options.signal },
       )
       .catch(() => ({ cookies: [] }));
-    const map = new Map<string, string>();
+    const map = new Map<string, { name: string; value: string }>();
     for (const c of res?.cookies ?? []) {
       if (c && typeof c.name === 'string') {
-        map.set(c.name, String(c.value ?? ''));
+        const key = `${c.domain ?? ''}|${c.path ?? ''}|${c.name}`;
+        map.set(key, { name: c.name, value: String(c.value ?? '') });
       }
     }
     return map;
@@ -176,11 +186,11 @@ async function waitForInteractiveLogin(
 
       // 1. New or modified target-origin auth cookie (full URL preserves subpath cookies)
       const currentCookies = await readTargetCookies([currentUrl, targetUrl.toString()]);
-      for (const [name, value] of currentCookies) {
+      for (const [key, { name, value }] of currentCookies) {
         if (
           /session|auth|token|jwt|sid|user|logged/i.test(name) &&
           !/csrf|xsrf|state|nonce|captcha/i.test(name) &&
-          (!baselineCookies.has(name) || baselineCookies.get(name) !== value)
+          (!baselineCookies.has(key) || baselineCookies.get(key)?.value !== value)
         ) {
           autoReason = 'Detected authenticated session cookies.';
           break;

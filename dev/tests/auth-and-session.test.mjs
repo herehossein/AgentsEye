@@ -1293,3 +1293,102 @@ test('C10: --login cookie polling queries full URLs so subpath-scoped cookies ar
     `Unexpected login timeout warning: ${JSON.stringify(report.warnings)}`,
   );
 });
+
+
+test('F-R2: waitForInteractiveLogin excludes cross-origin SSO URLs from baselineCookies and separates same-name cookies by domain/path', async () => {
+  const listeners = new Map();
+  const cookieQueries = [];
+  let cookiePolls = 0;
+
+  const fakeCdp = {
+    on: (event, handler) => {
+      const set = listeners.get(event) ?? new Set();
+      set.add(handler);
+      listeners.set(event, set);
+      return () => set.delete(handler);
+    },
+    send: async (method, params) => {
+      if (method === 'Page.navigate' || method === 'Page.reload') {
+        queueMicrotask(() => {
+          for (const fn of listeners.get('Page.loadEventFired') ?? []) fn({});
+        });
+        return { frameId: 'main-frame' };
+      }
+      if (method === 'Page.getFrameTree') {
+        return { frameTree: { frame: { id: 'main-frame', url: 'https://sso.example.org/auth' } } };
+      }
+      if (method === 'Runtime.evaluate') {
+        const expr = String(params?.expression || '');
+        if (expr === 'location.href') {
+          return {
+            result: {
+              value: cookiePolls === 0 ? 'https://sso.example.org/auth' : 'http://127.0.0.1/app/login',
+            },
+          };
+        }
+        if (expr.includes('sessionStorage')) return { result: { value: [] } };
+        if (expr.includes('input[type="password"]')) return { result: { value: false } };
+        return {
+          result: {
+            value: {
+              page: { url: 'http://127.0.0.1/app/dashboard', title: 'App', metrics: {} },
+              dom: { stats: { nodes: 1, elementNodes: 1 }, tree: { tag: 'body' } },
+              interactive: { items: [] },
+              forms: { items: [] },
+              issues: [],
+              warnings: [],
+              headings: { items: [] },
+              landmarks: {},
+            },
+          },
+        };
+      }
+      if (method === 'Network.getCookies') {
+        cookieQueries.push(params?.urls ?? []);
+        cookiePolls += 1;
+        if (cookiePolls === 1) {
+          // Stale root cookie shares the same name as the future /app session cookie.
+          return {
+            cookies: [{ name: 'session', domain: '127.0.0.1', path: '/', value: 'root-anon' }],
+          };
+        }
+        // Order root cookie second to prove earlier path cookies do not overwrite each other.
+        return {
+          cookies: [
+            { name: 'session', domain: '127.0.0.1', path: '/app', value: 'app-authenticated' },
+            { name: 'session', domain: '127.0.0.1', path: '/', value: 'root-anon' },
+          ],
+        };
+      }
+      return {};
+    },
+  };
+
+  const report = await inspectPage(
+    fakeCdp,
+    {
+      url: 'http://127.0.0.1/app/dashboard',
+      login: true,
+      loginTimeoutMs: 5_000,
+      timeoutMs: 5_000,
+      idleMs: 10,
+      waitMs: 0,
+      headers: [],
+      viewport: { width: 375, height: 667, dpr: 1, mobile: true },
+      sanitizeInjections: 'neutralize',
+      redact: 'sensitive',
+    },
+    { sharedProfile: true, browserMode: 'managed' },
+  );
+
+  assert.equal(report.ok, true);
+  assert.deepEqual(cookieQueries[0], ['http://127.0.0.1/app/dashboard']);
+  assert.ok(
+    !cookieQueries[0].some((u) => u.includes('sso.example.org')),
+    `Cross-origin login URL leaked into baseline cookie query: ${JSON.stringify(cookieQueries[0])}`,
+  );
+  assert.ok(
+    !report.warnings.some((w) => /Interactive login timed out/i.test(w)),
+    `Expected /app cookie update to resolve login without collision: ${JSON.stringify(report.warnings)}`,
+  );
+});
