@@ -155,7 +155,7 @@ export interface MinimalSummary {
     selectorMatched: boolean;
     matchCount?: number;
     allMatches?: boolean;
-    tree: unknown;
+    tree: unknown;              // Trimmed DomNode / DomNode[] (or null under summary budgeting)
     roots?: number;
     stats: unknown;
     truncated?: boolean;
@@ -438,6 +438,53 @@ export interface ReportStorage {
 }
 ```
 
+### DOM Tree Node Contract (`dom.tree`)
+
+Element nodes and text nodes use different text properties: element nodes carry direct child text on **`ownText`** (never `text`), plus **`accessibleName`** on interactive elements, whereas explicit text nodes (`type: "text"`) carry `text`. Note: `MinimalSummary.dom.tree` and `--focus dom` trim element nodes (dropping `attributes`, `accessibleName`, `scroll`, and nested styles beyond depth 1, and capping `ownText`/`text` at 120 chars).
+
+```typescript
+export type DomNode =
+  | { type: "text"; text: string }
+  | { type: "fragment"; children?: DomNode[] }
+  | {
+      index: number;
+      depth: number;
+      tag: string;                    // Lowercase tag name
+      selector: string;
+      children: DomNode[];
+      rect: {
+        viewport: { top: number | null; right: number | null; bottom: number | null; left: number | null; width: number | null; height: number | null };
+        document: { top: number | null; right: number | null; bottom: number | null; left: number | null; width: number | null; height: number | null };
+      } | null;
+      rendered: boolean;
+      hasBox: boolean;
+      inViewport: boolean;
+      hiddenReason?: string;          // e.g. "display:none", "visibility:hidden", "opacity:0", "zero-size"
+      ownText?: string;               // Direct child text of this element (capped by --text-limit)
+      accessibleName?: string;        // Present only for interactive elements when non-empty
+      id?: string;
+      classes?: string[];             // Up to 20 class names
+      role?: string;
+      ariaHidden?: true;
+      testId?: string;
+      interactive?: true;
+      attributes?: Record<string, string>;
+      attributeCount?: number;
+      attributesTruncated?: true;
+      styles?: Record<string, string>;
+      scroll?: Record<string, unknown>;
+      positioning?: "fixed" | "sticky";
+      inset?: { top: string; right: string; bottom: string; left: string; zIndex: string };
+      canvas?: { width: number; height: number; cssWidth: number; cssHeight: number };
+      namespace?: string;             // Non-XHTML namespaceURI
+      inShadowRoot?: true;
+      shadowRoot?: { mode: string; children: DomNode[] };
+      templateContent?: { children: DomNode[] };
+      frameContent?: DomNode;
+      crossOrigin?: true;             // Cross-origin iframe placeholder
+    };
+```
+
 ### Top-Level Structure
 
 The metrics and DOM stats below show selected fields. DOM-probe element rectangles include viewport and document coordinates; overflow samples and diff boxes contain viewport coordinates only.
@@ -524,7 +571,7 @@ export interface FullReport {
       hiddenElements: number;
       maxDepthReached: number;
     };
-    tree: unknown;
+    tree: unknown;              // DomNode | DomNode[] | null (see DOM Tree Node Contract above)
     roots?: number;
     truncated: boolean;
   };
