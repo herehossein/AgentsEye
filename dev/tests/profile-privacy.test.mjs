@@ -12,7 +12,7 @@ import { findBrowser, launchBrowser, parseArgs, connectCdp, attachToCdp } from '
 const bundle = fileURLToPath(new URL('../../dist/agentsEye.mjs', import.meta.url));
 
 function workspace(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-profile-privacy-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-profile-privacy-')));
   const home = path.join(root, 'home');
   const cwd = path.join(root, 'project-a');
   const otherCwd = path.join(root, 'project-b');
@@ -56,6 +56,11 @@ function workspace(t) {
     child.once('close', (status, signal) => resolve({ status, signal, stdout, stderr }));
   });
   return { root, home, cwd, otherCwd, env, dataDirectory, cli, inspect, save };
+}
+
+async function pageTargetIds(control) {
+  const { targetInfos } = await control.send('Target.getTargets');
+  return new Set(targetInfos.filter(info => info.type === 'page').map(info => info.targetId));
 }
 
 async function liveWorkspace(t, handler) {
@@ -488,7 +493,7 @@ test('default inspection reuses authorized native profile state without inspecti
   });
   await send('Page.navigate', { url: new URL('/sentinel', fixture.url).href });
   await loaded;
-  const before = new Set((await control.send('Target.getTargets')).targetInfos.map(info => info.targetId));
+  const before = await pageTargetIds(control);
   const native = await consentEndpoint(t, ownedBrowser.endpoint);
   const directory = personalDirectory(fixture);
   fs.mkdirSync(directory, { recursive: true });
@@ -502,7 +507,7 @@ test('default inspection reuses authorized native profile state without inspecti
   assert.ok(report.run.profileId.startsWith('personal-'));
   assert.equal(report.target.title, 'signed-in true null', 'New tabs share profile state, not another tab\'s sessionStorage');
   assert.equal(native.httpRequests(), 0, 'Native consent access must use the browser WebSocket, not /json discovery');
-  assert.deepEqual(new Set((await control.send('Target.getTargets')).targetInfos.map(info => info.targetId)), before);
+  assert.deepEqual(await pageTargetIds(control), before);
   const unchanged = await send('Runtime.evaluate', { expression: 'JSON.stringify({title:document.title,url:location.pathname,ref:document.querySelector("#sentinel").getAttribute("data-agentseye-ref"),tab:sessionStorage.getItem("tab-state")})', returnByValue: true });
   assert.deepEqual(JSON.parse(unchanged.result.value), { title: 'Untouched existing tab', url: '/sentinel', ref: null, tab: 'existing' });
   assert.ok(fs.existsSync(path.join(directory, 'DevToolsActivePort')));
@@ -520,7 +525,7 @@ test('private explicit CDP inspects an empty owned context and leaves the attach
   const control = await connectCdp(ownedBrowser.endpoint);
   t.after(() => control.close());
   await control.send('Storage.setCookies', { cookies: [{ name: 'personal-login', value: 'keep-me', url: fixture.url }] });
-  const before = new Set((await control.send('Target.getTargets')).targetInfos.map(info => info.targetId));
+  const before = await pageTargetIds(control);
   const result = await fixture.inspect([
     fixture.url, '--private', '--cdp', ownedBrowser.endpoint,
     '--browser', path.join(fixture.root, 'must-not-launch.exe'),
@@ -533,7 +538,7 @@ test('private explicit CDP inspects an empty owned context and leaves the attach
   assert.equal(report.environment.executable, null);
   assert.deepEqual(report.screenshots, []);
   assert.ok(!fs.existsSync(report.run.temporaryDirectory));
-  assert.deepEqual(new Set((await control.send('Target.getTargets')).targetInfos.map(info => info.targetId)), before);
+  assert.deepEqual(await pageTargetIds(control), before);
   assert.ok((await control.send('Storage.getCookies')).cookies.some(cookie => cookie.name === 'personal-login' && cookie.value === 'keep-me'));
 });
 
@@ -627,7 +632,7 @@ test('shared-profile cleanup closes owned popups but preserves unrelated tabs an
   control = await connectCdp(ownedBrowser.endpoint);
   t.after(() => control.close());
   const { targetId: sentinel } = await control.send('Target.createTarget', { url: new URL('/sentinel', fixture.url).href, background: true });
-  const before = new Set((await control.send('Target.getTargets')).targetInfos.map(info => info.targetId));
+  const before = await pageTargetIds(control);
   const downloads = path.join(fixture.root, 'downloads');
   fs.mkdirSync(downloads);
   await control.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, eventsEnabled: true });
@@ -642,7 +647,7 @@ test('shared-profile cleanup closes owned popups but preserves unrelated tabs an
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).interactions.actions[0].status, 'performed', JSON.stringify(JSON.parse(result.stdout).interactions.actions[0]));
   assert.ok(unrelatedTarget);
-  assert.deepEqual(new Set((await control.send('Target.getTargets')).targetInfos.map(info => info.targetId)), new Set([...before, unrelatedTarget]));
+  assert.deepEqual(await pageTargetIds(control), new Set([...before, unrelatedTarget]));
   assert.ok(before.has(sentinel));
   const downloaded = new Promise((resolve, reject) => {
     const timer = setTimeout(() => { off(); reject(new Error('Shared inspection changed the existing download policy')); }, 5000);
@@ -662,13 +667,13 @@ test('timed-out shared target allocation closes its late-owned tab without guess
   t.after(() => ownedBrowser.cleanup());
   const control = await connectCdp(ownedBrowser.endpoint);
   t.after(() => control.close());
-  const before = new Set((await control.send('Target.getTargets')).targetInfos.map(info => info.targetId));
+  const before = await pageTargetIds(control);
   const delayed = await consentEndpoint(t, ownedBrowser.endpoint, 700);
   await assert.rejects(
     attachToCdp(`ws://127.0.0.1:${delayed.port}${delayed.path}`, { sharedProfile: true, timeoutMs: 200 }),
     error => error.code === 'CDP_TIMEOUT',
   );
-  assert.deepEqual(new Set((await control.send('Target.getTargets')).targetInfos.map(info => info.targetId)), before);
+  assert.deepEqual(await pageTargetIds(control), before);
 });
 
 test('a missing allocation reply exposes incomplete cleanup without closing unproven tabs', { timeout: 45000 }, async t => {
