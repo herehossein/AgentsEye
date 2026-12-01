@@ -390,3 +390,8 @@ export const authReport: FullReport['auth'] = {
 };
 export const authStatus: NonNullable<FullReport['auth']>['status'] = 'unauthenticated';
 export const summaryAuth: MinimalSummary['auth'] = authReport;
+export const compactedNetworkSummary: MinimalSummary['network'] = {
+  total: 10,
+  failed: 1,
+  truncated: true,
+};

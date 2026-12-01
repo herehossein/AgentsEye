@@ -113,7 +113,7 @@ export interface MinimalSummary {
   network: {
     total: number;
     failed: number;
-    statusClasses: Record<string, number>; // e.g. { "2xx": 24, "4xx": 1 }
+    statusClasses?: Record<string, number>; // e.g. { "2xx": 24, "4xx": 1 } (omitted under ultra-compact summary budgeting)
     byType?: Record<string, number>;
     truncated?: boolean;
     dropped?: number;

@@ -144,7 +144,7 @@ export interface MinimalSummary {
   network: {
     total: number;
     failed: number;
-    statusClasses: Record<string, number>;
+    statusClasses?: Record<string, number>;
     byType?: Record<string, number>;
     truncated?: boolean;
     dropped?: number;
