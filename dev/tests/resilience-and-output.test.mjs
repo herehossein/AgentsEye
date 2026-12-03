@@ -19,7 +19,7 @@ import {
 } from '../../dist/agentsEye.mjs';
 
 function createTempDir(prefix = 'agentseye-resilience-') {
-  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 }
 
 function sampleReport(overrides = {}) {

@@ -12,7 +12,7 @@ import { findBrowser, launchBrowser, parseArgs, connectCdp, attachToCdp } from '
 const bundle = fileURLToPath(new URL('../../dist/agentsEye.mjs', import.meta.url));
 
 function workspace(t) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-profile-privacy-')));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-profile-privacy-')));
   const home = path.join(root, 'home');
   const cwd = path.join(root, 'project-a');
   const otherCwd = path.join(root, 'project-b');
