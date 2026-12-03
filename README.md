@@ -165,7 +165,7 @@ Use interactions only on trusted applications; the [interaction safety gates](re
 
 - **Node.js**: Version 22 or higher.
 - **Browser**: An installed Google Chrome, Microsoft Edge, Brave, or Chromium browser. Advanced users can also connect to a running Chromium browser with `--cdp`.
-- **Platforms**: Tested on Windows 11 with Node 22+. Linux and macOS are expected to work but have not yet been verified.
+- **Platforms**: Verified with Node 22+ in automated CI on Windows, Linux, and macOS (GitHub Actions hosted runners).
 
 Start your app's development server, or use the URL of an existing site. With the skill installed, describe the problem and ask your assistant to use agentsEye. **The commands below are optional; you can let your assistant run them.**
 
