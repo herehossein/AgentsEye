@@ -563,6 +563,8 @@ async function launchProfile(
       );
     } else {
       args.push('--disable-features=CalculateNativeWinOcclusion');
+      // Keep headed and headless managed runs on the same mock keychain: no login-keychain prompts or hangs.
+      if (process.platform === 'darwin') args.push('--use-mock-keychain');
     }
     if (!options.headed) args.push('--disable-gpu');
     if (!options.headed) args.unshift('--headless=new');
