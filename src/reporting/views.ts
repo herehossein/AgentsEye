@@ -51,6 +51,7 @@ export function sanitizeOptionsForReport(options: any, finalUrl: string): any {
     console: options.console,
     showStorage: options.showStorage,
     showCookies: options.showCookies,
+    sessionDiagnostics: Boolean(options.sessionDiagnostics),
     redact: options.redact,
     block: options.block,
     format: options.format,
@@ -388,7 +389,7 @@ function selectDiverseIssues(issues: any[], limit = 8): any[] {
   return selected;
 }
 
-export function minimalSummary(report: any): any {
+export function minimalSummary(report: any, options: any = {}): any {
   report = report ?? {};
   const notice = retentionNotice(report);
   const issues = report.issues ?? [];
@@ -460,6 +461,23 @@ export function minimalSummary(report: any): any {
           auth: {
             status: report.auth.status,
             ...(report.auth.reason ? { reason: shortText(report.auth.reason, 200) } : {}),
+          },
+        }
+      : {}),
+    ...(Boolean(options?.sessionDiagnostics || report.meta?.options?.sessionDiagnostics) &&
+    report.session
+      ? {
+          session: {
+            profileId: report.session.profileId ?? null,
+            profileDirectory: report.session.profileDirectory ?? null,
+            browserMode: report.session.browserMode ?? null,
+            lifecycle: report.session.lifecycle ?? null,
+            devToolsEndpointPresent: Boolean(report.session.devToolsEndpointPresent),
+            lockState: report.session.lockState ?? 'none',
+            persistence: report.session.persistence,
+            targetOrigin: report.session.targetOrigin ?? null,
+            cookieCount: report.session.cookies?.count ?? 0,
+            cookies: (report.session.cookies?.entries ?? []).slice(0, 10),
           },
         }
       : {}),
@@ -856,6 +874,13 @@ export function focusReport(report: any, slice: string, options: any = {}): any 
       };
     case 'storage':
       return { ...header, storage: report.storage, errors: boundedErrors, dialogs: report.dialogs };
+    case 'session':
+      return {
+        ...header,
+        session: report.session ?? null,
+        errors: boundedErrors,
+        dialogs: report.dialogs,
+      };
     case 'interactive': {
       const items = report.interactive?.items || [];
       const compactItems = items.slice(0, 15).map((item: any) => ({
@@ -1082,11 +1107,11 @@ export function outputView(report: any, options: any = {}): any {
       return safeReport;
     }
     if (view === 'summary' || !view) {
-      return minimalSummary(safeReport);
+      return minimalSummary(safeReport, opts);
     }
-    return minimalSummary(safeReport);
+    return minimalSummary(safeReport, opts);
   } catch (error) {
     if (error instanceof UsageError) throw error;
-    return minimalSummary(safeReport);
+    return minimalSummary(safeReport, opts);
   }
 }

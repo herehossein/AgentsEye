@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { sleep, logInfo } from '../utils/helpers.js';
 import { redactUrl, redactReport } from '../security/redaction.js';
 import { auditAndSanitizeReport } from '../security/prompt-injection.js';
@@ -501,6 +503,151 @@ export function detectAuthStatus({
   return { status: 'unknown' };
 }
 
+function mapCookieMetadata(cookie: any) {
+  return {
+    name: String(cookie?.name ?? ''),
+    domain: String(cookie?.domain ?? ''),
+    path: String(cookie?.path ?? '/'),
+    expires:
+      typeof cookie?.expires === 'number' && cookie.expires > 0
+        ? new Date(cookie.expires * 1000).toISOString()
+        : typeof cookie?.expires === 'string'
+          ? cookie.expires
+          : null,
+    session: Boolean(cookie?.session),
+    httpOnly: Boolean(cookie?.httpOnly),
+    secure: Boolean(cookie?.secure),
+    sameSite: cookie?.sameSite ?? null,
+  };
+}
+
+function cookieMatchesTargetUrl(cookie: any, targetUrl: URL): boolean {
+  const rawDomain = String(cookie?.domain ?? '')
+    .trim()
+    .toLowerCase();
+  const reqHost = targetUrl.hostname.toLowerCase();
+  if (!rawDomain) return false;
+  if (rawDomain.startsWith('.')) {
+    const bare = rawDomain.slice(1);
+    if (!bare) return false;
+    if (reqHost !== bare && !reqHost.endsWith(`.${bare}`)) return false;
+  } else if (reqHost !== rawDomain) {
+    return false;
+  }
+  const cookiePath = String(cookie?.path || '/');
+  const reqPath = targetUrl.pathname || '/';
+  const pathMatch =
+    reqPath === cookiePath ||
+    (cookiePath.endsWith('/')
+      ? reqPath.startsWith(cookiePath)
+      : reqPath.startsWith(`${cookiePath}/`));
+  if (!pathMatch) return false;
+  if (cookie?.secure && targetUrl.protocol !== 'https:') return false;
+  return true;
+}
+
+async function buildSessionDiagnostics(
+  cdp: CdpClient,
+  parsedFinalUrl: URL,
+  cookies: any,
+  browserInfo: any,
+  options: any,
+): Promise<any> {
+  const isPrivate = browserInfo?.browserMode === 'private' || Boolean(options.private);
+  let metadataEntries: any[] = [];
+
+  if (!cookies?.error && Array.isArray(cookies?.entries) && cookies.entries.length > 0) {
+    metadataEntries = cookies.entries.map(mapCookieMetadata);
+  } else {
+    try {
+      const netRes = await cdp.send(
+        'Network.getCookies',
+        { urls: [parsedFinalUrl.toString()] },
+        { timeoutMs: options?.timeoutMs, signal: options?.signal },
+      );
+      if (Array.isArray(netRes?.cookies)) {
+        metadataEntries = netRes.cookies.slice(0, DEFAULTS.maxStorage).map(mapCookieMetadata);
+      } else {
+        throw new Error('Network.getCookies returned non-array');
+      }
+    } catch {
+      try {
+        const storageRes = await cdp.send(
+          'Storage.getCookies',
+          browserInfo?.browserContextId ? { browserContextId: browserInfo.browserContextId } : {},
+          { timeoutMs: options?.timeoutMs, signal: options?.signal },
+        );
+        const allCookies = Array.isArray(storageRes?.cookies) ? storageRes.cookies : [];
+        metadataEntries = allCookies
+          .filter((c: any) => cookieMatchesTargetUrl(c, parsedFinalUrl))
+          .slice(0, DEFAULTS.maxStorage)
+          .map(mapCookieMetadata);
+      } catch {
+        metadataEntries = [];
+      }
+    }
+  }
+
+  const profileDirectory = isPrivate ? null : (browserInfo?.profileDirectory ?? null);
+  const browserMode = browserInfo?.browserMode ?? null;
+  const reused = Boolean(browserInfo?.reused);
+  const cookieStoreOnDisk = Boolean(
+    !isPrivate &&
+    browserMode === 'managed' &&
+    profileDirectory &&
+    (fs.existsSync(path.join(profileDirectory, 'Default', 'Network', 'Cookies')) ||
+      fs.existsSync(path.join(profileDirectory, 'Default', 'Cookies'))),
+  );
+
+  let persistence: { status: string; cookieStoreOnDisk: boolean; note: string };
+  if (isPrivate) {
+    persistence = {
+      status: 'ephemeral',
+      cookieStoreOnDisk: false,
+      note: 'Private/incognito profile is ephemeral and not persisted to disk.',
+    };
+  } else if (browserMode === 'isolated-cdp') {
+    persistence = {
+      status: 'external-cdp',
+      cookieStoreOnDisk: false,
+      note: 'External --cdp browser manages an isolated incognito context.',
+    };
+  } else if (browserMode === 'personal') {
+    persistence = {
+      status: 'personal-browser-managed',
+      cookieStoreOnDisk: false,
+      note: 'Personal browser owns its profile persistence; disk flush depends on that browser.',
+    };
+  } else if (reused || Boolean(options.explicitHeaded || (options.headed && !options.login))) {
+    persistence = {
+      status: 'unconfirmed-while-running',
+      cookieStoreOnDisk,
+      note: 'Managed browser remains running; disk cookie persistence is not confirmed until clean browser shutdown.',
+    };
+  } else {
+    persistence = {
+      status: 'pending-clean-shutdown',
+      cookieStoreOnDisk,
+      note: 'Cookies are held in active Chromium memory until clean Browser.close at exit; abrupt termination before exit may prevent disk flush.',
+    };
+  }
+
+  return {
+    profileId: browserInfo?.profileId ?? null,
+    profileDirectory,
+    browserMode,
+    lifecycle: reused ? 'reused' : 'launched',
+    devToolsEndpointPresent: Boolean(browserInfo?.devToolsEndpointPresent),
+    lockState: browserInfo?.lockState ?? 'none',
+    persistence,
+    targetOrigin: parsedFinalUrl.origin,
+    cookies: {
+      count: metadataEntries.length,
+      entries: metadataEntries,
+    },
+  };
+}
+
 export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: any): Promise<any> {
   const warnings: string[] = [];
   const startedAt = Date.now();
@@ -615,6 +762,13 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
     const cookies = options.showCookies
       ? await collectCookies(cdp, finalUrl, options)
       : await collectCookies(cdp, finalUrl, { ...options, showCookies: false });
+    const session = await buildSessionDiagnostics(
+      cdp,
+      parsedFinalUrl,
+      cookies,
+      browserInfo,
+      options,
+    );
     const a11y = await collectA11y(cdp, options, warnings);
     const frames = await collectFrameTree(cdp, warnings, options);
     options.signal?.throwIfAborted();
@@ -705,6 +859,7 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
       generatedAt: new Date().toISOString(),
       durationMs: null,
       auth,
+      session,
       target: {
         requestedUrl: targetUrl.toString(),
         finalUrl,

@@ -134,6 +134,13 @@ export function formatSummaryText(report: any): string {
       push('Auth: authenticated');
     }
   }
+  if (report.session) {
+    const s = report.session;
+    const cookieCount = s.cookieCount ?? s.cookies?.count ?? s.cookies?.entries?.length ?? 0;
+    push(
+      `Session: mode=${s.browserMode || '?'} lifecycle=${s.lifecycle || '?'} profile=${s.profileId || '?'} lock=${s.lockState || 'none'} cookies=${cookieCount} persistence=${s.persistence?.status || '?'}`,
+    );
+  }
   if (run.id) push(`Run: ${run.id}${notice ? '' : ` (${run.directory || ''})`}`);
   if (notice) push(notice);
   if (vp.width) push(`Viewport: ${vp.width}x${vp.height} @${vp.dpr}x${vp.mobile ? ' mobile' : ''}`);
@@ -443,6 +450,26 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
       }
     }
   }
+  if (report.session !== undefined) {
+    const s = report.session || {};
+    const cookieEntries = Array.isArray(s.cookies) ? s.cookies : (s.cookies?.entries ?? []);
+    const cookieCount = s.cookieCount ?? s.cookies?.count ?? cookieEntries.length;
+    push(
+      `Session: mode=${s.browserMode || '?'} lifecycle=${s.lifecycle || '?'} profile=${s.profileId || '?'} lock=${s.lockState || 'none'} devToolsEndpoint=${s.devToolsEndpointPresent ? 'yes' : 'no'}`,
+    );
+    if (s.profileDirectory) push(`  profileDirectory: ${s.profileDirectory}`);
+    if (s.persistence) {
+      push(
+        `  persistence: ${s.persistence.status} (cookieStoreOnDisk=${s.persistence.cookieStoreOnDisk ? 'yes' : 'no'}) — ${s.persistence.note}`,
+      );
+    }
+    push(`  cookies (${s.targetOrigin || 'target'}): ${cookieCount}`);
+    for (const c of cookieEntries.slice(0, 20)) {
+      push(
+        `    ${c.name} domain=${c.domain} path=${c.path} session=${Boolean(c.session)} httpOnly=${Boolean(c.httpOnly)} secure=${Boolean(c.secure)} sameSite=${c.sameSite ?? 'none'}`,
+      );
+    }
+  }
   return `${lines.join('\n')}\n`;
 }
 
@@ -506,6 +533,7 @@ export function formatText(report: any, options: any = {}): string {
     (report.performance !== undefined && !report.page && !report.layout) ||
     (report.interactive !== undefined && !report.page && !report.layout) ||
     (report.storage !== undefined && !report.page && !report.layout) ||
+    (report.session !== undefined && !report.page && !report.layout) ||
     (report.console !== undefined && report.issues === undefined && !report.page && !report.layout)
   ) {
     return formatFocusSliceText(report, options);
@@ -530,6 +558,13 @@ export function formatText(report: any, options: any = {}): string {
     } else if (report.auth.status === 'authenticated') {
       push('Auth: authenticated');
     }
+  }
+  if (report.session) {
+    const s = report.session;
+    const cookieCount = s.cookieCount ?? s.cookies?.count ?? s.cookies?.entries?.length ?? 0;
+    push(
+      `Session: mode=${s.browserMode || '?'} lifecycle=${s.lifecycle || '?'} profile=${s.profileId || '?'} lock=${s.lockState || 'none'} cookies=${cookieCount} persistence=${s.persistence?.status || '?'}`,
+    );
   }
   const notice = retentionNotice(report);
   if (notice) push(notice);

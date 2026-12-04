@@ -88,6 +88,36 @@ export interface AuthReport {
   reason?: string;
 }
 
+export interface SessionCookieMetadata {
+  name: string;
+  domain: string;
+  path: string;
+  expires: string | null;
+  session: boolean;
+  httpOnly: boolean;
+  secure: boolean;
+  sameSite: string | null;
+}
+
+export interface SessionReport {
+  profileId: string | null;
+  profileDirectory: string | null;
+  browserMode: BrowserMode | null;
+  lifecycle: 'reused' | 'launched';
+  devToolsEndpointPresent: boolean;
+  lockState: 'acquired' | 'reclaimed-stale' | 'none';
+  persistence: {
+    status: string;
+    cookieStoreOnDisk: boolean;
+    note: string;
+  };
+  targetOrigin: string;
+  cookies: {
+    count: number;
+    entries: SessionCookieMetadata[];
+  };
+}
+
 interface ReportRun {
   id: string;
   directory: string;
@@ -108,6 +138,7 @@ export interface MinimalSummary {
   schemaVersion: '1.0';
   security: SecurityAudit;
   auth?: AuthReport;
+  session?: Partial<SessionReport> & { cookieCount?: number };
   target: {
     requestedUrl: string;
     finalUrl: string;
@@ -279,6 +310,7 @@ export interface FullReport {
   durationMs: number | null;
   security: SecurityAudit;
   auth?: AuthReport;
+  session?: SessionReport;
   target: {
     requestedUrl: string;
     finalUrl: string;

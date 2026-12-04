@@ -1611,3 +1611,112 @@ test('H2: --login flushes persistent cookies via graceful close and --managed --
   const cleared = await clearManagedSession();
   assert.equal(cleared.cleared, true);
 });
+
+test('H6: session diagnostics record profile/cookie metadata without values or unrelated origins and stay opt-in in minimalSummary', async () => {
+  const listeners = new Map();
+  const fakeCdp = {
+    on: (method, fn) => {
+      if (!listeners.has(method)) listeners.set(method, new Set());
+      listeners.get(method).add(fn);
+      return () => listeners.get(method)?.delete(fn);
+    },
+    send: async (method, params) => {
+      if (method === 'Page.navigate') {
+        queueMicrotask(() => {
+          for (const fn of listeners.get('Page.loadEventFired') ?? []) fn({});
+        });
+        return { frameId: 'main-frame' };
+      }
+      if (method === 'Page.getFrameTree') {
+        return { frameTree: { frame: { id: 'main-frame', url: 'http://127.0.0.1/dashboard' } } };
+      }
+      if (method === 'Runtime.evaluate') {
+        const expr = String(params?.expression || '');
+        if (expr === 'location.href') return { result: { value: 'http://127.0.0.1/dashboard' } };
+        return {
+          result: {
+            value: {
+              page: { url: 'http://127.0.0.1/dashboard', title: 'Dash', metrics: {} },
+              dom: { stats: { nodes: 1, elementNodes: 1 }, tree: { tag: 'body' } },
+              interactive: { items: [] },
+              forms: { items: [] },
+              issues: [],
+              warnings: [],
+              headings: { items: [] },
+              landmarks: {},
+            },
+          },
+        };
+      }
+      if (method === 'Network.getCookies') {
+        throw new Error('Network.getCookies unavailable in test fallback');
+      }
+      if (method === 'Storage.getCookies') {
+        return {
+          cookies: [
+            {
+              name: 'better-auth.session_token',
+              value: 'TOP-SECRET-SESSION-VALUE',
+              domain: '127.0.0.1',
+              path: '/',
+              expires: 1893456000,
+              session: false,
+              httpOnly: true,
+              secure: false,
+              sameSite: 'Lax',
+            },
+            {
+              name: 'other_site_sid',
+              value: 'MUST-NOT-LEAK',
+              domain: 'evil.example.org',
+              path: '/',
+              session: true,
+              httpOnly: true,
+              secure: true,
+            },
+          ],
+        };
+      }
+      return {};
+    },
+  };
+
+  const parsed = parseArgs(['http://127.0.0.1/dashboard', '--managed', '--wait-ms', '0', '--no-network-idle']);
+  const report = await inspectPage(fakeCdp, parsed, {
+    browserMode: 'managed',
+    profileId: 'managed-chrome-abc123',
+    profileDirectory: '/tmp/managed-profile/browser',
+    reused: false,
+    devToolsEndpointPresent: false,
+    lockState: 'acquired',
+  });
+
+  assert.equal(report.session?.profileId, 'managed-chrome-abc123');
+  assert.equal(report.session?.browserMode, 'managed');
+  assert.equal(report.session?.lifecycle, 'launched');
+  assert.equal(report.session?.devToolsEndpointPresent, false);
+  assert.equal(report.session?.lockState, 'acquired');
+  assert.equal(report.session?.targetOrigin, 'http://127.0.0.1');
+  assert.equal(report.session?.cookies?.count, 1);
+  assert.equal(report.session?.cookies?.entries[0]?.name, 'better-auth.session_token');
+  assert.equal(Object.hasOwn(report.session?.cookies?.entries[0] ?? {}, 'value'), false);
+  assert.equal(JSON.stringify(report.session).includes('TOP-SECRET-SESSION-VALUE'), false);
+  assert.equal(JSON.stringify(report.session).includes('evil.example.org'), false);
+
+  // Omitted from minimalSummary by default
+  const defaultSummary = minimalSummary(report);
+  assert.equal(defaultSummary.session, undefined);
+
+  // Included when --session-diagnostics is passed
+  const diagParsed = parseArgs(['http://127.0.0.1/dashboard', '--session-diagnostics']);
+  assert.equal(diagParsed.sessionDiagnostics, true);
+  const diagSummary = minimalSummary(report, diagParsed);
+  assert.equal(diagSummary.session?.profileId, 'managed-chrome-abc123');
+  assert.equal(diagSummary.session?.cookieCount, 1);
+
+  // Focus slice & show query support
+  const focused = focusReport(report, 'session');
+  assert.equal(focused.session?.profileId, 'managed-chrome-abc123');
+  const txt = formatText(focused);
+  assert.match(txt, /Session: mode=managed lifecycle=launched/);
+});

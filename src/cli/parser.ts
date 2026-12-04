@@ -205,6 +205,7 @@ export interface ParsedArgs {
   consoleFilter: string | null;
   showStorage: boolean;
   showCookies: boolean;
+  sessionDiagnostics: boolean;
   redact: 'none' | 'sensitive' | 'all';
   block: string[];
   format: 'json' | 'text';
@@ -303,6 +304,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     consoleFilter: null,
     showStorage: false,
     showCookies: false,
+    sessionDiagnostics: false,
     redact: 'sensitive',
     block: [],
     format: 'json',
@@ -649,6 +651,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
         break;
       case 'cookies':
         options.showCookies = true;
+        break;
+      case 'session-diagnostics':
+        options.sessionDiagnostics = true;
         break;
       case 'redact':
         options.redact = parseEnum(take(), '--redact', ['none', 'sensitive', 'all'] as const);

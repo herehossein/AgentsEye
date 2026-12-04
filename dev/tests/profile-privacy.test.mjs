@@ -536,6 +536,9 @@ test('private explicit CDP inspects an empty owned context and leaves the attach
   assert.equal(report.target.title, 'private-no-login');
   assert.equal(report.environment.browserMode, 'private');
   assert.equal(report.environment.executable, null);
+  assert.equal(report.session?.browserMode, 'private');
+  assert.equal(report.session?.profileDirectory, null);
+  assert.equal(report.session?.persistence?.status, 'ephemeral');
   assert.deepEqual(report.screenshots, []);
   assert.ok(!fs.existsSync(report.run.temporaryDirectory));
   assert.deepEqual(await pageTargetIds(control), before);

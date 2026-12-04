@@ -92,6 +92,7 @@ export interface InspectorOptions {
   consoleFilter?: string | RegExp;
   showStorage?: boolean;
   showCookies?: boolean;
+  sessionDiagnostics?: boolean;
   redact: 'none' | 'sensitive' | 'all';
   sanitizeInjections: 'neutralize' | 'warn' | 'none';
   blockedUrlPatterns: string[];

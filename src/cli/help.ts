@@ -107,6 +107,7 @@ Data:
   --console-filter <pattern>    Filter console entries by case-insensitive text or /regex/
   --storage                     Include localStorage/sessionStorage values (redacted)
   --cookies                     Include cookie values (redacted)
+  --session-diagnostics         Include compact session/profile diagnostics in summary output
   --redact <none|sensitive|all> Redaction mode (default sensitive; "all" also
                                 masks emails/phones; "none" is dangerous)
   --sanitize-injections <neutralize|warn|none>
@@ -130,7 +131,7 @@ Responsive analysis:
   --diff <run-1> <run-2>       Compare two saved reports without navigation
 
 Output:
-  --focus <slice>              issues|forms|dom|network|perf|console|storage|interactive
+  --focus <slice>              issues|forms|dom|network|perf|console|storage|interactive|session
   --compact, -c                 Prune structural wrappers from interactive tree
   --depth <n>                   Compact interactive tree display depth (integer 0-100; default unset)
                                 (--focus interactive --compact); not DOM traversal (--max-depth);

@@ -178,8 +178,11 @@ export function redactCookieSection(section: any, mode: string): any {
     out.entries = out.entries.map((entry: any) => {
       if (!entry || typeof entry !== 'object') return entry;
       let value = entry.value;
-      if (value !== undefined) value = redactValueForKey(entry.name, value, mode);
-      return { ...entry, value };
+      if (value !== undefined) {
+        value = redactValueForKey(entry.name, value, mode);
+        return { ...entry, value };
+      }
+      return { ...entry };
     });
   }
   return out;

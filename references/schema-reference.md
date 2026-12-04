@@ -23,6 +23,36 @@ export interface AuthReport {
   status: AuthStatus;
   reason?: string;
 }
+
+export interface SessionCookieMetadata {
+  name: string;
+  domain: string;
+  path: string;
+  expires: string | null;
+  session: boolean;
+  httpOnly: boolean;
+  secure: boolean;
+  sameSite: string | null;
+}
+
+export interface SessionReport {
+  profileId: string | null;
+  profileDirectory: string | null; // null in --private/--incognito mode
+  browserMode: "personal" | "managed" | "private" | "isolated-cdp" | null;
+  lifecycle: "reused" | "launched";
+  devToolsEndpointPresent: boolean;
+  lockState: "acquired" | "reclaimed-stale" | "none";
+  persistence: {
+    status: string;
+    cookieStoreOnDisk: boolean;
+    note: string;
+  };
+  targetOrigin: string;
+  cookies: {
+    count: number;
+    entries: SessionCookieMetadata[];
+  };
+}
 // status="authenticated" recognizes explicit, prefixed, and namespaced session/token keys
 // (e.g. token, laravel_session, sb-<ref>-auth-token(.0), better-auth.session_token,
 // __Secure-next-auth.session-token, firebase:authUser:*, CognitoIdentityServiceProvider.*.accessToken)
@@ -51,6 +81,9 @@ export interface MinimalSummary {
 
   /** Authentication audit status and redirect/form detection details */
   auth?: AuthReport;
+
+  /** Opt-in session diagnostics (only included in minimalSummary when --session-diagnostics is passed) */
+  session?: Partial<SessionReport> & { cookieCount?: number };
 
   /** Target URL and navigation metadata */
   target: {
@@ -524,6 +557,7 @@ export interface FullReport {
     findings?: Array<object>;
   };
   auth?: AuthReport;
+  session?: SessionReport;
   target: {
     requestedUrl: string;
     finalUrl: string;

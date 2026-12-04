@@ -23,6 +23,7 @@ export const FOCUS_SLICES = [
   'console',
   'storage',
   'interactive',
+  'session',
 ] as const;
 
 export const TAILWIND_VIEWPORTS = Object.freeze({
@@ -106,6 +107,7 @@ export const KNOWN_SECTIONS = new Set([
   'meta',
   'security',
   'auth',
+  'session',
 ]);
 
 export const DEFAULT_STYLE_PROPS = [

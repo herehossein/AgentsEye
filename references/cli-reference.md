@@ -165,7 +165,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--max-output` | `<n>` | `12000` | Limits the serialized character prefix; continuation hint and boundary framing are extra. Truncated JSON emits a valid envelope ({ truncated: true, preview }); use narrow queries with `--no-max-output` or saved JSON. |
 | `--no-max-output` | boolean | `false` | Disables stdout serialization truncation (default cap: `12000` characters). Does not remove summary sampling or collection limits and does not enable `--full`. |
 | `--content-boundaries` | boolean | `false` | Adds textual CSPRNG nonce boundaries around untrusted output (not raw JSON). Framing does not make page content trusted. |
-| `--focus` | `<slice>` | `null` | Emits a focused slice directly to stdout. Allowed: `issues`, `forms`, `dom`, `network`, `perf`, `console`, `storage`, `interactive`. |
+| `--focus` | `<slice>` | `null` | Emits a focused slice directly to stdout. Allowed: `issues`, `forms`, `dom`, `network`, `perf`, `console`, `storage`, `interactive`, `session`. |
 | `--no-console` | boolean | `false` | Disables console log and runtime exception capture and retention. |
 | `--console-filter` | `<pattern>` | `null` | Filters console entries by case-insensitive substring or `/regex/flags` pattern (e.g. `'[AGENT_DEBUG_TAG]'` or `/\/api\/error/i`). Works live with `--focus console` and offline via `show`. |
 | `--console-level` | `<levels>` | `all` | Filters console entries by comma-separated levels: `error,warn,info,log,debug,all`. Works live and offline via `show`. |
@@ -191,6 +191,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--private`, `--incognito` | boolean | `false` | New empty disposable browser profile/context and in-memory output. Temporary namespace: OS-temp `.agentsEye/private/<id>/artifacts/`. No saved JSON/DOM or automatic screenshots; rejects `--out`/`--screenshot` even with `--allow-outside-cwd`; reports are not queryable after exit. |
 | `--storage` | boolean | `false` | Opts into `localStorage` and `sessionStorage` values (subject to redaction). Default reports retain keys, counts and lengths with values masked. |
 | `--cookies` | boolean | `false` | Opt-in retention of cookie names and values (subject to redaction). |
+| `--session-diagnostics` | boolean | `false` | Surfaces compact `session` profile/lifecycle/persistence diagnostics and target-origin cookie metadata (never values) in `minimalSummary`. Always persisted in `report.json` and queryable via `--focus session` or `show <run-id> session`. |
 | `--redact` | `sensitive \| all \| none` | `sensitive` | Configures credential and PII sanitization across stdout, reports, and disk artifacts. |
 | `--sanitize-injections` | `neutralize \| warn \| none` | `neutralize` | Indirect Prompt Injection defense mode (`neutralize`: neutralizes LLM control tokens/delimiters and audits injection lures; `warn`: logs findings without neutralizing text; `none`: disables prompt injection sanitization). |
 | `--no-sanitize-injections` | boolean | `false` | Disables prompt injection sanitization (unsafe). |
@@ -213,6 +214,7 @@ When you need deeper details on a specific subsystem without context window blow
 | **`console`** | Console entries matching optional `--console-filter` and `--console-level`, console error/warn/log counts. | Targeted log-driven agent debugging, inspecting injected debug tags, and filtering out framework noise. |
 | **`storage`** | Keys, counts, and lengths from `localStorage` and `sessionStorage` by default; masked by default; redacted values when opted in with `--storage` or live `--focus storage` (including offline `show <id> storage`). | Inspecting client-side session state, auth tokens, cached filters, and storage quota bugs. |
 | **`interactive`** | Interactive collection (`count`, `items`, `truncated`), including semantic refs, names, roles, control state, links, rectangles, and CSS paths; `interactive.tree` is added inside `interactive` when `--compact` is set (depth-limited via `--depth`). | Finding `@eN` targets and inspecting controls without performing interactions. |
+| **`session`** | `profileId`, `profileDirectory` (`null` in `--private`), `browserMode`, `lifecycle` (`reused` \| `launched`), `devToolsEndpointPresent`, `lockState`, `persistence` (`status`, `cookieStoreOnDisk`, `note`), and target-origin cookie metadata (never values). | Diagnosing managed/personal login reuse, lock contention, or missing cookie persistence. |
 
 ---
 

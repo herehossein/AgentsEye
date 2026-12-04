@@ -743,9 +743,10 @@ async function acquireProfileLock(
     lockWaitMs?: number;
     busyMessage: string;
   },
-): Promise<fsp.FileHandle> {
+): Promise<{ handle: fsp.FileHandle; lockState: 'acquired' | 'reclaimed-stale' }> {
   const waitMs = options.waitMs ?? options.lockWaitMs ?? 3500;
   const deadline = Date.now() + waitMs;
+  let reclaimedStale = false;
 
   while (true) {
     options.signal?.throwIfAborted();
@@ -761,7 +762,7 @@ async function acquireProfileLock(
       try {
         await lock.writeFile(String(process.pid));
         await lock.datasync().catch(() => {});
-        return lock;
+        return { handle: lock, lockState: reclaimedStale ? 'reclaimed-stale' : 'acquired' };
       } catch (writeError) {
         try {
           await lock.close().catch(() => {});
@@ -794,6 +795,7 @@ async function acquireProfileLock(
                 .then(() => !fs.existsSync(lockPath))
                 .catch(() => false);
               if (removed && Date.now() < deadline) {
+                reclaimedStale = true;
                 continue;
               }
             }
@@ -808,6 +810,7 @@ async function acquireProfileLock(
             .then(() => !fs.existsSync(lockPath))
             .catch(() => false);
           if (removed && Date.now() < deadline) {
+            reclaimedStale = true;
             continue;
           }
         }
@@ -831,7 +834,7 @@ export async function clearManagedSession(
   await assertDataPath(base, profileDirectory);
   const lockPath = path.join(base, 'profiles', profileId, 'inspection.lock');
   await fsp.mkdir(path.dirname(lockPath), { recursive: true, mode: 0o700 });
-  const lock = await acquireProfileLock(lockPath, {
+  const { handle: lock } = await acquireProfileLock(lockPath, {
     signal: options.signal,
     waitMs: options.lockWaitMs ?? 3500,
     busyMessage: `Cannot clear session: managed profile ${profileId} is currently in use. Retry after closing active browser or removing stale lock ${lockPath}.`,
@@ -903,10 +906,19 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
       ...attached,
       profileId: `cdp-${id}`,
       browserMode: options.private ? 'private' : 'isolated-cdp',
+      reused: true,
+      devToolsEndpointPresent: true,
+      lockState: 'none',
     };
   }
   if (options.private) {
-    return { ...(await launchBrowser(options, log)), browserMode: 'private' };
+    return {
+      ...(await launchBrowser(options, log)),
+      browserMode: 'private',
+      reused: false,
+      devToolsEndpointPresent: false,
+      lockState: 'none',
+    };
   }
   const executable = findBrowser(options.browser);
   if (!options.managed) {
@@ -935,6 +947,9 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
           profileId: `personal-${kind}-${id}`,
           browserMode: 'personal',
           profileDirectory: realDirectory,
+          reused: true,
+          devToolsEndpointPresent: true,
+          lockState: 'none',
         };
       } catch (error: any) {
         if (error.cleanupIncomplete) throw error;
@@ -951,7 +966,7 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
   await ensureRootGitignore(base);
   await fsp.mkdir(profileDirectory, { recursive: true, mode: 0o700 });
   const lockPath = path.join(base, 'profiles', profileId, 'inspection.lock');
-  const lock = await acquireProfileLock(lockPath, {
+  const { handle: lock, lockState } = await acquireProfileLock(lockPath, {
     signal: options.signal,
     waitMs: options.lockWaitMs ?? 3500,
     busyMessage: `Managed profile is in use. Retry; after a forced exit, check and remove only ${lockPath}`,
@@ -973,6 +988,7 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
   try {
     options.signal?.throwIfAborted();
     const endpoint = await readDevToolsEndpoint(profileDirectory);
+    const devToolsEndpointPresent = Boolean(endpoint);
     if (endpoint) {
       lease = await attachToCdp(endpoint, {
         ...options,
@@ -989,12 +1005,23 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
         return null;
       });
     }
+    const reused = Boolean(lease);
     log(
-      `${lease ? 'Reusing' : 'Using'} dedicated managed profile ${profileId}; logins are independent of your personal browser`,
+      `${reused ? 'Reusing' : 'Using'} dedicated managed profile ${profileId}; logins are independent of your personal browser`,
     );
     if (!lease)
       lease = await launchProfile({ ...options, browser: executable }, profileDirectory, true, log);
-    return { ...lease, cleanup, executable, profileDirectory, profileId, browserMode: 'managed' };
+    return {
+      ...lease,
+      cleanup,
+      executable,
+      profileDirectory,
+      profileId,
+      browserMode: 'managed',
+      reused,
+      devToolsEndpointPresent,
+      lockState,
+    };
   } catch (error) {
     await cleanup();
     throw error;
