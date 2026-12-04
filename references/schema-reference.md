@@ -305,6 +305,28 @@ export interface MinimalSummary {
         "reason": { "type": "string" }
       }
     },
+    "session": {
+      "type": "object",
+      "properties": {
+        "profileId": { "type": ["string", "null"] },
+        "profileDirectory": { "type": ["string", "null"] },
+        "browserMode": { "type": ["string", "null"] },
+        "lifecycle": { "type": ["string", "null"] },
+        "devToolsEndpointPresent": { "type": "boolean" },
+        "lockState": { "type": "string" },
+        "persistence": {
+          "type": "object",
+          "properties": {
+            "status": { "type": "string" },
+            "cookieStoreOnDisk": { "type": "boolean" },
+            "note": { "type": "string" }
+          }
+        },
+        "targetOrigin": { "type": ["string", "null"] },
+        "cookieCount": { "type": "integer" },
+        "cookies": { "type": "array", "items": { "type": "object" } }
+      }
+    },
     "target": {
       "type": "object",
       "required": ["requestedUrl", "finalUrl", "httpStatus"],
@@ -364,6 +386,7 @@ export interface MinimalSummary {
         "horizontalOverflow": { "type": "boolean" },
         "scrollTrap": { "type": "boolean" },
         "nodes": { "type": "integer" },
+        "touchTargetsBelow44": { "type": ["integer", "null"] },
         "issueCounts": { "type": "object", "additionalProperties": { "type": "integer" } }
       }
     },
@@ -394,6 +417,7 @@ export interface MinimalSummary {
     "dialogs": { "type": "object" },
     "landmarks": { "type": "object" },
     "headings": { "type": ["object", "null"] },
+    "devOverlayDetected": { "type": "boolean" },
     "truncated": { "type": "object", "additionalProperties": { "type": ["boolean", "number"] } },
     "warnings": { "type": "array", "items": { "type": "string" } },
     "warningsCount": { "type": "integer" }

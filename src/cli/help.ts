@@ -168,6 +168,8 @@ Sections: ${Array.from(KNOWN_SECTIONS).join(', ')}
 Output schema (v${SCHEMA_VERSION}): a single JSON object with
   ok, schemaVersion, tool, generatedAt, durationMs,
   target { requestedUrl, finalUrl, title, httpStatus },
+  auth { status, reason },
+  session { profileId, browserMode, lifecycle, persistence, targetOrigin, cookies, ... },
   environment { browser, protocolVersion, browserMode, profileId, profileDirectory, viewport, userAgent, ... },
   page { url, title, metrics, scrollLock, navigator, media, ... },
   dom { selector, selectorMatched, matchCount, allMatches, stats, tree, roots, truncated },

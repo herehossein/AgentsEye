@@ -45,7 +45,7 @@
 - Browser mode switches (--managed, --private, --incognito, --login, --clear-session) are inspection-only; runs, show, diff, and clean reject them. For a busy managed `profiles/<profileId>/inspection.lock`, retry; after forced termination check its owner PID and remove only a stale lock, never browser state.
 - Exit `0`/`report.ok === true` means inspection completed, not a clean page. Inspect `issues`, `network.failures`, `errors.uncaught`. Exit `1`: runtime/DNS failure; `2`: usage/SSRF-policy rejection.
 - For web bugfixes, use before/after runs and `node dist/agentsEye.mjs diff <before-id> <after-id>`; require `summary.newErrors === 0` and `summary.newIssues === 0`, and check the original defect.
-- Avoid `--full` stdout; use `--focus` or `node dist/agentsEye.mjs show <id> <dotted.path>`. Slices available: `issues`, `forms`, `dom`, `network`, `perf`, `console`, `storage`, `interactive`.
+- Avoid `--full` stdout; use `--focus` or `node dist/agentsEye.mjs show <id> <dotted.path>`. Slices available: `issues`, `forms`, `dom`, `network`, `perf`, `console`, `storage`, `interactive`, `session`.
 - `--depth` (0–100) limits tree display with `--focus interactive --compact`, not DOM traversal (`--max-depth`) or collected items. `--no-max-output` removes only the serialization cap, not summary/collection limits; it does not enable `--full`.
 - `--browser-arg` is repeatable and affects newly launched Chromium only, never `--cdp` or reused browsers; preserve its dangerous/ownership-switch denylist.
 - In PowerShell quote refs (`--click '@e1'`) or use bare `e1`; unquoted `@e1` is splatting.
