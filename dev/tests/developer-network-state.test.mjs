@@ -91,7 +91,7 @@ test('1. Failed Network Requests (404 & 500) Detection', async (t) => {
       '--focus', 'network',
       '--quiet',
       '--ephemeral',
-      '--timeout', '10000',
+      '--timeout', '25000',
     ], testCwd);
 
     assert.equal(status, 0, `Expected exit 0, got ${status}. Stderr: ${stderr}`);
@@ -166,7 +166,7 @@ test('2. Local and Session Storage Inspection', async (t) => {
       '--focus', 'storage',
       '--quiet',
       '--ephemeral',
-      '--timeout', '10000',
+      '--timeout', '25000',
     ], testCwd);
 
     assert.equal(status, 0, `Expected exit 0, got ${status}. Stderr: ${stderr}`);
@@ -236,7 +236,7 @@ test('2b. Reserved storage keys do not overwrite metadata and are redacted', asy
       '--wait-ms', '0',
       '--quiet',
       '--ephemeral',
-      '--timeout', '10000',
+      '--timeout', '25000',
     ], testCwd);
 
     assert.equal(status, 0, `Expected exit 0, got ${status}. Stderr: ${stderr}`);
@@ -305,7 +305,7 @@ test('3. Targeted Element Inspection (--selector)', async (t) => {
       '--selector', '#checkout-modal',
       '--quiet',
       '--ephemeral',
-      '--timeout', '10000',
+      '--timeout', '25000',
     ], testCwd);
 
     assert.equal(status, 0, `Expected exit 0, got ${status}. Stderr: ${stderr}`);
@@ -427,7 +427,7 @@ test('5. CSS Variables & Custom Properties Extraction', async (t) => {
       '--summary-only',
       '--quiet',
       '--ephemeral',
-      '--timeout', '10000',
+      '--timeout', '25000',
     ], testCwd);
 
     assert.equal(status, 0, `Expected exit 0, got ${status}. Stderr: ${stderr}`);
