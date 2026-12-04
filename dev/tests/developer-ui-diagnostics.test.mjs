@@ -276,7 +276,7 @@ test('5b. Desktop viewport suppresses small-touch-target, ignores dev overlays, 
 <html>
 <head><meta name="viewport" content="width=device-width"></head>
 <body>
-  ${deepOpen}<button id="nameless-icon" style="width: 24px; height: 24px; padding: 0; border: 0;"></button>${deepClose}
+  ${deepOpen}<button id="nameless-icon" style="width: 22px; height: 22px; padding: 0; border: 0;"></button>${deepClose}
   <nextjs-portal><button id="dev-overlay-btn" style="width: 20px; height: 20px;">Dev</button></nextjs-portal>
 </body>
 </html>`;
@@ -294,7 +294,7 @@ test('5b. Desktop viewport suppresses small-touch-target, ignores dev overlays, 
   const mobileTouch = mobile.report.issues.filter((i) => i.code === 'small-touch-target');
   assert.equal(mobileTouch.length, 1, 'Dev overlay button must be excluded on mobile too');
   assert.ok(
-    mobileTouch[0].message.includes('24x24'),
+    mobileTouch[0].message.includes('22x22'),
     `Dimensions must precede long cssPath in 140-char summary truncation: ${mobileTouch[0].message}`,
   );
 });
@@ -479,7 +479,7 @@ test('F-R5(c): nested shadow roots inside dev overlays are excluded from small-t
 <html>
 <head><meta name="viewport" content="width=device-width"></head>
 <body>
-  <button id="real-small" style="width: 24px; height: 24px; padding: 0; border: 0;"></button>
+  <button id="real-small" style="width: 22px; height: 22px; padding: 0; border: 0;"></button>
   <nextjs-portal></nextjs-portal>
   <vite-error-overlay></vite-error-overlay>
   <script>
@@ -502,7 +502,40 @@ test('F-R5(c): nested shadow roots inside dev overlays are excluded from small-t
   assert.equal(mobile.status, 0, mobile.stderr);
   const mobileTouch = mobile.report.issues.filter((i) => i.code === 'small-touch-target');
   assert.equal(mobileTouch.length, 1, `Nested shadow overlay buttons must be excluded: ${JSON.stringify(mobileTouch)}`);
-  assert.ok(mobileTouch[0].message.includes('24x24'), mobileTouch[0].message);
+  assert.ok(mobileTouch[0].message.includes('22x22'), mobileTouch[0].message);
+});
+
+test('H5: default mobile reporting uses WCAG <24px issues, aggregates <44px in page.metrics.touchTargetsBelow44, and --target-size=hig restores 44px issues', async (t) => {
+  if (!getBrowserOrSkip(t)) return;
+
+  const html = `<!DOCTYPE html>
+<html>
+<head><meta name="viewport" content="width=device-width"></head>
+<body>
+  <button id="below-24" style="width: 20px; height: 20px; padding: 0; border: 0;">Tiny</button>
+  <button id="at-24" style="width: 24px; height: 24px; padding: 0; border: 0;">Min</button>
+  <button id="at-40" style="width: 40px; height: 40px; padding: 0; border: 0;">Mid</button>
+  <button id="at-48" style="width: 48px; height: 48px; padding: 0; border: 0;">Large</button>
+</body>
+</html>`;
+
+  const wcag = await runInspectWithServer(html, ['--focus', 'issues', '--quiet']);
+  assert.equal(wcag.status, 0, wcag.stderr);
+  const wcagTouch = wcag.report.issues.filter((i) => i.code === 'small-touch-target');
+  assert.equal(wcagTouch.length, 1, `Only <24px should fail WCAG by default: ${JSON.stringify(wcagTouch)}`);
+  assert.ok(wcagTouch[0].message.includes('20x20'));
+  assert.equal(wcag.report.layout?.touchTargetsBelow44, 3);
+
+  const hig = await runInspectWithServer(html, ['--target-size=hig', '--focus', 'issues', '--quiet']);
+  assert.equal(hig.status, 0, hig.stderr);
+  const higTouch = hig.report.issues.filter((i) => i.code === 'small-touch-target');
+  assert.equal(higTouch.length, 3, `All three <44px targets should fail under hig: ${JSON.stringify(higTouch)}`);
+  assert.equal(hig.report.layout?.touchTargetsBelow44, 3);
+
+  const desktop = await runInspectWithServer(html, ['--desktop', '--focus', 'issues', '--quiet']);
+  assert.equal(desktop.status, 0, desktop.stderr);
+  assert.equal(desktop.report.issues.filter((i) => i.code === 'small-touch-target').length, 0);
+  assert.equal(desktop.report.layout?.touchTargetsBelow44, null);
 });
 
 test('H3: dev overlays are excluded from interactive, headings, landmarks, dom, and issues by default, and included with --include-dev-overlay', async (t) => {

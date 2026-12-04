@@ -61,6 +61,7 @@ Viewport / emulation:
   --mobile                      Mobile emulation flag (default true for mobile-first auditing)
   --desktop, --no-mobile        Disable mobile emulation (desktop mode; defaults viewport to 1280x800)
   --touch                       Enable touch emulation
+  --target-size <wcag|hig>      Touch-target issue threshold: wcag (<24px, default) or hig (<44px)
   --user-agent <string>         Override the User-Agent
   --color-scheme <light|dark>   Emulate prefers-color-scheme
   --reduced-motion <reduce|no-preference>

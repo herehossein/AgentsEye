@@ -194,6 +194,7 @@ export interface ParsedArgs {
   includeTemplates: boolean;
   includeCssVars: boolean;
   includeDevOverlay: boolean;
+  targetSize: 'wcag' | 'hig';
   a11y: boolean;
   maxA11y: number;
   maxNetwork: number;
@@ -291,6 +292,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     includeTemplates: false,
     includeCssVars: true,
     includeDevOverlay: false,
+    targetSize: 'wcag',
     a11y: false,
     maxA11y: DEFAULTS.maxA11y,
     maxNetwork: DEFAULTS.maxNetwork,
@@ -590,6 +592,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
         break;
       case 'include-dev-overlay':
         options.includeDevOverlay = true;
+        break;
+      case 'target-size':
+        options.targetSize = parseEnum(take(), '--target-size', ['wcag', 'hig'] as const);
         break;
       case 'css-vars':
         options.includeCssVars = true;

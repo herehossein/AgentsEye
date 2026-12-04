@@ -402,7 +402,7 @@ export interface InteractiveItem {
   depth?: number;              // Wrapper depth in composed tree
   interactiveDepth?: number;   // Nesting depth among collected interactive controls
   disabled?: boolean;          // Disabled state
-  smallTouchTarget?: boolean;  // True on touch/mobile runs if bounding box < 44x44 CSS px (excludes dev overlays, disabled controls, inline p>a, text inputs)
+  smallTouchTarget?: boolean;  // True on touch/mobile runs if bounding box is below --target-size threshold (<24x24 for wcag default, <44x44 for hig; excludes dev overlays, disabled controls, inline p>a, text inputs)
   fontSize?: string | null;    // Computed font size
   rect?: {
     viewport: { top: number | null; right: number | null; bottom: number | null; left: number | null; width: number | null; height: number | null };
@@ -558,6 +558,7 @@ export interface FullReport {
       documentScrollWidth: number | null;
       documentScrollHeight: number | null;
       horizontalOverflow: boolean;
+      touchTargetsBelow44?: number | null;
       overflowElements: Array<{
         cssPath: string;
         rect: { top: number | null; right: number | null; bottom: number | null; left: number | null; width: number | null; height: number | null };
@@ -760,7 +761,7 @@ The `issues` array in `minimalSummary` and `report.json` surfaces the following 
 | :--- | :---: | :--- |
 | `horizontal-document-overflow` | `warn` | Document scroll width exceeds the layout viewport: `document.documentElement.scrollWidth > (document.documentElement.clientWidth || innerWidth) + 1`, or unclipped visible overflow elements are sampled in `page.metrics.overflowElements` as `{ cssPath, rect }`. |
 | `scroll-lock-trap-risk` | `error` | `htmlOverflowY` or `bodyOverflowY` is `hidden` or `clip`, and `contentBottom > innerHeight + Math.max(32, innerHeight * 0.1)`. Fixed positioning alone does not trigger this issue. |
-| `small-touch-target` | `info` | Touch/mobile runs only (`options.touch` or `viewport.mobile`): visible interactive control (`isInteractive`) with bounding box `< 44x44` CSS px (and not `<= 1x1`), excluding dev overlays (`nextjs-portal`, `vite-error-overlay` across nested shadow DOM), disabled controls, inline `<p><a>` links, `<textarea>`, and text-entry `<input>` elements; capped at 20 issues. |
+| `small-touch-target` | `info` | Touch/mobile runs only (`options.touch` or `viewport.mobile`): visible interactive control (`isInteractive`) with bounding box below the active `--target-size` threshold (`< 24x24` CSS px for default `wcag` per WCAG 2.2 SC 2.5.8, or `< 44x44` CSS px for `--target-size=hig`, and not `<= 1x1`), excluding dev overlays (`nextjs-portal`, `vite-error-overlay` across nested shadow DOM), disabled controls, inline `<p><a>` links, `<textarea>`, and text-entry `<input>` elements; capped at 20 issues. Controls `< 44x44` CSS px are always aggregated in `page.metrics.touchTargetsBelow44`. |
 | `input-font-below-16px` | `warn` | Form text input element has computed `font-size < 16px`. On iOS WebKit, tapping this input triggers an unwanted automatic page zoom. |
 | `image-missing-alt` | `info` | `<img>` tag without an `alt` attribute or with missing accessibility description. |
 | `duplicate-id` | `warn` | An identical `id` attribute appears on two or more distinct DOM elements in the tree. |

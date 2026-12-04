@@ -85,6 +85,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--mobile` | boolean | `true` | Enables mobile browser viewport meta tag interpretation. Enabled by default under mobile-first philosophy. |
 | `--desktop`, `--no-mobile` | boolean | `false` | Explicitly disables mobile browser emulation (desktop mode; defaults viewport dimensions to `1280x800` unless overridden). |
 | `--touch` | boolean | `false` | Enables touch event emulation and touch hit-testing. Automatically enabled when mobile emulation is active. |
+| `--target-size` | `wcag \| hig` | `wcag` | Touch-target `small-touch-target` issue threshold on touch/mobile runs: `wcag` (`< 24x24` CSS px per WCAG 2.2 SC 2.5.8; controls in the `24–44` px band are aggregated via `page.metrics.touchTargetsBelow44`) or `hig` (`< 44x44` CSS px). Mobile-first `375x667` default is unchanged. |
 | `--user-agent` | `<string>` | Default browser UA | Custom `User-Agent` HTTP header and navigator string. |
 | `--color-scheme` | `light \| dark` | System default | Emulates `prefers-color-scheme` CSS media feature. |
 | `--reduced-motion` | `reduce \| no-preference` | System default | Emulates `prefers-reduced-motion` CSS media feature. |

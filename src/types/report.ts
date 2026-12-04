@@ -313,6 +313,7 @@ export interface FullReport {
       documentScrollWidth: number | null;
       documentScrollHeight: number | null;
       horizontalOverflow: boolean;
+      touchTargetsBelow44?: number | null;
       overflowElements: Array<{
         cssPath: string;
         rect: RectCoordinates;

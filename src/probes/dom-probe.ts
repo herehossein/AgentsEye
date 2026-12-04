@@ -36,6 +36,7 @@ export function makeProbeConfig(options: InspectorOptions): ProbeConfig {
     breakpoints: DEFAULTS.breakpoints,
     maxIssues: DEFAULTS.maxIssues,
     touch: Boolean(options.touch || options.viewport?.mobile),
+    targetSize: options.targetSize || 'wcag',
   };
 }
 
@@ -955,6 +956,7 @@ export function inPageProbe(config) {
     return { count: elements.length, items, truncated: elements.length > config.maxForms };
   };
 
+  let touchTargetsBelow44 = 0;
   const collectInteractive = () => {
     let scopeRoot = null;
     if (typeof config.interactiveScope === 'string' && config.interactiveScope.trim()) {
@@ -1123,6 +1125,21 @@ export function inPageProbe(config) {
       const required =
         Boolean(el.required) || el.getAttribute('aria-required') === 'true' ? true : undefined;
 
+      const isTouchTargetCandidate =
+        config.touch !== false &&
+        (Boolean(config.includeDevOverlay) || !insideDevOverlay(el)) &&
+        !el.disabled &&
+        el.getAttribute('aria-disabled') !== 'true' &&
+        !(el.tagName === 'A' && el.closest('p') && styleValue(style, 'display') === 'inline') &&
+        !['text', 'password', 'email', 'number', 'tel', 'url', 'search'].includes(el.type) &&
+        el.tagName !== 'TEXTAREA' &&
+        isInteractive(el) &&
+        !(width <= 1 && height <= 1);
+      if (isTouchTargetCandidate && (width < 44 || height < 44)) {
+        touchTargetsBelow44 += 1;
+      }
+      const touchThreshold = config.targetSize === 'hig' ? 44 : 24;
+
       items.push({
         ref: refId,
         tag: el.tagName.toLowerCase(),
@@ -1156,16 +1173,7 @@ export function inPageProbe(config) {
         ...(required !== undefined ? { required } : {}),
         rendered: true,
         smallTouchTarget:
-          config.touch !== false &&
-          (Boolean(config.includeDevOverlay) || !insideDevOverlay(el)) &&
-          !el.disabled &&
-          el.getAttribute('aria-disabled') !== 'true' &&
-          !(el.tagName === 'A' && el.closest('p') && styleValue(style, 'display') === 'inline') &&
-          !['text', 'password', 'email', 'number', 'tel', 'url', 'search'].includes(el.type) &&
-          el.tagName !== 'TEXTAREA' &&
-          isInteractive(el) &&
-          !(width <= 1 && height <= 1) &&
-          (width < 44 || height < 44),
+          isTouchTargetCandidate && (width < touchThreshold || height < touchThreshold),
         fontSize: styleValue(style, 'font-size'),
         rect,
         cssPath: cssPath(el),
@@ -1533,6 +1541,7 @@ export function inPageProbe(config) {
   const landmarks = collectLandmarks();
   const headings = collectHeadings();
   const interactive = collectInteractive();
+  page.metrics.touchTargetsBelow44 = config.touch !== false ? touchTargetsBelow44 : null;
   const forms = collectForms();
   const images = collectImages();
   const duplicateIds = collectDuplicateIds();

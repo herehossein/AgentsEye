@@ -77,6 +77,7 @@ export interface InspectorOptions {
   includeTemplates?: boolean;
   includeCssVars?: boolean;
   includeDevOverlay?: boolean;
+  targetSize?: 'wcag' | 'hig';
   styleProps: string[];
   compactStyles?: boolean;
   maxNodes: number;
@@ -156,4 +157,5 @@ export interface ProbeConfig {
   breakpoints: readonly number[];
   maxIssues: number;
   touch?: boolean;
+  targetSize?: 'wcag' | 'hig';
 }

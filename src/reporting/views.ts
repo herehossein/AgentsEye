@@ -45,6 +45,7 @@ export function sanitizeOptionsForReport(options: any, finalUrl: string): any {
     includeTemplates: options.includeTemplates,
     includeCssVars: options.includeCssVars,
     includeDevOverlay: Boolean(options.includeDevOverlay),
+    targetSize: options.targetSize || 'wcag',
     a11y: options.a11y,
     network: options.network,
     console: options.console,
