@@ -1,15 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   parseArgs,
   detectAuthStatus,
   clearManagedSession,
+  findBrowser,
   getManagedProfileInfo,
   attachToCdp,
   inspectPage,
@@ -30,7 +32,12 @@ test('parseArgs: --login sets login: true, implies managed: true and headed: tru
   assert.equal(parsed.login, true);
   assert.equal(parsed.managed, true);
   assert.equal(parsed.headed, true);
+  assert.equal(parsed.explicitHeaded, false);
   assert.equal(parsed.url, 'https://example.com');
+
+  const explicit = parseArgs(['https://example.com', '--managed', '--headed']);
+  assert.equal(explicit.headed, true);
+  assert.equal(explicit.explicitHeaded, true);
 });
 
 test('parseArgs: --interactive-login alias sets login: true, implies managed: true and headed: true', () => {
@@ -1486,4 +1493,121 @@ test('F-R2: waitForInteractiveLogin excludes cross-origin SSO URLs from baseline
     !report.warnings.some((w) => /Interactive login timed out/i.test(w)),
     `Expected /app cookie update to resolve login without collision: ${JSON.stringify(report.warnings)}`,
   );
+});
+
+test('H2: --login flushes persistent cookies via graceful close and --managed --headed detaches across parent exit', async (t) => {
+  let browserPath = null;
+  try {
+    browserPath = findBrowser(null);
+  } catch {
+    browserPath = null;
+  }
+  if (!browserPath) {
+    t.skip('SKIPPED: No installed Chromium browser found on system');
+    return;
+  }
+
+  const tempBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-h2-login-'));
+  const origDataDir = process.env.AGENTSEYE_DATA_DIR;
+  process.env.AGENTSEYE_DATA_DIR = tempBase;
+
+  const server = http.createServer((req, res) => {
+    const cookies = String(req.headers.cookie || '');
+    const hasAuthCookie = cookies.includes('token=persist-secret-xyz123');
+    if (req.url === '/do-login') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Set-Cookie': 'token=persist-secret-xyz123; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax',
+      });
+      res.end('{"ok":true}');
+      return;
+    }
+    if (req.url === '/login') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!DOCTYPE html><html><head><title>Login</title></head><body>
+        <h1>Sign in</h1>
+        <form><input type="password" name="password" /></form>
+        <script>
+          setTimeout(() => {
+            fetch('/do-login', { credentials: 'include' }).then(() => {
+              location.href = '/dashboard';
+            });
+          }, 2500);
+        </script>
+      </body></html>`);
+      return;
+    }
+    if (req.url === '/dashboard') {
+      if (!hasAuthCookie) {
+        res.writeHead(302, { Location: '/login' });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!DOCTYPE html><html><head><title>Dashboard</title></head><body>
+        <main><h1>Authenticated Dashboard</h1><button type="button">Account</button></main>
+      </body></html>`);
+      return;
+    }
+    res.writeHead(204);
+    res.end();
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const dashboardUrl = `http://127.0.0.1:${port}/dashboard`;
+
+  t.after(async () => {
+    await clearManagedSession().catch(() => {});
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+    if (origDataDir !== undefined) process.env.AGENTSEYE_DATA_DIR = origDataDir;
+    else delete process.env.AGENTSEYE_DATA_DIR;
+    fs.rmSync(tempBase, { recursive: true, force: true });
+  });
+
+  const env = { ...process.env, AGENTSEYE_DATA_DIR: tempBase };
+  const runCli = (args) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [bundle, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (d) => (stdout += d));
+      child.stderr.on('data', (d) => (stderr += d));
+      child.on('error', reject);
+      child.on('close', (code) => resolve({ code, stdout, stderr }));
+    });
+
+  // 1. --login completes login, inspects dashboard, and closes Chrome cleanly so cookies flush to disk.
+  const loginRes = await runCli([dashboardUrl, '--login', '--timeout', '20000']);
+  assert.equal(loginRes.code, 0, `Login run failed: ${loginRes.stderr}`);
+  const loginReport = JSON.parse(loginRes.stdout);
+  assert.equal(loginReport.auth?.status, 'authenticated');
+
+  const profileInfo = getManagedProfileInfo();
+  const devToolsFile = path.join(profileInfo.profileDirectory, 'DevToolsActivePort');
+  assert.equal(
+    fs.existsSync(devToolsFile),
+    false,
+    'Newly launched --login browser should be closed cleanly after flushing session',
+  );
+
+  // 2. Subsequent headless --managed run (fresh Chrome launch from disk) must still be authenticated.
+  const nextRes = await runCli([dashboardUrl, '--managed', '--quiet']);
+  assert.equal(nextRes.code, 0, `Subsequent managed run failed: ${nextRes.stderr}`);
+  const nextReport = JSON.parse(nextRes.stdout);
+  assert.equal(nextReport.auth?.status, 'authenticated');
+  assert.ok(nextReport.target?.finalUrl?.endsWith('/dashboard'));
+  assert.equal(nextReport.headings?.items?.[0]?.text, 'Authenticated Dashboard');
+
+  // 3. Explicit --managed --headed detaches and leaves the browser running after parent exits;
+  // clearManagedSession cleanly closes it before cleanup.
+  const headedRes = await runCli([dashboardUrl, '--managed', '--headed', '--quiet']);
+  assert.equal(headedRes.code, 0, `Headed managed run failed: ${headedRes.stderr}`);
+  assert.equal(
+    fs.existsSync(devToolsFile),
+    true,
+    'Detached --managed --headed browser should survive parent CLI exit',
+  );
+  const cleared = await clearManagedSession();
+  assert.equal(cleared.cleared, true);
 });

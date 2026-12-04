@@ -511,7 +511,11 @@ async function launchProfile(
   let cleanupPromise: Promise<void> | undefined;
   const cleanup = () => {
     cleanupPromise ??= (async () => {
-      const mustStop = !persistent || !options.headed || !attached;
+      const mustStop =
+        !persistent ||
+        !options.headed ||
+        !attached ||
+        Boolean(options.login && !options.explicitHeaded);
       let attachmentError: any;
       try {
         if (mustStop) {
@@ -524,7 +528,7 @@ async function launchProfile(
         }
       } finally {
         try {
-          if (mustStop) await stopBrowser(child);
+          if (mustStop) await stopBrowser(child, persistent ? 3_000 : 500);
           else if (attachmentError) throw attachmentError;
         } finally {
           if (!persistent) await removeTempDir(tempDir);
@@ -578,8 +582,8 @@ async function launchProfile(
     log(`Launching ${executable}`);
     child = spawn(executable, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-      detached: process.platform !== 'win32',
+      windowsHide: !options.headed,
+      detached: Boolean(persistent && options.headed) || process.platform !== 'win32',
     });
     let spawnError: any;
     child.stderr?.on('data', (chunk) => {
@@ -627,7 +631,14 @@ async function launchProfile(
       background: Boolean(options.headed && !options.login),
       signal: options.signal,
     });
-    if (persistent && options.headed) {
+    if (persistent && options.headed && !(options.login && !options.explicitHeaded)) {
+      const devToolsFile = path.join(tempDir, 'DevToolsActivePort');
+      if (!fs.existsSync(devToolsFile)) {
+        const pathname = new URL(attached.endpoint).pathname;
+        await fsp
+          .writeFile(devToolsFile, `${port}\n${pathname}\n`, { encoding: 'utf8', mode: 0o600 })
+          .catch(() => {});
+      }
       child.stdout?.destroy();
       child.stderr?.destroy();
       child.unref();
@@ -969,9 +980,12 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
         background: !options.login,
         timeoutMs: Math.min(options.timeoutMs, 1_500),
         commandTimeoutMs: options.timeoutMs,
-      }).catch((error: any) => {
+      }).catch(async (error: any) => {
         if (error.cleanupIncomplete) throw error;
         options.signal?.throwIfAborted();
+        await fsp
+          .rm(path.join(profileDirectory, 'DevToolsActivePort'), { force: true })
+          .catch(() => {});
         return null;
       });
     }
@@ -987,7 +1001,7 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
   }
 }
 
-export async function stopBrowser(child?: ChildProcess): Promise<void> {
+export async function stopBrowser(child?: ChildProcess, graceMs = 500): Promise<void> {
   if (!child?.pid) return;
   const exited = () => child.exitCode !== null || child.signalCode !== null;
   const waitForExit = (timeoutMs: number) =>
@@ -1035,7 +1049,7 @@ export async function stopBrowser(child?: ChildProcess): Promise<void> {
       }
     }
   };
-  await waitForExit(500);
+  await waitForExit(graceMs);
   let failure: string | undefined;
   if (!exited()) {
     failure = kill('SIGTERM');

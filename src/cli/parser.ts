@@ -156,6 +156,7 @@ export interface ParsedArgs {
   allowRemoteCdp: boolean;
   browser: string | null;
   headed: boolean;
+  explicitHeaded: boolean;
   noSandbox: boolean;
   ignoreCertificateErrors: boolean;
   noProxy: boolean;
@@ -250,6 +251,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     allowRemoteCdp: false,
     browser: null,
     headed: false,
+    explicitHeaded: false,
     noSandbox: false,
     ignoreCertificateErrors: false,
     noProxy: false,
@@ -412,6 +414,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
         break;
       case 'headed':
         options.headed = true;
+        options.explicitHeaded = true;
         break;
       case 'no-sandbox':
         options.noSandbox = true;
