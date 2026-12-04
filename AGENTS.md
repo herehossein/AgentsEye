@@ -6,8 +6,8 @@
 - **Read Order**:
   - Tier 1 (Every session): This router, docs/current-task.md, docs/rules.md → "Part 1 — Principles (Tier 1)".
   - Tier 2 (Surface-specific): Shared primitives → docs/reusable.md → "Part 1 — Quick-Lookup"; Architecture/flows → docs/architecture.md; Commands/deps → docs/stack.md; Domain/vocabulary → docs/project.md; Area gotchas → docs/rules.md → "Part 2 — Reference Inventories (Tier 2)".
-  - Tier 3 (Triggers): Backlog start → docs/feature.md (target ID); Task close → docs/done.md (newest 5 entries).
-- **Task Start**: Path 1 (backlog): expand in docs/current-task.md → execute → Close → remove from feature.md → clear current-task.md. Path 2 (pre-written current-task.md): execute → Close → clear current-task.md. Path 3 (direct chat): execute → Close.
+  - Tier 3 (Triggers): Backlog start → docs/features.md (target ID); Task close → docs/done.md (newest 5 entries).
+- **Task Start**: Path 1 (backlog): expand in docs/current-task.md → execute → Close → remove from features.md → clear current-task.md. Path 2 (pre-written current-task.md): execute → Close → clear current-task.md. Path 3 (direct chat): execute → Close.
 - **Closing Steps**: 1. Verify (run §0 commands); 2. Evolution Check (apply docs/rules.md → "Documentation Evolution Protocol"); 3. Failure Class (check newest 5 entries in docs/done.md); 4. Log (append entry to docs/done.md); 5. Path cleanup.
 - **Reusable-First Law**: Check docs/reusable.md before writing helpers. Register new cross-cutting primitives in docs/reusable.md before task closure.
 - **Definition of Done**: Relevant §0 commands pass with real output in docs/done.md Evidence line.
