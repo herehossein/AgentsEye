@@ -205,7 +205,15 @@ export interface MinimalSummary {
     skipped?: number;
     skipReasons?: string[];
     diff: unknown | null;
-    actions?: Array<Record<string, unknown>>;
+    actions?: Array<{
+      type: string;
+      target: string;
+      status: string;
+      effect?: 'navigation' | 'storage' | 'dom' | 'network' | 'none';
+      settledAfterMs?: number;
+      note?: string;
+      reason?: string;
+    }>;
   };
 
   /** True when framework dev overlays (nextjs-portal, vite-error-overlay) were detected */

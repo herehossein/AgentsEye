@@ -48,6 +48,7 @@ export interface InspectorOptions {
   networkIdle: boolean;
   waitForSelector?: string;
   waitAfter?: string | null;
+  actionSettleMs?: number;
   colorScheme?: 'light' | 'dark';
   reducedMotion?: 'reduce' | 'no-preference';
   timezone?: string;

@@ -575,6 +575,9 @@ export function minimalSummary(report: any): any {
         type: a.type,
         target: a.value || a.target?.name || a.target?.id || '@ref',
         status: a.status,
+        ...(a.effect ? { effect: a.effect } : {}),
+        ...(a.settledAfterMs !== undefined ? { settledAfterMs: a.settledAfterMs } : {}),
+        ...(a.note ? { note: a.note } : {}),
         reason: a.reason,
       }));
     }
@@ -1016,6 +1019,9 @@ export function queryReport(report: any, query: unknown, options: any = {}): any
       value: a.value,
       automatic: a.automatic,
       status: a.status,
+      ...(a.effect ? { effect: a.effect } : {}),
+      ...(a.settledAfterMs !== undefined ? { settledAfterMs: a.settledAfterMs } : {}),
+      ...(a.note ? { note: a.note } : {}),
       reason: a.reason ?? null,
       target: a.target ?? null,
       after: a.after ?? null,

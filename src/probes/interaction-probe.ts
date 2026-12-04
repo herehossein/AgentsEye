@@ -489,8 +489,29 @@ export function inPageInteractionProbe(command, safety) {
     const vpScroll = viewportScrollInfo();
     const container = findScrollContainerAtCenter();
     const vcs = getVisualCenterAndScale();
+    const hashStorage = (store) => {
+      try {
+        if (!store) return '';
+        const pairs = [];
+        for (let i = 0; i < store.length; i += 1) {
+          const k = store.key(i);
+          if (k != null) pairs.push(`${k}=${store.getItem(k) ?? ''}`);
+        }
+        pairs.sort();
+        let h = 2166136261;
+        const s = pairs.join('\n');
+        for (let i = 0; i < s.length; i += 1) {
+          h ^= s.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        return `${pairs.length}:${s.length}:${(h >>> 0).toString(16)}`;
+      } catch {
+        return 'err';
+      }
+    };
     return {
       ...context,
+      storageDigest: `${hashStorage(typeof localStorage !== 'undefined' ? localStorage : null)}|${hashStorage(typeof sessionStorage !== 'undefined' ? sessionStorage : null)}`,
       scroll: { x: vpScroll.x, y: vpScroll.y },
       scrollMax: {
         x: vpScroll.maxX,

@@ -77,6 +77,7 @@ Loading / waiting:
                                 timeout warns and continues; document/URL changes stop waiting;
                                 no visibility, shadow/frame or semantic-ref matching
   --wait-ms <ms>                Extra settle time after load (default ${DEFAULTS.waitMs})
+  --action-settle-ms <ms>       Max settle window per interaction (default 2000)
   --idle-ms <ms>                Network-idle window (default ${DEFAULTS.idleMs})
   --no-network-idle             Skip the network-idle wait
 

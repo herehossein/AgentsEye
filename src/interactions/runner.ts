@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { sleep } from '../utils/helpers.js';
 import { CdpClient, evaluate } from '../cdp/client.js';
 import { waitForSelector } from '../cdp/capture.js';
@@ -327,6 +328,19 @@ export async function performInteractions(
   let stop = false;
   let inputSent = false;
   const actionBeforeSnapshots = new WeakMap<any, any>();
+  const actionMeta = new WeakMap<
+    any,
+    {
+      startedAt: number;
+      beforeCookieDigest: string | null;
+      beforeNonStreamingCount: number;
+      beforeEntryCount: number;
+    }
+  >();
+  const settleCeilingMs = Math.max(
+    0,
+    Math.min(30_000, Number.isFinite(options.actionSettleMs) ? options.actionSettleMs : 2_000),
+  );
   const flushFrames = () =>
     evaluate(
       cdp,
@@ -346,6 +360,8 @@ export async function performInteractions(
       value: String(action.value ?? ''),
       automatic,
       status: 'skipped',
+      effect: 'none',
+      settledAfterMs: 0,
       reason: null,
       target: null,
       after: null,
@@ -353,12 +369,41 @@ export async function performInteractions(
     };
     actionBeforeSnapshots.set(record, telemetry.afterSnapshot);
     telemetry.actions.push(record);
+    const actionStartedAt = Date.now();
+    const preActionActiveIds = new Set<string>(
+      captureState?.network?.activeRequests instanceof Map
+        ? captureState.network.activeRequests.keys()
+        : [],
+    );
+    const beforeNonStreamingCount = captureState?.nonStreamingStartedCount ?? 0;
+    const beforeEntryCount = captureState?.network?.entries?.length ?? 0;
+    const hasNewNetwork = () =>
+      (captureState?.nonStreamingStartedCount ?? 0) > beforeNonStreamingCount ||
+      (captureState?.network?.entries?.slice?.(beforeEntryCount) ?? []).some(
+        (e: any) =>
+          !e?.streaming && e?.resourceType !== 'WebSocket' && e?.resourceType !== 'EventSource',
+      );
+    const hasPendingPostActionRequest = () => {
+      const activeMap = captureState?.network?.activeRequests;
+      if (!(activeMap instanceof Map)) return false;
+      for (const [reqId, reqInfo] of activeMap.entries()) {
+        if (!preActionActiveIds.has(reqId) && !reqInfo?.streaming) return true;
+      }
+      return false;
+    };
     try {
       const live = {
         ...(await probe({ op: 'snapshot' })),
         ...getTelemetryState(),
       };
       actionBeforeSnapshots.set(record, live);
+      const beforeCookieDigest = await getOriginCookieDigest(cdp, live?.url, evaluationOptions);
+      actionMeta.set(record, {
+        startedAt: actionStartedAt,
+        beforeCookieDigest,
+        beforeNonStreamingCount,
+        beforeEntryCount,
+      });
       if (!sameDocument(live)) {
         stop = true;
         record.reason = 'Document or URL changed; remaining interactions stopped';
@@ -559,8 +604,41 @@ export async function performInteractions(
         return;
       }
       record.status = 'performed';
-      if (action.type !== 'scroll') {
-        await sleep(150, options.signal);
+      if (action.type !== 'scroll' && settleCeilingMs > 0) {
+        await sleep(Math.min(120, settleCeilingMs), options.signal);
+        let sawNetwork = hasNewNetwork() || hasPendingPostActionRequest();
+        const quickQuietMs = Math.min(250, settleCeilingMs);
+        while (Date.now() - actionStartedAt < settleCeilingMs) {
+          options.signal?.throwIfAborted();
+          if (hasPendingPostActionRequest()) {
+            sawNetwork = true;
+            await sleep(
+              Math.min(50, Math.max(1, settleCeilingMs - (Date.now() - actionStartedAt))),
+              options.signal,
+            );
+            continue;
+          }
+          if (sawNetwork) {
+            await sleep(
+              Math.min(80, Math.max(0, settleCeilingMs - (Date.now() - actionStartedAt))),
+              options.signal,
+            );
+            if (hasPendingPostActionRequest()) continue;
+            break;
+          }
+          const currentTelemetry = getTelemetryState();
+          const beforeTelemetry = actionBeforeSnapshots.get(record);
+          const hasNewInMemoryTelemetry =
+            currentTelemetry.console.length > (beforeTelemetry?.console?.length ?? 0) ||
+            currentTelemetry.errors.uncaught.length >
+              (beforeTelemetry?.errors?.uncaught?.length ?? 0);
+          if (hasNewInMemoryTelemetry || Date.now() - actionStartedAt >= quickQuietMs) break;
+          await sleep(
+            Math.min(50, Math.max(1, settleCeilingMs - (Date.now() - actionStartedAt))),
+            options.signal,
+          );
+          if (hasNewNetwork() || hasPendingPostActionRequest()) sawNetwork = true;
+        }
       }
     } catch (error: any) {
       record.status = 'failed';
@@ -570,15 +648,31 @@ export async function performInteractions(
       if (options.signal?.aborted) throw error;
     } finally {
       try {
+        const beforeSnap = actionBeforeSnapshots.get(record) ?? telemetry.afterSnapshot;
         const afterFull = {
           ...(await probe({ op: 'snapshot' })),
           ...getTelemetryState(),
         };
         record.after = compactActionSnapshot(afterFull);
-        record.diff = diffInteractionSnapshots(
-          actionBeforeSnapshots.get(record) ?? telemetry.afterSnapshot,
-          afterFull,
+        record.diff = diffInteractionSnapshots(beforeSnap, afterFull);
+        const meta = actionMeta.get(record);
+        const afterCookieDigest = await getOriginCookieDigest(
+          cdp,
+          afterFull?.url ?? beforeSnap?.url,
+          evaluationOptions,
         );
+        record.settledAfterMs = Math.max(0, Date.now() - (meta?.startedAt ?? actionStartedAt));
+        record.effect = computeActionEffect({
+          diff: record.diff,
+          beforeCookieDigest: meta?.beforeCookieDigest ?? null,
+          afterCookieDigest,
+          beforeStorageDigest: beforeSnap?.storageDigest,
+          afterStorageDigest: afterFull?.storageDigest,
+          networkChanged: hasNewNetwork(),
+        });
+        if (record.status === 'performed' && record.effect === 'none') {
+          record.note = `performed; no observable change within ${record.settledAfterMs} ms — verify with a follow-up run`;
+        }
         telemetry.afterSnapshot = afterFull;
         if (!sameDocument(afterFull)) {
           stop = true;
@@ -670,11 +764,39 @@ export async function performInteractions(
           ...(await probe({ op: 'snapshot' })),
           ...getTelemetryState(),
         };
+        const beforeSnap = actionBeforeSnapshots.get(lastAction) ?? telemetry.beforeSnapshot;
         lastAction.after = compactActionSnapshot(afterFull);
-        lastAction.diff = diffInteractionSnapshots(
-          actionBeforeSnapshots.get(lastAction) ?? telemetry.beforeSnapshot,
-          afterFull,
-        );
+        lastAction.diff = diffInteractionSnapshots(beforeSnap, afterFull);
+        const meta = actionMeta.get(lastAction);
+        if (meta) {
+          const afterCookieDigest = await getOriginCookieDigest(
+            cdp,
+            afterFull?.url ?? beforeSnap?.url,
+            evaluationOptions,
+          );
+          const networkChanged =
+            (captureState?.nonStreamingStartedCount ?? 0) > meta.beforeNonStreamingCount ||
+            (captureState?.network?.entries?.slice?.(meta.beforeEntryCount) ?? []).some(
+              (e: any) =>
+                !e?.streaming &&
+                e?.resourceType !== 'WebSocket' &&
+                e?.resourceType !== 'EventSource',
+            );
+          lastAction.effect = computeActionEffect({
+            diff: lastAction.diff,
+            beforeCookieDigest: meta.beforeCookieDigest,
+            afterCookieDigest,
+            beforeStorageDigest: beforeSnap?.storageDigest,
+            afterStorageDigest: afterFull?.storageDigest,
+            networkChanged,
+          });
+          lastAction.settledAfterMs = Math.max(0, Date.now() - meta.startedAt);
+          if (lastAction.effect === 'none') {
+            lastAction.note = `performed; no observable change within ${lastAction.settledAfterMs} ms — verify with a follow-up run`;
+          } else {
+            delete lastAction.note;
+          }
+        }
         telemetry.afterSnapshot = afterFull;
         if (!sameDocument(afterFull)) {
           stop = true;
@@ -698,10 +820,12 @@ export async function performInteractions(
     if (telemetry.beforeSnapshot) {
       delete telemetry.beforeSnapshot.console;
       delete telemetry.beforeSnapshot.errors;
+      delete telemetry.beforeSnapshot.storageDigest;
     }
     if (telemetry.afterSnapshot) {
       delete telemetry.afterSnapshot.console;
       delete telemetry.afterSnapshot.errors;
+      delete telemetry.afterSnapshot.storageDigest;
     }
     if (inputSent && beforeProbe) {
       options.signal?.throwIfAborted();
@@ -730,12 +854,84 @@ export async function performInteractions(
     if (telemetry.beforeSnapshot) {
       delete telemetry.beforeSnapshot.console;
       delete telemetry.beforeSnapshot.errors;
+      delete telemetry.beforeSnapshot.storageDigest;
     }
     if (telemetry.afterSnapshot) {
       delete telemetry.afterSnapshot.console;
       delete telemetry.afterSnapshot.errors;
+      delete telemetry.afterSnapshot.storageDigest;
     }
     await cleanupDomRefs(cdp, { ...evaluationOptions, signal: undefined });
   }
   return telemetry;
+}
+
+async function getOriginCookieDigest(
+  cdp: CdpClient,
+  url: unknown,
+  evaluationOptions: any,
+): Promise<string | null> {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
+  try {
+    const res = await cdp.send(
+      'Network.getCookies',
+      { urls: [url] },
+      {
+        timeoutMs: Math.min(evaluationOptions.timeoutMs ?? 2_000, 1_500),
+        signal: evaluationOptions.signal,
+      },
+    );
+    if (!Array.isArray(res?.cookies)) return null;
+    const hash = createHash('sha256');
+    const normalized = res.cookies
+      .map(
+        (c: any) =>
+          `${c?.domain ?? ''}\0${c?.path ?? ''}\0${c?.name ?? ''}\0${c?.value ?? ''}\0${c?.expires ?? ''}\0${Boolean(c?.httpOnly)}\0${Boolean(c?.secure)}\0${c?.sameSite ?? ''}`,
+      )
+      .sort();
+    for (const row of normalized) hash.update(`${row}\n`);
+    return hash.digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+type ActionEffect = 'navigation' | 'storage' | 'dom' | 'network' | 'none';
+
+function computeActionEffect({
+  diff,
+  beforeCookieDigest,
+  afterCookieDigest,
+  beforeStorageDigest,
+  afterStorageDigest,
+  networkChanged,
+}: {
+  diff: any;
+  beforeCookieDigest: string | null;
+  afterCookieDigest: string | null;
+  beforeStorageDigest?: string;
+  afterStorageDigest?: string;
+  networkChanged: boolean;
+}): ActionEffect {
+  if (diff?.navigationChanged || diff?.urlChanged) return 'navigation';
+  const cookieChanged =
+    beforeCookieDigest !== null &&
+    afterCookieDigest !== null &&
+    beforeCookieDigest !== afterCookieDigest;
+  const webStorageChanged = Boolean(
+    beforeStorageDigest && afterStorageDigest && beforeStorageDigest !== afterStorageDigest,
+  );
+  if (cookieChanged || webStorageChanged) return 'storage';
+  const s = diff?.summary;
+  if (
+    (s?.added ?? 0) > 0 ||
+    (s?.removed ?? 0) > 0 ||
+    (s?.layoutChanged ?? 0) > 0 ||
+    (s?.stateChanged ?? 0) > 0 ||
+    diff?.scrollChanged
+  ) {
+    return 'dom';
+  }
+  if (networkChanged) return 'network';
+  return 'none';
 }

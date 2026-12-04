@@ -479,6 +479,9 @@ export interface InteractiveDeltaActionSummary {
   type: string;
   target: string;
   status: string;
+  effect?: 'navigation' | 'storage' | 'dom' | 'network' | 'none';
+  settledAfterMs?: number;
+  note?: string;
   reason?: string;
 }
 

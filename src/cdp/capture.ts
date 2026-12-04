@@ -35,6 +35,7 @@ export interface CaptureState {
   finalUrl: string | null;
   loadFired: boolean;
   inflight: number;
+  nonStreamingStartedCount: number;
   lastNetworkActivity: number;
   dispose: () => void;
 }
@@ -60,6 +61,7 @@ export function attachCaptureHandlers(cdp: CdpClient, options: any): CaptureStat
     finalUrl: null,
     loadFired: false,
     inflight: 0,
+    nonStreamingStartedCount: 0,
     lastNetworkActivity: Date.now(),
     dispose: () => {
       for (const off of disposers.splice(0)) off();
@@ -109,7 +111,10 @@ export function attachCaptureHandlers(cdp: CdpClient, options: any): CaptureStat
     }
     const streaming = isStreaming(params.type);
     setActive(params.requestId, { streaming });
-    if (!streaming) state.lastNetworkActivity = Date.now();
+    if (!streaming) {
+      state.nonStreamingStartedCount += 1;
+      state.lastNetworkActivity = Date.now();
+    }
     // Telemetry caps must never truncate the independent idle tracker.
     state.network.requests.delete(params.requestId);
     if (!options.network) return;

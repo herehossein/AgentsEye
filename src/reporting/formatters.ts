@@ -752,7 +752,12 @@ export function serializeOutput(report: any, options: any = {}): string {
       for (const act of rawActions) {
         if (!act) continue;
         if (act.status === 'executed' || act.status === 'performed') {
-          actionLines.push(`✓ Executed ${act.type} on ${formatActionTarget(act)}`);
+          const effectNote = act.note
+            ? ` (${act.note})`
+            : act.effect
+              ? ` [effect=${act.effect}, ${act.settledAfterMs ?? 0}ms]`
+              : '';
+          actionLines.push(`✓ Executed ${act.type} on ${formatActionTarget(act)}${effectNote}`);
         } else if (act.status === 'skipped') {
           actionLines.push(
             `⚠ Skipped ${act.type} on ${formatActionTarget(act)}: ${act.reason || 'safety gate'}`,

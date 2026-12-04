@@ -177,6 +177,7 @@ export interface ParsedArgs {
   waitFor: string | null;
   waitAfter: string | null;
   waitMs: number;
+  actionSettleMs: number;
   idleMs: number;
   networkIdle: boolean;
   selector: string | null;
@@ -273,6 +274,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     waitFor: null,
     waitAfter: null,
     waitMs: DEFAULTS.waitMs,
+    actionSettleMs: 2_000,
     idleMs: DEFAULTS.idleMs,
     networkIdle: true,
     selector: null,
@@ -536,6 +538,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
       }
       case 'wait-ms':
         options.waitMs = parseInteger(take(), '--wait-ms', { min: 0, max: 120_000 });
+        break;
+      case 'action-settle-ms':
+        options.actionSettleMs = parseInteger(take(), '--action-settle-ms', {
+          min: 0,
+          max: 30_000,
+        });
         break;
       case 'idle-ms':
         options.idleMs = parseInteger(take(), '--idle-ms', { min: 0, max: 120_000 });
