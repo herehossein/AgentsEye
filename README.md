@@ -90,11 +90,19 @@ flowchart LR
 | **Responsive snapshots**                 | `--matrix` samples mobile and Tailwind breakpoints; `--viewports` selects a custom series. Retained checks capture a screenshot per viewport; private mode does not. | Supports cross-breakpoint review in Chromium, not testing every physical device or browser.                                                         |
 | **Layout, form & accessibility signals** | Bounds, visibility reasons, scroll-lock risks, touch-target/input-font warnings, sampled text contrast, and opt-in Chromium AX data (`--a11y`).                      | Provides CSS paths and usability signals—not a complete accessibility audit.                                                                        |
 | **Shared login & isolated CDP**          | Default checks use an authorized personal browser or a persistent managed profile; explicit `--cdp` still creates a fresh incognito context/tab.                     | Reuses shared cookies where authorized, or supports isolated/header-authenticated checks. `--header` values apply only to the exact initial origin. |
-| **Best-effort safeguards**               | Recognized credential masking, prompt-injection heuristics, and interaction policy checks.                                                                           | Reduces known risks; page data remains untrusted. See the [security model](references/security-model.md).                                           |
+| **Best-effort safeguards**               | Recognized credential masking, prompt-injection heuristics, and interaction policy checks.                                                                           | Reduces known risks; page data remains untrusted. See the [security model](skills/agents-eye/references/security-model.md).                                           |
 
 ## 5. How to Use as an AI Agent Skill
 
 The skill explains when to check a page in the browser and how to read the results. Install it in an assistant that supports skills and is allowed to run terminal commands. Then give it the page URL and your task, and ask it to use agentsEye.
+
+### Install via Skills CLI (`skills.sh`)
+
+```bash
+npx skills add herehossein/AgentsEye
+```
+
+Installs `skills/agents-eye/` (`SKILL.md`, `agentsEye.mjs`, and `references/`) directly for supported assistants (Claude Code, Cursor, Gemini CLI, Codex, Antigravity, etc.). Or copy `skills/agents-eye/` directly from a cloned repository.
 
 ### Install from the Release ZIP
 
@@ -157,7 +165,7 @@ Ask your assistant:
 
    → Repeat the same viewport/actions, run `node agentsEye.mjs diff <before-id> <after-id>`, and check both regression counters and the original defect. Use `--matrix` to review `matrix.snapshots` separately.
 
-Use interactions only on trusted applications; the [interaction safety gates](references/interactive-refs-guide.md) still apply.
+Use interactions only on trusted applications; the [interaction safety gates](skills/agents-eye/references/interactive-refs-guide.md) still apply.
 
 ## 6. Getting Started and Optional Commands
 
@@ -178,7 +186,7 @@ Default checks try an already-running, authorized personal browser first, using 
 - **`--clear-session`** clears stored profile and authentication data for the active managed profile (can be run standalone without a URL or alongside an inspection).
 - **`--private` / `--incognito`** uses empty disposable browser state and in-memory output, with no saved JSON/DOM or automatic screenshots. It rejects `--out`/`--screenshot` exports and cannot support later `show`/`diff`. See the privacy limits below.
 
-Personal and managed checks open a **new background tab**, not an existing or active tab. It shares cookies and `localStorage`, not an existing tab's `sessionStorage` or in-memory state; the browser-selected default context is not guaranteed to be your foreground GUI profile. Visiting a page can change shared authentication/storage indirectly. Cleanup closes only the owned tab and opener-proven popups, never unrelated tabs or personal/attached processes. See [browser profiles, consent and retention](references/browser-profiles-and-retention.md) for setup and stale-lock recovery.
+Personal and managed checks open a **new background tab**, not an existing or active tab. It shares cookies and `localStorage`, not an existing tab's `sessionStorage` or in-memory state; the browser-selected default context is not guaranteed to be your foreground GUI profile. Visiting a page can change shared authentication/storage indirectly. Cleanup closes only the owned tab and opener-proven popups, never unrelated tabs or personal/attached processes. See [browser profiles, consent and retention](skills/agents-eye/references/browser-profiles-and-retention.md) for setup and stale-lock recovery.
 
 ### Run It Yourself (Optional)
 
@@ -244,7 +252,7 @@ node agentsEye.mjs <url> --click "#load-results" --wait-after "#results[data-rea
 
 `--wait-after` checks main-document selector existence once after the entire action sequence, only if an explicit action and the final action were performed without a safety stop. It does not check visibility, shadow DOM, or iframe content. A pre-existing container can match too soon.
 
-Read-only and exploration-only runs do not wait. `--timeout` limits the wait; a timeout warns and inspection continues without retrying inputs. Document/URL changes stop the wait. See the [interaction guide](references/interactive-refs-guide.md#post-action-readiness) for the full behavior.
+Read-only and exploration-only runs do not wait. `--timeout` limits the wait; a timeout warns and inspection continues without retrying inputs. Document/URL changes stop the wait. See the [interaction guide](skills/agents-eye/references/interactive-refs-guide.md#post-action-readiness) for the full behavior.
 
 For multiple screen sizes, `--matrix` stores separate snapshots in `matrix.snapshots`. A normal `diff` compares only the primary snapshot, so review the other sizes separately.
 
@@ -279,7 +287,7 @@ When a command finishes, it returns a status number called an **exit code**. Thi
 
 For a before/after comparison, check `summary.newErrors === 0` and `summary.newIssues === 0`. Still verify the original defect and review network failures and layout/style differences separately.
 
-See the [CLI reference](references/cli-reference.md) for all exit codes and the [report reference](references/schema-reference.md) for JSON fields.
+See the [CLI reference](skills/agents-eye/references/cli-reference.md) for all exit codes and the [report reference](skills/agents-eye/references/schema-reference.md) for JSON fields.
 
 </details>
 
@@ -307,7 +315,7 @@ node agentsEye.mjs clean <run-id>
 Deleting an inspection also deletes its saved screenshots, never its browser profile or login; concurrent cleanups may overcount. `clean` without an ID or a cleanup option deletes nothing and exits `2`.
 Browser mode switches (--managed, --private, --incognito, --login, --clear-session) are inspection-only; runs, show, diff, and clean reject them.
 
-For a sensitive one-time check, use `--private` (alias `--incognito`), not just `--temp` or `--ephemeral`. Private output remains available in memory/stdout, but saved reports are not queryable after exit and explicit exports are rejected even with `--allow-outside-cwd`. Success, errors and catchable signals trigger best-effort cleanup of owned temporary artifacts and browser state. Forced exits, crashes, power loss or locked files can leave data; deletion is **not secure erasure**, and stdout, agent transcripts and backups cannot be retracted. See the [retention guide](references/browser-profiles-and-retention.md).
+For a sensitive one-time check, use `--private` (alias `--incognito`), not just `--temp` or `--ephemeral`. Private output remains available in memory/stdout, but saved reports are not queryable after exit and explicit exports are rejected even with `--allow-outside-cwd`. Success, errors and catchable signals trigger best-effort cleanup of owned temporary artifacts and browser state. Forced exits, crashes, power loss or locked files can leave data; deletion is **not secure erasure**, and stdout, agent transcripts and backups cannot be retracted. See the [retention guide](skills/agents-eye/references/browser-profiles-and-retention.md).
 
 <details>
 <summary><strong>Other Cleanup Options (Advanced)</strong></summary>
@@ -373,7 +381,7 @@ Remove only the temporary messages with that label after the fix—not every `co
 
 </details>
 
-See the [Log-Driven Debugging Guide](references/log-driven-debugging.md) for more examples.
+See the [Log-Driven Debugging Guide](skills/agents-eye/references/log-driven-debugging.md) for more examples.
 
 ## 9. Layout Shift vs Intentional Animations (CLS vs Motion)
 
@@ -392,9 +400,9 @@ Modern web apps use intentional motion (marquee tickers, slide-ins, accordion ex
 - Dynamic content injected into document flow without placeholder dimensions.
 - Unintended displacement of surrounding content from layout-affecting transitions (`top`, `margin`, `height`).
 
-Consult the [Layout Shift Guide](references/layout-shift-guide.md) for details.
+Consult the [Layout Shift Guide](skills/agents-eye/references/layout-shift-guide.md) for details.
 
-Consult the [Interactive Refs Guide](references/interactive-refs-guide.md) for semantic ref locators, scoping, and interaction safety.
+Consult the [Interactive Refs Guide](skills/agents-eye/references/interactive-refs-guide.md) for semantic ref locators, scoping, and interaction safety.
 
 ## 10. Safety and Limitations
 
@@ -430,7 +438,7 @@ Browser inspection does not read framework component state, closed shadow roots,
 
 Shared browser contexts never receive global permission/download overrides. `--private --cdp` discards tool reports but leaves the external browser/profile intact. `--browser-arg` affects newly launched browsers only, not reused browsers or `--cdp`; dangerous/ownership switches are denied.
 
-See the [security model](references/security-model.md) for exact rules on IP addresses, header scope, browser ports, scoped download denial, and cleanup, and the [interaction guide](references/interactive-refs-guide.md) for skipped actions.
+See the [security model](skills/agents-eye/references/security-model.md) for exact rules on IP addresses, header scope, browser ports, scoped download denial, and cleanup, and the [interaction guide](skills/agents-eye/references/interactive-refs-guide.md) for skipped actions.
 
 </details>
 

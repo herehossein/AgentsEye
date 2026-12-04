@@ -40,7 +40,7 @@ function checkLinks(filePath) {
 }
 
 test('every relative link in SKILL.md resolves to an existing file', () => {
-  const broken = checkLinks(path.join(REPO_ROOT, 'skill/SKILL.md'));
+  const broken = checkLinks(path.join(REPO_ROOT, 'skills/agents-eye/SKILL.md'));
   assert.deepEqual(broken, [], `Broken links in SKILL.md: ${JSON.stringify(broken)}`);
 });
 
@@ -55,26 +55,31 @@ test('every relative link in README.fa.md resolves to an existing file', () => {
 });
 
 test('SKILL.md is <= 16 KB (16384 bytes) with LF and CRLF', () => {
-  const lf = fs.readFileSync(path.join(REPO_ROOT, 'skill/SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+  const lf = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
   for (const [ending, content] of [['LF', lf], ['CRLF', lf.replace(/\n/g, '\r\n')]]) {
     const size = Buffer.byteLength(content, 'utf8');
     assert.ok(size <= 16384, `SKILL.md ${ending} size ${size} exceeds 16384 bytes`);
   }
 });
 
-test('no npx invocations remain in SKILL.md, README.md, README.fa.md, dist/agentsEye.mjs, package.json', () => {
-  const filesToCheck = ['skill/SKILL.md', 'README.md', 'README.fa.md', 'dist/agentsEye.mjs', 'skill/agentsEye.mjs', 'package.json'];
-  for (const file of filesToCheck) {
+test('no disallowed npx invocations remain in docs, bundle, or package.json', () => {
+  for (const file of ['skills/agents-eye/SKILL.md', 'dist/agentsEye.mjs', 'skills/agents-eye/agentsEye.mjs', 'package.json']) {
     const filePath = path.join(REPO_ROOT, file);
     if (!fs.existsSync(filePath)) continue;
     const content = fs.readFileSync(filePath, 'utf8');
     const matches = content.match(/\bnpx\s+[^\r\n`"'\s]+/gi) || [];
     assert.deepEqual(matches, [], `Found npx usage in ${file}: ${matches.join(', ')}`);
   }
+  for (const readme of ['README.md', 'README.fa.md']) {
+    const content = fs.readFileSync(path.join(REPO_ROOT, readme), 'utf8');
+    const sanitized = content.replace(/npx skills add herehossein\/AgentsEye/g, '');
+    const matches = sanitized.match(/\bnpx\s+[^\r\n`"'\s]+/gi) || [];
+    assert.deepEqual(matches, [], `Found disallowed npx usage in ${readme}: ${matches.join(', ')}`);
+  }
 });
 
 test('no numeric token claims or absolute security claims remain in docs', () => {
-  const filesToCheck = ['skill/SKILL.md', 'README.md', 'README.fa.md', 'references/cli-reference.md', 'references/schema-reference.md', 'references/security-model.md'];
+  const filesToCheck = ['skills/agents-eye/SKILL.md', 'README.md', 'README.fa.md', 'skills/agents-eye/references/cli-reference.md', 'skills/agents-eye/references/schema-reference.md', 'skills/agents-eye/references/security-model.md'];
   const forbiddenPatterns = [
     /\b1\.5[kK]\b/,
     /\b[~≈]?1[,.]?500\s+tokens?\b/i,
@@ -105,14 +110,19 @@ test('build artifact and npm metadata use the ignored dist bundle, not a root bu
   assert.equal(pkg.bin.agentseye, bundle);
   assert.deepEqual(lock.packages[''].bin, pkg.bin, 'Lockfile bin must match package.json');
   assert.equal(pkg.scripts.prepack, 'npm run build', 'npm packaging must build the ignored bundle');
-  for (const file of [bundle, 'skill/SKILL.md', 'references/']) {
+  for (const file of [bundle, 'skills/agents-eye/SKILL.md', 'skills/agents-eye/references/']) {
     assert.ok(pkg.files.includes(file), `npm package must include ${file}`);
   }
-  for (const file of ['skill/SKILL.md', 'skill/agentsEye.mjs', 'skill/references/']) {
+  for (const file of ['skills/agents-eye/SKILL.md', 'skills/agents-eye/agentsEye.mjs', 'skills/agents-eye/references/']) {
     assert.ok(fs.statSync(path.join(REPO_ROOT, file)), `Tracked skill folder must include ${file}`);
   }
   assert.ok(!pkg.files.includes('agentsEye.mjs'), 'npm package must not expect a root bundle');
-  assert.ok(!fs.existsSync(path.join(REPO_ROOT, 'SKILL.md')), 'Root SKILL.md must be moved into skill/');
+  assert.ok(!fs.existsSync(path.join(REPO_ROOT, 'SKILL.md')), 'Root SKILL.md must be moved into skills/agents-eye/');
+  assert.ok(!fs.existsSync(path.join(REPO_ROOT, 'references')), 'Root references/ must be moved into skills/agents-eye/');
+  assert.ok(!fs.existsSync(path.join(REPO_ROOT, 'skill')), 'Legacy skill/ directory must not exist');
+  const builtNorm = fs.readFileSync(path.join(REPO_ROOT, bundle), 'utf8').replace(/\r\n/g, '\n');
+  const skillNorm = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/agentsEye.mjs'), 'utf8').replace(/\r\n/g, '\n');
+  assert.equal(skillNorm, builtNorm, 'skills/agents-eye/agentsEye.mjs must match dist/agentsEye.mjs (run npm run build:skill)');
   assert.ok(fs.statSync(path.join(REPO_ROOT, bundle)).isFile(), 'Build must produce dist/agentsEye.mjs');
   assert.ok(!fs.existsSync(path.join(REPO_ROOT, 'agentsEye.mjs')), 'Build must not recreate a root bundle');
   assert.match(fs.readFileSync(path.join(REPO_ROOT, '.gitignore'), 'utf8'), /^\/?dist\/?\r?$/m);
@@ -202,7 +212,7 @@ test('bilingual READMEs state runtime boundaries and keep command tables intact'
   assert.equal(networkOnlyDiff.summary.newErrors, 0, 'The diff error counter is not a network-failure gate');
   assert.equal(networkOnlyDiff.summary.newIssues, 0);
 
-  const cli = fs.readFileSync(path.join(REPO_ROOT, 'references/cli-reference.md'), 'utf8');
+  const cli = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/cli-reference.md'), 'utf8');
   const locale = cli.split(/\r?\n/).find((line) => line.startsWith('| `--locale`'));
   assert.ok(locale, 'CLI reference must document the locale override');
   assert.match(locale, /Emulation\.setLocaleOverride.*Does not change.*Accept-Language.*RTL/);
@@ -239,7 +249,7 @@ test('bilingual READMEs state runtime boundaries and keep command tables intact'
 });
 
 test('skill preserves bounded evidence, action and verification guidance', () => {
-  const skill = fs.readFileSync(path.join(REPO_ROOT, 'skill/SKILL.md'), 'utf8');
+  const skill = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/SKILL.md'), 'utf8');
   for (const term of [
     'Node.js 22+', 'installed folder containing `agentsEye.mjs`',
     'snapshot-specific', 'main-document existence before actions', 'post-click readiness',
@@ -266,9 +276,9 @@ test('skill preserves bounded evidence, action and verification guidance', () =>
 test('wait entry points distinguish initial loading from guarded post-action readiness', () => {
   const help = spawnSync(process.execPath, [path.join(REPO_ROOT, 'dist/agentsEye.mjs'), '--help'], { encoding: 'utf8' });
   assert.equal(help.status, 0, help.stderr);
-  const cli = fs.readFileSync(path.join(REPO_ROOT, 'references/cli-reference.md'), 'utf8');
-  const skill = fs.readFileSync(path.join(REPO_ROOT, 'skill/SKILL.md'), 'utf8');
-  const guide = fs.readFileSync(path.join(REPO_ROOT, 'references/interactive-refs-guide.md'), 'utf8');
+  const cli = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/cli-reference.md'), 'utf8');
+  const skill = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/SKILL.md'), 'utf8');
+  const guide = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/interactive-refs-guide.md'), 'utf8');
   for (const [name, content] of [['CLI help', help.stdout], ['CLI reference', cli], ['SKILL.md', skill], ['Interaction guide', guide]]) {
     assert.ok(content.includes('--wait-after'), `${name} must document post-action waiting`);
     assert.ok(content.includes('--wait-for'), `${name} must retain the initial-loading wait`);
@@ -305,8 +315,8 @@ test('wait entry points distinguish initial loading from guarded post-action rea
 
 test('storage entry points distinguish default metadata from opt-in values', () => {
   for (const [file, prefix] of [
-    ['skill/SKILL.md', '- `storage`:'],
-    ['references/cli-reference.md', '| `--storage`'],
+    ['skills/agents-eye/SKILL.md', '- `storage`:'],
+    ['skills/agents-eye/references/cli-reference.md', '| `--storage`'],
   ]) {
     const entry = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')
       .split(/\r?\n/).find((line) => line.startsWith(prefix));
@@ -323,7 +333,7 @@ test('storage entry points distinguish default metadata from opt-in values', () 
 
 test('profile/privacy workflow docs let users choose shared login, retained evidence or a private check', () => {
   const guideName = 'browser-profiles-and-retention.md';
-  const entryFiles = ['skill/SKILL.md', 'README.md', 'README.fa.md', 'AGENTS.md', 'references/cli-reference.md', 'references/security-model.md'];
+  const entryFiles = ['skills/agents-eye/SKILL.md', 'README.md', 'README.fa.md', 'AGENTS.md', 'skills/agents-eye/references/cli-reference.md', 'skills/agents-eye/references/security-model.md'];
   for (const file of entryFiles) {
     const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
     for (const flag of ['--managed', '--private', '--incognito']) {
@@ -332,12 +342,12 @@ test('profile/privacy workflow docs let users choose shared login, retained evid
     assert.ok(content.includes(guideName), `${file} must link the packaged browser/profile retention guide`);
     assert.doesNotMatch(content, /(?:by default[^\r\n]*|default[^\r\n]*to )`\.agentsEye\/runs\//i, `${file} must not advertise workspace-default storage`);
   }
-  for (const file of ['skill/SKILL.md', 'README.md', 'README.fa.md', 'references/cli-reference.md']) {
+  for (const file of ['skills/agents-eye/SKILL.md', 'README.md', 'README.fa.md', 'skills/agents-eye/references/cli-reference.md']) {
     const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
     assert.ok(content.includes('node agentsEye.mjs runs'), `${file} must make exact retained run IDs discoverable`);
   }
 
-  const guide = fs.readFileSync(path.join(REPO_ROOT, 'references', guideName), 'utf8');
+  const guide = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references', guideName), 'utf8');
   for (const [behavior, pattern] of [
     ['native consent rather than forced personal startup', /closed[^\r\n]*personal browsers[^\r\n]*not forcibly launched/i],
     ['Chrome native opt-in', /Chrome[^\r\n]*144/],
@@ -363,17 +373,17 @@ test('profile/privacy workflow docs let users choose shared login, retained evid
     'profiles/<profileId>/browser', 'profiles/<profileId>/sessions/', 'inspection.lock',
     '--private --cdp', 'sessionStorage', 'stdout', 'transcripts',
   ]) assert.ok(guide.includes(term), `Guide must explain ${term}`);
-  assert.deepEqual(checkLinks(path.join(REPO_ROOT, 'references', guideName)), []);
+  assert.deepEqual(checkLinks(path.join(REPO_ROOT, 'skills/agents-eye/references', guideName)), []);
 
-  const schema = fs.readFileSync(path.join(REPO_ROOT, 'references/schema-reference.md'), 'utf8');
+  const schema = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/schema-reference.md'), 'utf8');
   for (const field of ['profileId', 'sessionId', 'createdAt', 'retention', 'browserMode', 'profileDirectory', 'temporaryDirectory']) {
     assert.ok(schema.includes(field), `Schema must document additive ${field} metadata`);
   }
 });
 
 test('profile policy docs reject mode mixing and disclose incomplete cleanup', () => {
-  const guideName = 'references/browser-profiles-and-retention.md';
-  for (const file of ['skill/SKILL.md', 'README.md', 'README.fa.md', 'AGENTS.md', 'references/cli-reference.md', guideName]) {
+  const guideName = 'skills/agents-eye/references/browser-profiles-and-retention.md';
+  for (const file of ['skills/agents-eye/SKILL.md', 'README.md', 'README.fa.md', 'AGENTS.md', 'skills/agents-eye/references/cli-reference.md', guideName]) {
     const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
     const policy = content.split(/\r?\n/).find(line => /inspection-only|فقط برای بررسی/.test(line));
     assert.ok(policy, `${file} must mark browser mode flags as inspection-only`);
@@ -384,7 +394,7 @@ test('profile policy docs reject mode mixing and disclose incomplete cleanup', (
   }
 
   const guide = fs.readFileSync(path.join(REPO_ROOT, guideName), 'utf8');
-  const cli = fs.readFileSync(path.join(REPO_ROOT, 'references/cli-reference.md'), 'utf8');
+  const cli = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/cli-reference.md'), 'utf8');
   for (const [name, content] of [['Retention guide', guide], ['CLI reference', cli]]) {
     assert.match(content, /--managed[^\r\n]*incompatible with[^\r\n]*--private[^\r\n]*--incognito[^\r\n]*--cdp/i,
       `${name} must disclose incompatible browser modes`);
@@ -395,7 +405,7 @@ test('profile policy docs reject mode mixing and disclose incomplete cleanup', (
   assert.match(guide, /Cleanup incomplete[^\r\n]*target ID/i);
   assert.match(cli, /failure paths[^\r\n]*reasons[^\r\n]*exit[^\r\n]*`1`/i);
 
-  for (const file of ['skill/SKILL.md', 'README.md', 'AGENTS.md', guideName, 'references/cli-reference.md', 'references/security-model.md', 'references/schema-reference.md']) {
+  for (const file of ['skills/agents-eye/SKILL.md', 'README.md', 'AGENTS.md', guideName, 'skills/agents-eye/references/cli-reference.md', 'skills/agents-eye/references/security-model.md', 'skills/agents-eye/references/schema-reference.md']) {
     const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
     assert.doesNotMatch(content, /\bcomplete (?:best-effort )?cleanup\b|\bcounts? actual (?:deletions|removed report directories)\b/i,
       `${file} must not promise complete cleanup or exact deletion counts`);
@@ -413,8 +423,8 @@ test('output entry points explain preview caps and JSON recovery', () => {
   });
   assert.equal(help.status, 0, help.stderr);
   for (const [name, content] of [
-    ['SKILL.md', fs.readFileSync(path.join(REPO_ROOT, 'skill/SKILL.md'), 'utf8')],
-    ['CLI reference', fs.readFileSync(path.join(REPO_ROOT, 'references/cli-reference.md'), 'utf8')],
+    ['SKILL.md', fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/SKILL.md'), 'utf8')],
+    ['CLI reference', fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/cli-reference.md'), 'utf8')],
     ['CLI --help', help.stdout],
   ]) {
     assert.match(content, /--max-output[^\r\n]*prefix/i, `${name} must identify the capped prefix`);
@@ -429,10 +439,15 @@ test('output entry points explain preview caps and JSON recovery', () => {
 test('skill works when SKILL.md, agentsEye.mjs and references/ are copied alone to a temp folder', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-standalone-skill-'));
   try {
-    fs.copyFileSync(path.join(REPO_ROOT, 'skill/SKILL.md'), path.join(tmpDir, 'SKILL.md'));
-    fs.copyFileSync(path.join(REPO_ROOT, 'skill/agentsEye.mjs'), path.join(tmpDir, 'agentsEye.mjs'));
-    fs.cpSync(path.join(REPO_ROOT, 'skill/references'), path.join(tmpDir, 'references'), { recursive: true });
+    fs.copyFileSync(path.join(REPO_ROOT, 'skills/agents-eye/SKILL.md'), path.join(tmpDir, 'SKILL.md'));
+    fs.copyFileSync(path.join(REPO_ROOT, 'skills/agents-eye/agentsEye.mjs'), path.join(tmpDir, 'agentsEye.mjs'));
+    fs.cpSync(path.join(REPO_ROOT, 'skills/agents-eye/references'), path.join(tmpDir, 'references'), { recursive: true });
 
+    assert.deepEqual(
+      checkLinks(path.join(tmpDir, 'SKILL.md')),
+      [],
+      'Standalone SKILL.md links must resolve inside isolated skill folder',
+    );
     assert.deepEqual(
       checkLinks(path.join(tmpDir, 'references/schema-reference.md')),
       [],
@@ -518,7 +533,7 @@ test('SSOT: version in package.json, CLI flags, badges, and docs matches TOOL_VE
 });
 
 test('interactive refs guide documents the exact common safety skip reasons', () => {
-  const guide = fs.readFileSync(path.join(REPO_ROOT, 'references/interactive-refs-guide.md'), 'utf8');
+  const guide = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/interactive-refs-guide.md'), 'utf8');
   for (const target of [{ navigation: true }, { submission: true }, { name: 'Delete account' }]) {
     const reason = interactionSafety({ connected: true, visible: true, ...target });
     assert.ok(guide.includes(`- \`${reason}\``), `Guide is missing the exact skip reason: ${reason}`);
@@ -526,7 +541,7 @@ test('interactive refs guide documents the exact common safety skip reasons', ()
 });
 
 test('interactive refs guide summary example matches public minimalSummary output', () => {
-  const guide = fs.readFileSync(path.join(REPO_ROOT, 'references/interactive-refs-guide.md'), 'utf8');
+  const guide = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/interactive-refs-guide.md'), 'utf8');
   const example = JSON.parse(guide.match(/```json\s+([\s\S]*?)```/)[1]);
   const report = {
     ok: true,
@@ -551,7 +566,7 @@ test('interactive refs guide summary example matches public minimalSummary outpu
 });
 
 test('CLI reference and agent manual document interactive focus and requested flag effects', () => {
-  const cli = fs.readFileSync(path.join(REPO_ROOT, 'references/cli-reference.md'), 'utf8');
+  const cli = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/cli-reference.md'), 'utf8');
   const agents = fs.readFileSync(path.join(REPO_ROOT, 'AGENTS.md'), 'utf8');
   const slices = cli.split('## 4. Output Slices')[1].split('## 5.')[0];
   assert.ok(slices.includes('`interactive`'), 'Output slices table must include interactive');
@@ -569,7 +584,7 @@ test('CLI reference and agent manual document interactive focus and requested fl
 });
 
 test('schema reference documents current telemetry fields and rectangle shapes', () => {
-  const schema = fs.readFileSync(path.join(REPO_ROOT, 'references/schema-reference.md'), 'utf8');
+  const schema = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/schema-reference.md'), 'utf8');
   const fields = (block) => [...block.matchAll(/\b(\w+)\s*:/g)].map(([, name]) => name).sort();
   const coordinates = ['bottom', 'height', 'left', 'right', 'top', 'width'];
   for (const [section, expected, obsolete] of [
@@ -631,7 +646,7 @@ test('CLI and security references distinguish SSRF policy rejection from DNS fai
     }),
     { name: 'InspectorError', code: 'DNS_LOOKUP_FAILED', exitCode: 1 },
   );
-  const cli = fs.readFileSync(path.join(REPO_ROOT, 'references/cli-reference.md'), 'utf8');
+  const cli = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/cli-reference.md'), 'utf8');
   const runtime = cli.split(/\r?\n/).find((line) => line.startsWith('| **`1`**'));
   const usage = cli.split(/\r?\n/).find((line) => line.startsWith('| **`2`**'));
   assert.ok(
@@ -652,7 +667,7 @@ test('CLI and security references distinguish SSRF policy rejection from DNS fai
     usageBranch?.includes('UsageError') && usageBranch.includes('SSRF'),
     'CLI diagram must classify preflight SSRF rejection as UsageError / exit 2',
   );
-  const security = fs.readFileSync(path.join(REPO_ROOT, 'references/security-model.md'), 'utf8');
+  const security = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/security-model.md'), 'utf8');
   const blockedBranch = security.split(/\r?\n/).find((line) => line.includes('|Blocked IP / Metadata|'));
   assert.ok(
     blockedBranch?.includes('UsageError') && /\b2\b/.test(blockedBranch),
@@ -671,7 +686,7 @@ test('CLI and security references distinguish SSRF policy rejection from DNS fai
 });
 
 test('interactive refs guide blacklist examples are blocked by public interactionSafety', () => {
-  const guide = fs.readFileSync(path.join(REPO_ROOT, 'references/interactive-refs-guide.md'), 'utf8');
+  const guide = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/interactive-refs-guide.md'), 'utf8');
   const rows = guide.split(/\r?\n/).filter((line) => /^- \*\*(?:English|Persian)\*\*:/.test(line));
   assert.equal(rows.length, 2, 'Guide must list English and Persian blacklist examples');
   for (const row of rows) {
@@ -694,10 +709,10 @@ test('security docs distinguish blocked metadata from allowed private and IPv6 t
       `${url} is allowed by target preflight`,
     );
   }
-  const security = fs.readFileSync(path.join(REPO_ROOT, 'references/security-model.md'), 'utf8');
+  const security = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/security-model.md'), 'utf8');
   const prohibited = security.split('### B. Prohibited IP')[1].split('### C.')[0];
   assert.doesNotMatch(prohibited, /fe80::\/10/, 'IPv6 link-local is not a prohibited target range');
-  for (const file of ['references/security-model.md', 'AGENTS.md']) {
+  for (const file of ['skills/agents-eye/references/security-model.md', 'AGENTS.md']) {
     const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
     assert.match(
       content,
@@ -713,7 +728,7 @@ test('security docs distinguish blocked metadata from allowed private and IPv6 t
 });
 
 test('CLI header reference distinguishes same-origin assets from cross-origin requests', () => {
-  const cli = fs.readFileSync(path.join(REPO_ROOT, 'references/cli-reference.md'), 'utf8');
+  const cli = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/cli-reference.md'), 'utf8');
   const header = cli.split(/\r?\n/).find((line) => line.startsWith('| `--header`'));
   assert.ok(header, 'CLI reference must document custom headers');
   assert.match(header, /same-origin assets/i);

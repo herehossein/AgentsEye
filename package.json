@@ -41,8 +41,8 @@
   "homepage": "https://github.com/herehossein/agentsEye",
   "files": [
     "dist/agentsEye.mjs",
-    "skill/SKILL.md",
-    "references/",
+    "skills/agents-eye/SKILL.md",
+    "skills/agents-eye/references/",
     "README.md",
     "README.fa.md",
     "LICENSE"
