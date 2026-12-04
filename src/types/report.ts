@@ -169,6 +169,7 @@ export interface MinimalSummary {
     horizontalOverflow: boolean;
     scrollTrap: boolean;
     nodes: number;
+    touchTargetsBelow44?: number | null;
     issueCounts: Record<string, number>;
   };
   issues: IssueItem[];

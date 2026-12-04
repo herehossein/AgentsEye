@@ -495,6 +495,9 @@ export function minimalSummary(report: any, options: any = {}): any {
       horizontalOverflow: Boolean(report.page?.metrics?.horizontalOverflow),
       scrollTrap: Boolean(report.page?.scrollLock?.trapRisk),
       nodes: report.dom?.stats?.elementNodes,
+      ...(report.page?.metrics?.touchTargetsBelow44 !== undefined
+        ? { touchTargetsBelow44: report.page.metrics.touchTargetsBelow44 }
+        : {}),
       issueCounts,
     },
     issues: selectDiverseIssues(issues, 8).map((issue: any) => ({

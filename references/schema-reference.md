@@ -137,6 +137,7 @@ export interface MinimalSummary {
     horizontalOverflow: boolean;  // Document width or sampled bounds exceed the layout viewport
     scrollTrap: boolean;          // Reported scroll-lock trap risk
     nodes: number;                // Visited DOM element nodes, including hidden elements
+    touchTargetsBelow44?: number | null; // Eligible touch targets < 44x44 CSS px on touch/mobile runs
     issueCounts: Record<string, number>;
   };
 
