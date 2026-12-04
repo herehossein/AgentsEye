@@ -8,12 +8,10 @@ description: >-
 
 Browser evidence: DOM/computed CSS, errors, console, network, performance and screenshots. **Capture broadly, read narrowly, reuse offline.** Observes rendered output, not framework state or controls inside Canvas/WebGL.
 
-Download skill ZIP from [GitHub Releases](https://github.com/herehossein/agentsEye/releases/latest) and install `agents-eye/`.
-
 Requires **Node.js 22+** and Chrome/Edge/Chromium (or `--cdp`); no runtime npm packages. Run examples from the installed folder containing `agentsEye.mjs`, or its absolute path.
 
 ## 1. When to Use
-- **Use for**: frontend regression review (matched before/after runs + original defect), blank pages, JS/hydration crashes, lifecycle races needing tagged logs, failed/slow APIs, header-auth routes, invisible UI, broken toggles, mobile overflow, scroll traps, CLS (never blaming intentional motion), contrast, localization layout.
+- **Use for**: frontend regression review (matched before/after runs + original defect), blank pages, JS/hydration crashes, lifecycle races needing tagged logs, failed/slow APIs, authenticated routes, invisible UI, broken toggles, mobile overflow, scroll traps, CLS (never blaming intentional motion), contrast, localization layout.
 - **Do NOT use for**: backend/CLI/DB tasks, static code reading, crawling, form filling, framework-state introspection, pixel-diff tests, non-Chromium browsers.
 
 ## 2. Golden Rules
@@ -81,7 +79,6 @@ Token Budgeting & Security:
 - `--managed` skips personal discovery; `--managed --headed` leaves a new window for manual login. Headless managed browsers close gracefully; profiles remain. Shared modes own a new background tab, not active tabs: cookies/localStorage are shared, tab sessionStorage/in-memory state is not. Default context need not be the foreground GUI profile. Visiting can mutate shared auth/storage; no permission/download overrides. Close owned tabs/proven popups; never kill attached processes/delete profiles.
 - `--login` (`--interactive-login`) launches headed managed mode for interactive user sign-in (2-min default timeout); session cookies/tokens persist in `profiles/<profileId>/browser/` for later runs. `--clear-session` wipes stored profile session state. On `AUTH_REQUIRED` or `auth.status === 'unauthenticated'`, stop autonomous retries and instruct the human developer to run `node agentsEye.mjs <url> --login`.
 - Explicit `--cdp` still creates a fresh isolated incognito context/tab; `--private --cdp` discards reports, leaving the external browser intact. Only browser endpoints; non-loopback requires `--allow-remote-cdp`. `--browser-arg` affects new launches only. Use `--disable-cache` after code edits, `--ignore-certificate-errors` for local self-signed HTTPS, and `--no-sandbox` for Linux/Docker containers (unsafe on untrusted web). [Profiles & Retention](references/browser-profiles-and-retention.md) covers storage, consent and stale locks.
-- Custom `--header "Name: Value"` applies only to the exact initial origin (scheme, host, port); matching names are stripped cross-origin.
 
 ### 7. Waits, Emulation & Screenshots
 - `--wait-for "<css>"` checks main-document existence before actions; `--wait-after "<css>"` checks post-click readiness once after performed actions (explicit input required). Neither checks visibility/shadow/frame content. Timeout warns and continues. Use `--timeout <ms>` & `--wait-ms <ms>` for cold builds/hydration; `--no-network-idle` for long-polling.
