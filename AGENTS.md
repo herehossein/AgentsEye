@@ -18,7 +18,7 @@
 
 - Runtime Node >=22; locked ESLint needs Node `^22.13.0 || >=24`. Install existing dev tools with `npm ci`; no new runtime dependencies.
 - From repo root, verify source/skill/reference changes with `npm run typecheck` → `npm run lint` → `npm run format:check` → `npm test`. `npm test` builds then runs `dev/tests/*.test.mjs`; esbuild alone skips typechecking.
-- Focused suite: `npm run build`, then `node --test dev/tests/cli-and-queries.test.mjs`. Docs: `node --test dev/tests/docs.test.mjs`; one test: `node --test --test-name-pattern="SSOT" dev/tests/docs.test.mjs`.
+- Focused suite: `npm run build`, then `node --test dev/tests/cli-and-queries.test.mjs`. Docs: `npm run test:docs` (or `node --test dev/tests/docs.test.mjs`); one test: `node --test --test-name-pattern="SSOT" dev/tests/docs.test.mjs`.
 - Lint/format scripts only target `src/`. Typecheck also checks compile-only `dev/tests/public-report-types.test.ts`, which `npm test` does not execute.
 - Browser integrations start loopback HTTP fixtures and skip without installed Chromium. Set `AGENTSEYE_BROWSER` to the executable for nonstandard installs.
 
