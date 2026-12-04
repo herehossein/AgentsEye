@@ -1519,6 +1519,10 @@ test('H2: --login flushes persistent cookies via graceful close and --managed --
     t.skip('SKIPPED: Headed Chromium tests require DISPLAY or WAYLAND_DISPLAY on Linux');
     return;
   }
+  if (process.platform === 'win32' && (process.env.CI || process.env.GITHUB_ACTIONS)) {
+    t.skip('SKIPPED: Headed Chromium tests require an interactive desktop session on Windows CI');
+    return;
+  }
 
   const tempBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-h2-login-'));
   const origDataDir = process.env.AGENTSEYE_DATA_DIR;

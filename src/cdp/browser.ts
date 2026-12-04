@@ -590,7 +590,9 @@ async function launchProfile(
     child = spawn(executable, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: !options.headed,
-      detached: Boolean(persistent && options.headed) || process.platform !== 'win32',
+      detached:
+        Boolean(persistent && options.headed && !(options.login && !options.explicitHeaded)) ||
+        process.platform !== 'win32',
     });
     let spawnError: any;
     child.stderr?.on('data', (chunk) => {
