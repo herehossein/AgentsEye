@@ -23,6 +23,11 @@ export interface AuthReport {
   status: AuthStatus;
   reason?: string;
 }
+// status="authenticated" recognizes explicit, prefixed, and namespaced session/token keys
+// (e.g. token, laravel_session, sb-<ref>-auth-token(.0), better-auth.session_token,
+// __Secure-next-auth.session-token, firebase:authUser:*, CognitoIdentityServiceProvider.*.accessToken)
+// while excluding non-auth keys (csrf, anon, consent, analytics/session telemetry, pkce/code_verifier,
+// cart/device/push/captcha/preview tokens).
 
 export interface MinimalSummary {
   /** Execution status (true if probe completed, false on fatal error) */

@@ -726,6 +726,101 @@ test('detectAuthStatus: does not mark redirect from protected path to root / as 
   assert.equal(result.status, 'unknown');
 });
 
+test('detectAuthStatus: recognizes prefixed and namespaced session/token keys across frameworks', () => {
+  const positiveKeys = [
+    'token',
+    'laravel_session',
+    'sb-projref123-auth-token',
+    'sb-projref123-auth-token.0',
+    'firebase:authUser:AIzaSyExampleKey:default',
+    'CognitoIdentityServiceProvider.3abc4def.alice.accessToken',
+    'CognitoIdentityServiceProvider.3abc4def.alice.idToken',
+    'CognitoIdentityServiceProvider.3abc4def.alice.refreshToken',
+    'better-auth.session_token',
+    '__Secure-better-auth.session_token',
+    '__Secure-next-auth.session-token',
+    '__Host-authjs.session-token',
+  ];
+
+  for (const key of positiveKeys) {
+    const cookieRes = detectAuthStatus({
+      targetUrl: new URL('https://example.com/dashboard'),
+      finalUrl: 'https://example.com/dashboard',
+      httpStatus: 200,
+      networkEntries: [],
+      probe: {},
+      cookies: { entries: [{ name: key, value: 'opaque-token-value-1234' }] },
+    });
+    assert.equal(cookieRes.status, 'authenticated', `Expected authenticated for cookie: ${key}`);
+
+    const storageRes = detectAuthStatus({
+      targetUrl: new URL('https://example.com/dashboard'),
+      finalUrl: 'https://example.com/dashboard',
+      httpStatus: 200,
+      networkEntries: [],
+      probe: {
+        storage: {
+          localStorage: { entries: [{ key, value: 'opaque-token-value-1234' }] },
+          sessionStorage: { entries: [] },
+        },
+      },
+      cookies: {},
+    });
+    assert.equal(storageRes.status, 'authenticated', `Expected authenticated for storage key: ${key}`);
+  }
+});
+
+test('detectAuthStatus: rejects non-auth analytics, telemetry, PKCE, cart, and captcha tokens', () => {
+  const negativeKeys = [
+    '_ga_session',
+    '_ga_session_G123ABC',
+    'hjSession',
+    'hjSessionUser_987654',
+    'intercom-session-xyz',
+    'amplitude_session',
+    'cart_token',
+    'device_token',
+    'push_token',
+    'fcm_token',
+    'recaptcha_token',
+    'turnstile_token',
+    'captcha_token',
+    'preview_token',
+    'code_verifier',
+    'sb-projref123-auth-token-code-verifier',
+    'session_timeout',
+    'token_type',
+    'access_token_expires_at',
+  ];
+
+  for (const key of negativeKeys) {
+    const cookieRes = detectAuthStatus({
+      targetUrl: new URL('https://example.com/'),
+      finalUrl: 'https://example.com/',
+      httpStatus: 200,
+      networkEntries: [],
+      probe: {},
+      cookies: { entries: [{ name: key, value: 'non-auth-value-123456' }] },
+    });
+    assert.equal(cookieRes.status, 'unknown', `Unexpected authenticated for cookie: ${key}`);
+
+    const storageRes = detectAuthStatus({
+      targetUrl: new URL('https://example.com/'),
+      finalUrl: 'https://example.com/',
+      httpStatus: 200,
+      networkEntries: [],
+      probe: {
+        storage: {
+          localStorage: { entries: [{ key, value: 'non-auth-value-123456' }] },
+          sessionStorage: { entries: [] },
+        },
+      },
+      cookies: {},
+    });
+    assert.equal(storageRes.status, 'unknown', `Unexpected authenticated for storage key: ${key}`);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // 4. clearManagedSession from src/cdp/browser.ts
 // ---------------------------------------------------------------------------
