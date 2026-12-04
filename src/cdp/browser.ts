@@ -988,7 +988,6 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
   try {
     options.signal?.throwIfAborted();
     const endpoint = await readDevToolsEndpoint(profileDirectory);
-    const devToolsEndpointPresent = Boolean(endpoint);
     if (endpoint) {
       lease = await attachToCdp(endpoint, {
         ...options,
@@ -1011,6 +1010,8 @@ export async function acquireBrowser(options: any, log: (msg: string) => void): 
     );
     if (!lease)
       lease = await launchProfile({ ...options, browser: executable }, profileDirectory, true, log);
+    const devToolsEndpointPresent =
+      reused || fs.existsSync(path.join(profileDirectory, 'DevToolsActivePort'));
     return {
       ...lease,
       cleanup,

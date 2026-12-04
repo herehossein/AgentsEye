@@ -29,6 +29,7 @@ export function sanitizeOptionsForReport(options: any, finalUrl: string): any {
     timeoutMs: options.timeoutMs,
     waitFor: options.waitFor,
     waitAfter: options.waitAfter,
+    actionSettleMs: options.actionSettleMs,
     waitMs: options.waitMs,
     idleMs: options.idleMs,
     networkIdle: options.networkIdle,

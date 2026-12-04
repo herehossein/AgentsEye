@@ -743,6 +743,11 @@ test('detectAuthStatus: recognizes prefixed and namespaced session/token keys ac
     'CognitoIdentityServiceProvider.3abc4def.alice.accessToken',
     'CognitoIdentityServiceProvider.3abc4def.alice.idToken',
     'CognitoIdentityServiceProvider.3abc4def.alice.refreshToken',
+    'CognitoIdentityServiceProvider.3abc4def.user@example.com.accessToken',
+    'estate_session',
+    'golang_session',
+    'prefix_token',
+    'republic_session',
     'better-auth.session_token',
     '__Secure-better-auth.session_token',
     '__Secure-next-auth.session-token',
@@ -798,6 +803,10 @@ test('detectAuthStatus: rejects non-auth analytics, telemetry, PKCE, cart, and c
     'session_timeout',
     'token_type',
     'access_token_expires_at',
+    'oauth_state',
+    'user.lang_token',
+    'public_token',
+    'pref_token',
   ];
 
   for (const key of negativeKeys) {
@@ -1506,6 +1515,10 @@ test('H2: --login flushes persistent cookies via graceful close and --managed --
     t.skip('SKIPPED: No installed Chromium browser found on system');
     return;
   }
+  if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+    t.skip('SKIPPED: Headed Chromium tests require DISPLAY or WAYLAND_DISPLAY on Linux');
+    return;
+  }
 
   const tempBase = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-h2-login-'));
   const origDataDir = process.env.AGENTSEYE_DATA_DIR;
@@ -1719,4 +1732,30 @@ test('H6: session diagnostics record profile/cookie metadata without values or u
   assert.equal(focused.session?.profileId, 'managed-chrome-abc123');
   const txt = formatText(focused);
   assert.match(txt, /Session: mode=managed lifecycle=launched/);
+
+  // 0 cookies from collectCookies must not trigger duplicate Network.getCookies call
+  let networkGetCookiesCalls = 0;
+  const zeroCookieCdp = {
+    on: fakeCdp.on,
+    send: async (method, params) => {
+      if (method === 'Network.getCookies') {
+        networkGetCookiesCalls += 1;
+        return { cookies: [] };
+      }
+      if (method === 'Storage.getCookies') {
+        throw new Error('Storage.getCookies should not be called when Network.getCookies succeeds');
+      }
+      return fakeCdp.send(method, params);
+    },
+  };
+  const zeroReport = await inspectPage(zeroCookieCdp, parsed, {
+    browserMode: 'managed',
+    profileId: 'managed-chrome-abc123',
+    profileDirectory: '/tmp/managed-profile/browser',
+    reused: false,
+    devToolsEndpointPresent: false,
+    lockState: 'acquired',
+  });
+  assert.equal(networkGetCookiesCalls, 1);
+  assert.equal(zeroReport.session?.cookies?.count, 0);
 });

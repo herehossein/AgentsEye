@@ -428,9 +428,9 @@ export function detectAuthStatus({
 
   // 4. Token & Storage Inspection
   const AUTH_EXCLUDED_KEY_RE =
-    /(?:anon|anonymous|guest|visitor|public|csrf|xsrf|state|nonce|captcha|pkce|code[_-]?verifier|centralauthanon|mwuser-sessionid|analytics|telemetry|consent|theme|lang|pref|device[_-]?id|client[_-]?id|session[_-]?start|session[_-]?count|session[_-]?depth|_ga_session|hjsession|intercom[_-]?session|amplitude[_-]?session|(?:cart|device|push|fcm|recaptcha|turnstile|captcha|preview)[_-]?token)/i;
+    /(?:anon|anonymous|guest|visitor|csrf|xsrf|nonce|captcha|pkce|code[_-]?verifier|centralauthanon|mwuser-sessionid|analytics|telemetry|consent|theme|device[_-]?id|client[_-]?id|session[_-]?start|session[_-]?count|session[_-]?depth|_ga_session|hjsession|intercom[_-]?session|amplitude[_-]?session|(?:cart|device|push|fcm|recaptcha|turnstile|captcha|preview)[_-]?token|(?:^|[_.:-])(?:state|lang|pref|public)(?:$|[_.:-]))/i;
   const AUTH_EXPLICIT_KEY_RE =
-    /^(?:__(?:secure|host)-)?(?:(?:_?[a-z0-9][a-z0-9_.:-]{0,80}[_.:-])?(?:access[_-]?token|id[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|session[_-]?id|session|token|sid|jwt|bearer|phpsessid|jsessionid|connect\.sid|logged[_-]?in)(?:\.\d+)?|firebase:authUser:[^:\s]+(?::[^:\s]+)?)$/i;
+    /^(?:__(?:secure|host)-)?(?:(?:_?[a-z0-9][a-z0-9_.:@-]{0,100}[_.:-])?(?:access[_-]?token|id[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|session[_-]?id|session|token|sid|jwt|bearer|phpsessid|jsessionid|connect\.sid|logged[_-]?in)(?:\.\d+)?|firebase:authUser:[^:\s]+(?::[^:\s]+)?)$/i;
   const STORAGE_FALSY_VALUES = new Set([
     'false',
     '0',
@@ -556,7 +556,7 @@ async function buildSessionDiagnostics(
   const isPrivate = browserInfo?.browserMode === 'private' || Boolean(options.private);
   let metadataEntries: any[] = [];
 
-  if (!cookies?.error && Array.isArray(cookies?.entries) && cookies.entries.length > 0) {
+  if (!cookies?.error && Array.isArray(cookies?.entries)) {
     metadataEntries = cookies.entries.map(mapCookieMetadata);
   } else {
     try {
