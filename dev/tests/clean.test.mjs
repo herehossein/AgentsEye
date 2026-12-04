@@ -225,6 +225,59 @@ test('clean rejects conflicting modes or invalid IDs with exit code 2', () => {
   }
 });
 
+async function lockRunForDeletionFailure(dirPath, filePath) {
+  if (process.platform !== 'win32') {
+    fs.chmodSync(dirPath, 0o500);
+    return async () => {
+      try { fs.chmodSync(dirPath, 0o700); } catch {}
+    };
+  }
+  const locker = spawn('powershell', [
+    '-NoProfile',
+    '-Command',
+    `$s = [System.IO.File]::Open('${filePath.replace(/'/g, "''")}', [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); Write-Output 'LOCKED'; Start-Sleep -Seconds 30`,
+  ]);
+  let stdout = '';
+  let stderr = '';
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`Timed out waiting for Windows file lock on ${filePath}: ${stderr}`)),
+      15_000,
+    );
+    const finish = (err) => {
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve();
+    };
+    locker.stdout.on('data', (chunk) => {
+      stdout += String(chunk);
+      if (stdout.includes('LOCKED')) finish();
+    });
+    locker.stderr.on('data', (chunk) => {
+      stderr += String(chunk);
+    });
+    locker.on('error', finish);
+    locker.on('exit', (code) => {
+      if (!stdout.includes('LOCKED')) {
+        finish(new Error(`Locker exited early (${code}): ${stderr}`));
+      }
+    });
+  });
+  return async () => {
+    if (locker.exitCode === null && locker.signalCode === null) {
+      const closed = new Promise((resolve) => {
+        const t = setTimeout(resolve, 2_000);
+        locker.once('close', () => {
+          clearTimeout(t);
+          resolve();
+        });
+      });
+      locker.kill();
+      await closed;
+    }
+  };
+}
+
 test('clean in text mode prints failed paths and exits with code 1', async () => {
   const { tmpDir, runsDir, cliEnv } = createTempWorkspace();
   const runId = 'run-fail-target';
@@ -233,20 +286,7 @@ test('clean in text mode prints failed paths and exits with code 1', async () =>
   const reportPath = path.join(runPath, 'report.json');
   fs.writeFileSync(reportPath, JSON.stringify({ ok: true, run: { id: runId } }));
 
-  let locker;
-  if (process.platform === 'win32') {
-    locker = spawn('powershell', [
-      '-NoProfile',
-      '-Command',
-      `$s = [System.IO.File]::Open('${reportPath.replace(/'/g, "''")}', [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); Write-Output 'LOCKED'; Start-Sleep -Seconds 10`,
-    ]);
-    await new Promise((resolve) => {
-      locker.stdout.once('data', () => resolve());
-      setTimeout(resolve, 3000);
-    });
-  } else {
-    fs.chmodSync(runPath, 0o500);
-  }
+  const releaseLock = await lockRunForDeletionFailure(runPath, reportPath);
 
   try {
     const textRes = spawnSync(process.execPath, [SCRIPT_PATH, 'clean', runId, '--format', 'text'], {
@@ -272,13 +312,7 @@ test('clean in text mode prints failed paths and exits with code 1', async () =>
     assert.ok(Array.isArray(parsed.failures) && parsed.failures.length > 0);
     assert.match(parsed.failures[0], /:\s+\S+/);
   } finally {
-    if (locker) {
-      locker.kill();
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    }
-    if (process.platform !== 'win32') {
-      try { fs.chmodSync(runPath, 0o700); } catch {}
-    }
+    await releaseLock();
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
@@ -400,7 +434,7 @@ test('auto-pruning isolates temp vs user storage, skips private/ephemeral, and t
   const { tmpDir, cliEnv } = createTempWorkspace();
   const dataDir = cliEnv.AGENTSEYE_DATA_DIR;
   const tempBase = path.join(tmpDir, '.agentsEye');
-  let locker;
+  let releaseLock;
   try {
     // 34 user-storage sessions
     for (let i = 1; i <= 34; i++) {
@@ -433,36 +467,13 @@ test('auto-pruning isolates temp vs user storage, skips private/ephemeral, and t
     const unlockedSession = createTimestampedSession(lockBase, 'lock-p', 2);
     const lockedFile = path.join(lockedSession.dir, 'report.json');
 
-    if (process.platform === 'win32') {
-      locker = spawn('powershell', [
-        '-NoProfile',
-        '-Command',
-        `$s = [System.IO.File]::Open('${lockedFile.replace(/'/g, "''")}', [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); Write-Output 'LOCKED'; Start-Sleep -Seconds 10`,
-      ]);
-      await new Promise((resolve) => {
-        locker.stdout.once('data', () => resolve());
-        setTimeout(resolve, 3000);
-      });
-    } else {
-      fs.chmodSync(lockedSession.dir, 0o500);
-    }
+    releaseLock = await lockRunForDeletionFailure(lockedSession.dir, lockedFile);
 
     const created = runBundleScript(`createRun({ profileId: 'lock-p' })`, lockEnv);
     assert.ok(fs.existsSync(created.directory), 'New run creation must succeed even if old session deletion fails');
     assert.ok(fs.existsSync(unlockedSession.dir));
   } finally {
-    if (locker) {
-      locker.kill();
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    }
-    if (process.platform !== 'win32') {
-      const lockDir = path.join(tmpDir, 'lock-data', 'profiles', 'lock-p', 'sessions');
-      if (fs.existsSync(lockDir)) {
-        for (const entry of fs.readdirSync(lockDir)) {
-          try { fs.chmodSync(path.join(lockDir, entry), 0o700); } catch {}
-        }
-      }
-    }
+    await releaseLock?.();
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
