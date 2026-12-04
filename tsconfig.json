@@ -1,13 +1,14 @@
 {
   "compilerOptions": {
     "target": "ES2023",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
     "strict": true,
     "noEmit": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/**/*.ts", "dev/tests/public-report-types.test.ts"]
+  "include": ["src/**/*.ts", "dev/tests/public-report-types.test.ts"],
+  "exclude": ["dist", "node_modules"]
 }
