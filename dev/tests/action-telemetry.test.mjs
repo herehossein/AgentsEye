@@ -318,4 +318,38 @@ test('H4: performInteractions classifies storage, dom, navigation, network, and 
     const navTel = await performInteractions(cdp, { actions: [{ type: 'click', value: '@e1' }], timeoutMs: 2000 });
     assert.equal(navTel.actions[0].effect, 'navigation');
   }
+
+  // 5. Slow pre-action probes + background network before mousePressed do not inflate settledAfterMs or misattribute effect
+  {
+    const cdp = createMockCdp();
+    const captureState = {
+      network: { activeRequests: new Map(), entries: [] },
+      nonStreamingStartedCount: 0,
+      console: { entries: [] },
+      errors: { uncaught: [], logErrors: [] },
+    };
+    const origSend = cdp.send.bind(cdp);
+    cdp.send = async (method, params, opts) => {
+      if (method === 'Runtime.evaluate' && String(params?.expression || '').includes('"op":"verify"')) {
+        captureState.nonStreamingStartedCount += 1;
+        captureState.network.entries.push({
+          requestId: 'bg-preclick',
+          resourceType: 'Fetch',
+          streaming: false,
+        });
+        await new Promise((resolve) => setTimeout(resolve, 260));
+      }
+      return origSend(method, params, opts);
+    };
+    const telemetry = await performInteractions(
+      cdp,
+      { actions: [{ type: 'click', value: '@e1' }], actionSettleMs: 300, timeoutMs: 2000 },
+      { interactive: { items: [{ ref: '@e1', tag: 'button' }] } },
+      captureState,
+    );
+    const act = telemetry.actions[0];
+    assert.equal(act.status, 'performed');
+    assert.equal(act.effect, 'none');
+    assert.ok(act.settledAfterMs >= 200, `Expected settle window >= 200ms after click dispatch, got ${act.settledAfterMs}ms`);
+  }
 });

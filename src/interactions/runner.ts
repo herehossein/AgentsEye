@@ -369,14 +369,30 @@ export async function performInteractions(
     };
     actionBeforeSnapshots.set(record, telemetry.afterSnapshot);
     telemetry.actions.push(record);
-    const actionStartedAt = Date.now();
-    const preActionActiveIds = new Set<string>(
+    let actionStartedAt = Date.now();
+    let preActionActiveIds = new Set<string>(
       captureState?.network?.activeRequests instanceof Map
         ? captureState.network.activeRequests.keys()
         : [],
     );
-    const beforeNonStreamingCount = captureState?.nonStreamingStartedCount ?? 0;
-    const beforeEntryCount = captureState?.network?.entries?.length ?? 0;
+    let beforeNonStreamingCount = captureState?.nonStreamingStartedCount ?? 0;
+    let beforeEntryCount = captureState?.network?.entries?.length ?? 0;
+    const capturePreDispatchBaseline = () => {
+      actionStartedAt = Date.now();
+      preActionActiveIds = new Set<string>(
+        captureState?.network?.activeRequests instanceof Map
+          ? captureState.network.activeRequests.keys()
+          : [],
+      );
+      beforeNonStreamingCount = captureState?.nonStreamingStartedCount ?? 0;
+      beforeEntryCount = captureState?.network?.entries?.length ?? 0;
+      const meta = actionMeta.get(record);
+      if (meta) {
+        meta.startedAt = actionStartedAt;
+        meta.beforeNonStreamingCount = beforeNonStreamingCount;
+        meta.beforeEntryCount = beforeEntryCount;
+      }
+    };
     const hasNewNetwork = () =>
       (captureState?.nonStreamingStartedCount ?? 0) > beforeNonStreamingCount ||
       (captureState?.network?.entries?.slice?.(beforeEntryCount) ?? []).some(
@@ -428,6 +444,7 @@ export async function performInteractions(
           return;
         }
         options.signal?.throwIfAborted();
+        if (action.type === 'hover') capturePreDispatchBaseline();
         inputSent = true;
         await cdp.send('Input.dispatchMouseEvent', {
           type: 'mouseMoved',
@@ -448,6 +465,7 @@ export async function performInteractions(
             return;
           }
           options.signal?.throwIfAborted();
+          capturePreDispatchBaseline();
           try {
             await cdp.send('Input.dispatchMouseEvent', {
               type: 'mousePressed',
@@ -488,6 +506,7 @@ export async function performInteractions(
             return;
           }
           options.signal?.throwIfAborted();
+          capturePreDispatchBaseline();
           inputSent = true;
           const cx =
             live.viewport?.visualCenterX ??
@@ -550,6 +569,7 @@ export async function performInteractions(
           }
         } else {
           options.signal?.throwIfAborted();
+          capturePreDispatchBaseline();
           const scrollRes = await probe({
             op: 'scrollIntoView',
             selector: valStr,
@@ -585,6 +605,7 @@ export async function performInteractions(
           return;
         }
         options.signal?.throwIfAborted();
+        capturePreDispatchBaseline();
         inputSent = true;
         const { text: _text, unmodifiedText: _unmodifiedText, ...release } = definition;
         try {
