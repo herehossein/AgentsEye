@@ -198,6 +198,7 @@ export interface MinimalSummary {
   };
   warnings: string[];
   warningsCount?: number;
+  devOverlayDetected?: boolean;
   truncated?: Record<string, boolean | number>;
   matrix?: {
     viewports: Array<{

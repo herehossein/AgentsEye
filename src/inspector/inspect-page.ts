@@ -813,6 +813,7 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
           ),
         },
         crossOriginIframes: probe.dom?.stats?.crossOriginIframes ?? 0,
+        ...(probe.devOverlayDetected ? { devOverlayDetected: true } : {}),
         notes: [
           'Rectangles with `.viewport` are relative to the layout viewport; `.document` adds scroll offsets.',
           'Under mobile emulation `window.innerWidth/Height` may be scaled; use `documentClientWidth/Height` (the CSS layout viewport used by media queries) and `visualViewport` for layout analysis.',

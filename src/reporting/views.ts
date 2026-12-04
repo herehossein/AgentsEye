@@ -44,6 +44,7 @@ export function sanitizeOptionsForReport(options: any, finalUrl: string): any {
     includeIframes: options.includeIframes,
     includeTemplates: options.includeTemplates,
     includeCssVars: options.includeCssVars,
+    includeDevOverlay: Boolean(options.includeDevOverlay),
     a11y: options.a11y,
     network: options.network,
     console: options.console,
@@ -501,6 +502,7 @@ export function minimalSummary(report: any): any {
     headings,
     warnings: initialWarnings,
     ...(allWarnings.length > initialWarnings.length ? { warningsCount: allWarnings.length } : {}),
+    ...(report.meta?.devOverlayDetected ? { devOverlayDetected: true } : {}),
     truncated: (() => {
       const trunc: Record<string, any> = { ...(truncatedObj ?? {}) };
       if (allWarnings.length > initialWarnings.length) trunc.warnings = true;

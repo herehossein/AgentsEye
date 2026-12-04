@@ -207,6 +207,9 @@ export interface MinimalSummary {
     diff: unknown | null;
     actions?: Array<Record<string, unknown>>;
   };
+
+  /** True when framework dev overlays (nextjs-portal, vite-error-overlay) were detected */
+  devOverlayDetected?: boolean;
 }
 ```
 
@@ -669,7 +672,10 @@ export interface FullReport {
   matrix?: { snapshots: FullReport[]; differences: DiffReport[] } | null;
   interactions?: TelemetryInteractions | null;
   warnings: string[];
-  meta: Record<string, unknown>;
+  meta: {
+    devOverlayDetected?: boolean;
+    [key: string]: unknown;
+  };
 }
 ```
 

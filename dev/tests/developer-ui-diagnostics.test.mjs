@@ -504,3 +504,58 @@ test('F-R5(c): nested shadow roots inside dev overlays are excluded from small-t
   assert.equal(mobileTouch.length, 1, `Nested shadow overlay buttons must be excluded: ${JSON.stringify(mobileTouch)}`);
   assert.ok(mobileTouch[0].message.includes('24x24'), mobileTouch[0].message);
 });
+
+test('H3: dev overlays are excluded from interactive, headings, landmarks, dom, and issues by default, and included with --include-dev-overlay', async (t) => {
+  if (!getBrowserOrSkip(t)) return;
+
+  const html = `<!DOCTYPE html>
+<html>
+<head><meta name="viewport" content="width=device-width"></head>
+<body>
+  <main>
+    <h1>App Dashboard</h1>
+    <button id="app-btn" type="button" style="width: 120px; height: 48px;">Save App</button>
+  </main>
+  <nextjs-portal>
+    <nav class="error-overlay-pagination"><button id="light-dev-btn" type="button">Light Dev Button</button></nav>
+  </nextjs-portal>
+  <vite-error-overlay></vite-error-overlay>
+  <script>
+    const portal = document.querySelector('nextjs-portal');
+    const portalShadow = portal.attachShadow({ mode: 'open' });
+    portalShadow.innerHTML = '<div role="dialog"><h2>Upgrade Next.js to a safe version.</h2><button id="shadow-dev-btn" style="width: 18px; height: 18px;">Open Next.js Dev Tools</button></div>';
+    const vite = document.querySelector('vite-error-overlay');
+    const viteShadow = vite.attachShadow({ mode: 'open' });
+    viteShadow.innerHTML = '<h3>Vite Runtime Error</h3><button id="vite-btn">Dismiss</button>';
+  </script>
+</body>
+</html>`;
+
+  const def = await runInspectWithServer(html, ['--full', '--no-max-output', '--quiet']);
+  assert.equal(def.status, 0, def.stderr);
+  assert.equal(def.report.meta?.devOverlayDetected, true);
+  assert.deepEqual(
+    def.report.headings.items.map((h) => h.text),
+    ['App Dashboard'],
+  );
+  assert.equal(def.report.landmarks.navigation.count, 0);
+  assert.equal(def.report.landmarks.dialog.count, 0);
+  assert.deepEqual(
+    def.report.interactive.items.map((i) => i.name),
+    ['Save App'],
+  );
+  assert.equal(def.report.issues.filter((i) => i.code === 'small-touch-target').length, 0);
+  assert.equal(JSON.stringify(def.report.dom.tree).includes('nextjs-portal'), false);
+  assert.equal(JSON.stringify(def.report.dom.tree).includes('vite-error-overlay'), false);
+
+  const summary = await runInspectWithServer(html, ['--summary-only', '--quiet']);
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.equal(summary.report.devOverlayDetected, true);
+
+  const included = await runInspectWithServer(html, ['--full', '--no-max-output', '--include-dev-overlay', '--quiet']);
+  assert.equal(included.status, 0, included.stderr);
+  assert.equal(included.report.meta?.devOverlayDetected, true);
+  assert.ok(included.report.headings.items.some((h) => h.text.includes('Upgrade Next.js')));
+  assert.ok(included.report.landmarks.dialog.count >= 1);
+  assert.ok(included.report.interactive.items.some((i) => i.name.includes('Open Next.js Dev Tools')));
+});

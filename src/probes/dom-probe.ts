@@ -21,6 +21,7 @@ export function makeProbeConfig(options: InspectorOptions): ProbeConfig {
     includeIframes: options.includeIframes,
     includeTemplates: options.includeTemplates,
     includeCssVars: options.includeCssVars,
+    includeDevOverlay: Boolean(options.includeDevOverlay),
     maxCssVars: DEFAULTS.maxCssVars,
     maxLandmarks: DEFAULTS.maxLandmarks,
     maxHeadings: DEFAULTS.maxHeadings,
@@ -433,6 +434,21 @@ export function inPageProbe(config) {
       return null;
     }
   };
+  let devOverlayDetected = false;
+  const isDevOverlayHost = (node) => {
+    const tag = node?.tagName?.toLowerCase?.();
+    return tag === 'nextjs-portal' || tag === 'vite-error-overlay';
+  };
+  const insideDevOverlay = (node) => {
+    let cur = node;
+    let overlayGuard = 0;
+    while (cur && overlayGuard < 100) {
+      if (isDevOverlayHost(cur)) return true;
+      cur = composedParent(cur);
+      overlayGuard += 1;
+    }
+    return false;
+  };
   const ancestorHidden = (el) => {
     if (hiddenCache.has(el)) return hiddenCache.get(el);
     const chain = [];
@@ -610,6 +626,10 @@ export function inPageProbe(config) {
     }
 
     const el = node;
+    if (isDevOverlayHost(el) || (!config.includeDevOverlay && insideDevOverlay(el))) {
+      devOverlayDetected = true;
+      if (!config.includeDevOverlay) return null;
+    }
     const style = styleOf(el);
     const rect = rectOf(el);
     const state = visibleState(el, style, rect);
@@ -747,6 +767,10 @@ export function inPageProbe(config) {
   while (pendingElements.length && summaryElements.length < nodeLimit) {
     const el = pendingElements.pop();
     if (!el) continue;
+    if (isDevOverlayHost(el)) {
+      devOverlayDetected = true;
+      if (!config.includeDevOverlay) continue;
+    }
     summaryElements.push(el);
     const children = Array.from(el.children || []);
     if (config.includeShadowDom && el.shadowRoot) children.push(...el.shadowRoot.children);
@@ -759,6 +783,11 @@ export function inPageProbe(config) {
     }
     for (let index = children.length - 1; index >= 0; index -= 1)
       pendingElements.push(children[index]);
+  }
+  if (!devOverlayDetected) {
+    try {
+      devOverlayDetected = Boolean(D.querySelector('nextjs-portal, vite-error-overlay'));
+    } catch {}
   }
   if (pendingElements.length)
     warnings.push('Summary traversal reached --max-nodes; counts are lower bounds');
@@ -982,6 +1011,10 @@ export function inPageProbe(config) {
     for (const el of pool) {
       if (!el || el.nodeType !== 1 || seen.has(el)) continue;
       seen.add(el);
+      if (!config.includeDevOverlay && insideDevOverlay(el)) {
+        devOverlayDetected = true;
+        continue;
+      }
 
       let isCandidate = false;
       try {
@@ -1016,18 +1049,6 @@ export function inPageProbe(config) {
       if (!isVisible) continue;
       matchedEls.push({ el, rect, style, width, height });
     }
-
-    const insideDevOverlay = (node) => {
-      let cur = node;
-      let overlayGuard = 0;
-      while (cur && overlayGuard < 100) {
-        const tag = cur.tagName?.toLowerCase?.();
-        if (tag === 'nextjs-portal' || tag === 'vite-error-overlay') return true;
-        cur = composedParent(cur);
-        overlayGuard += 1;
-      }
-      return false;
-    };
 
     const matchedSet = new Set(matchedEls.map((entry) => entry.el));
     const items = [];
@@ -1136,7 +1157,7 @@ export function inPageProbe(config) {
         rendered: true,
         smallTouchTarget:
           config.touch !== false &&
-          !insideDevOverlay(el) &&
+          (Boolean(config.includeDevOverlay) || !insideDevOverlay(el)) &&
           !el.disabled &&
           el.getAttribute('aria-disabled') !== 'true' &&
           !(el.tagName === 'A' && el.closest('p') && styleValue(style, 'display') === 'inline') &&
@@ -1733,6 +1754,7 @@ export function inPageProbe(config) {
     cssVars,
     storage,
     issues: issues.slice(0, config.maxIssues),
+    devOverlayDetected,
     warnings: Array.from(new Set(warnings)),
   };
 }

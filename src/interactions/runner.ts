@@ -288,6 +288,7 @@ export async function performInteractions(
       `(${inPageInteractionProbe.toString()})(${JSON.stringify({
         ...command,
         allowDestructive: Boolean(options.allowDestructive),
+        includeDevOverlay: Boolean(options.includeDevOverlay),
       })}, (${interactionSafety.toString()}))`,
       evaluationOptions,
       { timeoutMs },

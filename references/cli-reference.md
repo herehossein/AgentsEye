@@ -125,6 +125,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--no-shadow-dom` | boolean | `false` | Skips traversing open Shadow DOM roots. |
 | `--no-iframes` | boolean | `false` | Skips expanding same-origin iframe document trees. |
 | `--include-templates`| boolean | `false` | Traverses `<template>` fragment contents. |
+| `--include-dev-overlay` | boolean | `false` | Includes framework dev overlays (`nextjs-portal`, `vite-error-overlay`) in `interactive`, `headings`, `landmarks`, `dom.tree`, and `issues` (excluded by default). |
 | `--css-vars`, `--no-css-vars` | boolean | `true` | Controls collection of computed CSS custom properties (`--*`) on the root element (`--no-css-vars` disables collection). |
 | `--interactive-scope`| `<css-selector>` | `null` | Scopes semantic ref allocation (`@e1`..`@eN`) and interactive element discovery to the specified container subtree (including containers inside open Shadow DOM roots). |
 | `--a11y` | boolean | `false` | Opt-in extraction of the full Chromium Accessibility (AX) tree. |

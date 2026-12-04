@@ -60,11 +60,16 @@ export function inPageInteractionProbe(command, safety) {
     url: `${location.origin}${location.pathname}`,
   };
   if (command.op === 'context') return context;
+  const isDevOverlayHost = (el) => {
+    const tag = el?.tagName?.toLowerCase?.();
+    return tag === 'nextjs-portal' || tag === 'vite-error-overlay';
+  };
   const roots = [document];
   const elements = [];
   for (let i = 0; i < roots.length && elements.length < 5000; i += 1) {
     if (typeof roots[i].querySelectorAll !== 'function') continue;
     for (const el of roots[i].querySelectorAll('*')) {
+      if (!command.includeDevOverlay && isDevOverlayHost(el)) continue;
       elements.push(el);
       if (el.shadowRoot) roots.push(el.shadowRoot);
       if (el.tagName === 'IFRAME') {
@@ -92,6 +97,12 @@ export function inPageInteractionProbe(command, safety) {
     for (let node = el; node; node = parent(node)) list.push(node);
     return list;
   };
+  const insideDevOverlay = (el) => ancestors(el).some(isDevOverlayHost);
+  const filteredElements = command.includeDevOverlay
+    ? elements
+    : elements.filter((el) => !insideDevOverlay(el));
+  elements.length = 0;
+  elements.push(...filteredElements);
   const frameCache = new Map();
   const topView = typeof window !== 'undefined' ? window : globalThis;
   const frameSpace = (view, depth = 0) => {

@@ -192,6 +192,7 @@ export interface ParsedArgs {
   includeIframes: boolean;
   includeTemplates: boolean;
   includeCssVars: boolean;
+  includeDevOverlay: boolean;
   a11y: boolean;
   maxA11y: number;
   maxNetwork: number;
@@ -287,6 +288,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     includeIframes: true,
     includeTemplates: false,
     includeCssVars: true,
+    includeDevOverlay: false,
     a11y: false,
     maxA11y: DEFAULTS.maxA11y,
     maxNetwork: DEFAULTS.maxNetwork,
@@ -577,6 +579,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
         break;
       case 'include-templates':
         options.includeTemplates = true;
+        break;
+      case 'include-dev-overlay':
+        options.includeDevOverlay = true;
         break;
       case 'css-vars':
         options.includeCssVars = true;

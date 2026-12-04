@@ -75,6 +75,7 @@ export interface InspectorOptions {
   includeIframes?: boolean;
   includeTemplates?: boolean;
   includeCssVars?: boolean;
+  includeDevOverlay?: boolean;
   styleProps: string[];
   compactStyles?: boolean;
   maxNodes: number;
@@ -139,6 +140,7 @@ export interface ProbeConfig {
   includeIframes?: boolean;
   includeTemplates?: boolean;
   includeCssVars?: boolean;
+  includeDevOverlay?: boolean;
   maxCssVars: number;
   maxLandmarks: number;
   maxHeadings: number;
