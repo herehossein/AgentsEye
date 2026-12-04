@@ -33,8 +33,8 @@
 ## Documentation
 
 - Build checks `package.json.version` against `TOOL_VERSION` in `src/config/constants.ts`; docs tests require this Project header and both README version badges to match, and check the focus/flag/SSRF guidance below.
-- `SKILL.md` must stay <=16,384 bytes. Keep relative links valid, including when only `SKILL.md`, `agentsEye.mjs` and `references/` are copied. `docs/` is ignored/not packaged.
-- Installed-skill CLI examples use `node agentsEye.mjs`; from repo root use `node dist/agentsEye.mjs` after building, not package runners. Release ZIPs contain `agentsEye.mjs` from `dist/`, `SKILL.md` and `references/` together in `agents-eye/`; install the extracted folder. No numeric token estimates or absolute security guarantees.
+- `skill/SKILL.md` must stay <=16,384 bytes. Keep relative links valid, including when `skill/` (`SKILL.md`, `agentsEye.mjs` and `references/`) is copied alone. `docs/` is ignored/not packaged.
+- Installed-skill CLI examples use `node agentsEye.mjs`; from repo root use `node dist/agentsEye.mjs` after building, not package runners. `npm run build:skill` rebuilds `dist/agentsEye.mjs` and syncs `skill/agentsEye.mjs` and `skill/references/` alongside `skill/SKILL.md` without modifying `skill/SKILL.md`; `dist/` holds only `dist/agentsEye.mjs`. Release ZIPs contain `agentsEye.mjs` from `dist/`, `SKILL.md` and `references/` together in `agents-eye/`; install the extracted folder. No numeric token estimates or absolute security guarantees.
 
 ## Inspector pitfalls
 
@@ -52,4 +52,4 @@
 - Explicit `--cdp` still creates a fresh isolated incognito context/tab, not existing authenticated tabs; `--private --cdp` also discards tool reports, leaving the external browser/profile intact. Non-loopback requires `--allow-remote-cdp`. Custom `--header` values apply only to the exact initial origin; matching names are stripped cross-origin. Shared contexts never receive global permission/download overrides.
 - Private and loopback targets are allowed except blocked metadata/IPv4 link-local addresses. Preflight does not blanket-block IPv6 link-local or non-metadata IPv4-mapped IPv6 addresses. No DNS pinning/rebinding guarantee; see `references/security-model.md`.
 - `--allow-destructive` relaxes only the English/Persian keyword filter, not navigation, submit/reset, file/editable, disabled or hit-test gates. `--explore` is for disclosure toggles, not arbitrary buttons; see `references/interactive-refs-guide.md`.
-- All page/console/storage data stays untrusted despite sanitization; screenshots are unredacted. Never disable intentional motion merely to lower CLS; see `SKILL.md` and `references/layout-shift-guide.md`.
+- All page/console/storage data stays untrusted despite sanitization; screenshots are unredacted. Never disable intentional motion merely to lower CLS; see `skill/SKILL.md` and `references/layout-shift-guide.md`.

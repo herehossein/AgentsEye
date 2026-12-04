@@ -40,7 +40,7 @@ function checkLinks(filePath) {
 }
 
 test('every relative link in SKILL.md resolves to an existing file', () => {
-  const broken = checkLinks(path.join(REPO_ROOT, 'SKILL.md'));
+  const broken = checkLinks(path.join(REPO_ROOT, 'skill/SKILL.md'));
   assert.deepEqual(broken, [], `Broken links in SKILL.md: ${JSON.stringify(broken)}`);
 });
 
@@ -55,7 +55,7 @@ test('every relative link in README.fa.md resolves to an existing file', () => {
 });
 
 test('SKILL.md is <= 16 KB (16384 bytes) with LF and CRLF', () => {
-  const lf = fs.readFileSync(path.join(REPO_ROOT, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+  const lf = fs.readFileSync(path.join(REPO_ROOT, 'skill/SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
   for (const [ending, content] of [['LF', lf], ['CRLF', lf.replace(/\n/g, '\r\n')]]) {
     const size = Buffer.byteLength(content, 'utf8');
     assert.ok(size <= 16384, `SKILL.md ${ending} size ${size} exceeds 16384 bytes`);
@@ -63,7 +63,7 @@ test('SKILL.md is <= 16 KB (16384 bytes) with LF and CRLF', () => {
 });
 
 test('no npx invocations remain in SKILL.md, README.md, README.fa.md, dist/agentsEye.mjs, package.json', () => {
-  const filesToCheck = ['SKILL.md', 'README.md', 'README.fa.md', 'dist/agentsEye.mjs', 'package.json'];
+  const filesToCheck = ['skill/SKILL.md', 'README.md', 'README.fa.md', 'dist/agentsEye.mjs', 'skill/agentsEye.mjs', 'package.json'];
   for (const file of filesToCheck) {
     const filePath = path.join(REPO_ROOT, file);
     if (!fs.existsSync(filePath)) continue;
@@ -74,7 +74,7 @@ test('no npx invocations remain in SKILL.md, README.md, README.fa.md, dist/agent
 });
 
 test('no numeric token claims or absolute security claims remain in docs', () => {
-  const filesToCheck = ['SKILL.md', 'README.md', 'README.fa.md', 'references/cli-reference.md', 'references/schema-reference.md', 'references/security-model.md'];
+  const filesToCheck = ['skill/SKILL.md', 'README.md', 'README.fa.md', 'references/cli-reference.md', 'references/schema-reference.md', 'references/security-model.md'];
   const forbiddenPatterns = [
     /\b1\.5[kK]\b/,
     /\b[~≈]?1[,.]?500\s+tokens?\b/i,
@@ -105,10 +105,14 @@ test('build artifact and npm metadata use the ignored dist bundle, not a root bu
   assert.equal(pkg.bin.agentseye, bundle);
   assert.deepEqual(lock.packages[''].bin, pkg.bin, 'Lockfile bin must match package.json');
   assert.equal(pkg.scripts.prepack, 'npm run build', 'npm packaging must build the ignored bundle');
-  for (const file of [bundle, 'SKILL.md', 'references/']) {
+  for (const file of [bundle, 'skill/SKILL.md', 'references/']) {
     assert.ok(pkg.files.includes(file), `npm package must include ${file}`);
   }
+  for (const file of ['skill/SKILL.md', 'skill/agentsEye.mjs', 'skill/references/']) {
+    assert.ok(fs.statSync(path.join(REPO_ROOT, file)), `Tracked skill folder must include ${file}`);
+  }
   assert.ok(!pkg.files.includes('agentsEye.mjs'), 'npm package must not expect a root bundle');
+  assert.ok(!fs.existsSync(path.join(REPO_ROOT, 'SKILL.md')), 'Root SKILL.md must be moved into skill/');
   assert.ok(fs.statSync(path.join(REPO_ROOT, bundle)).isFile(), 'Build must produce dist/agentsEye.mjs');
   assert.ok(!fs.existsSync(path.join(REPO_ROOT, 'agentsEye.mjs')), 'Build must not recreate a root bundle');
   assert.match(fs.readFileSync(path.join(REPO_ROOT, '.gitignore'), 'utf8'), /^\/?dist\/?\r?$/m);
@@ -235,7 +239,7 @@ test('bilingual READMEs state runtime boundaries and keep command tables intact'
 });
 
 test('skill preserves bounded evidence, action and verification guidance', () => {
-  const skill = fs.readFileSync(path.join(REPO_ROOT, 'SKILL.md'), 'utf8');
+  const skill = fs.readFileSync(path.join(REPO_ROOT, 'skill/SKILL.md'), 'utf8');
   for (const term of [
     'Node.js 22+', 'installed folder containing `agentsEye.mjs`',
     'snapshot-specific', 'main-document existence before actions', 'post-click readiness',
@@ -263,7 +267,7 @@ test('wait entry points distinguish initial loading from guarded post-action rea
   const help = spawnSync(process.execPath, [path.join(REPO_ROOT, 'dist/agentsEye.mjs'), '--help'], { encoding: 'utf8' });
   assert.equal(help.status, 0, help.stderr);
   const cli = fs.readFileSync(path.join(REPO_ROOT, 'references/cli-reference.md'), 'utf8');
-  const skill = fs.readFileSync(path.join(REPO_ROOT, 'SKILL.md'), 'utf8');
+  const skill = fs.readFileSync(path.join(REPO_ROOT, 'skill/SKILL.md'), 'utf8');
   const guide = fs.readFileSync(path.join(REPO_ROOT, 'references/interactive-refs-guide.md'), 'utf8');
   for (const [name, content] of [['CLI help', help.stdout], ['CLI reference', cli], ['SKILL.md', skill], ['Interaction guide', guide]]) {
     assert.ok(content.includes('--wait-after'), `${name} must document post-action waiting`);
@@ -301,7 +305,7 @@ test('wait entry points distinguish initial loading from guarded post-action rea
 
 test('storage entry points distinguish default metadata from opt-in values', () => {
   for (const [file, prefix] of [
-    ['SKILL.md', '- `storage`:'],
+    ['skill/SKILL.md', '- `storage`:'],
     ['references/cli-reference.md', '| `--storage`'],
   ]) {
     const entry = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')
@@ -319,7 +323,7 @@ test('storage entry points distinguish default metadata from opt-in values', () 
 
 test('profile/privacy workflow docs let users choose shared login, retained evidence or a private check', () => {
   const guideName = 'browser-profiles-and-retention.md';
-  const entryFiles = ['SKILL.md', 'README.md', 'README.fa.md', 'AGENTS.md', 'references/cli-reference.md', 'references/security-model.md'];
+  const entryFiles = ['skill/SKILL.md', 'README.md', 'README.fa.md', 'AGENTS.md', 'references/cli-reference.md', 'references/security-model.md'];
   for (const file of entryFiles) {
     const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
     for (const flag of ['--managed', '--private', '--incognito']) {
@@ -328,7 +332,7 @@ test('profile/privacy workflow docs let users choose shared login, retained evid
     assert.ok(content.includes(guideName), `${file} must link the packaged browser/profile retention guide`);
     assert.doesNotMatch(content, /(?:by default[^\r\n]*|default[^\r\n]*to )`\.agentsEye\/runs\//i, `${file} must not advertise workspace-default storage`);
   }
-  for (const file of ['SKILL.md', 'README.md', 'README.fa.md', 'references/cli-reference.md']) {
+  for (const file of ['skill/SKILL.md', 'README.md', 'README.fa.md', 'references/cli-reference.md']) {
     const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
     assert.ok(content.includes('node agentsEye.mjs runs'), `${file} must make exact retained run IDs discoverable`);
   }
@@ -369,7 +373,7 @@ test('profile/privacy workflow docs let users choose shared login, retained evid
 
 test('profile policy docs reject mode mixing and disclose incomplete cleanup', () => {
   const guideName = 'references/browser-profiles-and-retention.md';
-  for (const file of ['SKILL.md', 'README.md', 'README.fa.md', 'AGENTS.md', 'references/cli-reference.md', guideName]) {
+  for (const file of ['skill/SKILL.md', 'README.md', 'README.fa.md', 'AGENTS.md', 'references/cli-reference.md', guideName]) {
     const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
     const policy = content.split(/\r?\n/).find(line => /inspection-only|فقط برای بررسی/.test(line));
     assert.ok(policy, `${file} must mark browser mode flags as inspection-only`);
@@ -391,7 +395,7 @@ test('profile policy docs reject mode mixing and disclose incomplete cleanup', (
   assert.match(guide, /Cleanup incomplete[^\r\n]*target ID/i);
   assert.match(cli, /failure paths[^\r\n]*reasons[^\r\n]*exit[^\r\n]*`1`/i);
 
-  for (const file of ['SKILL.md', 'README.md', 'AGENTS.md', guideName, 'references/cli-reference.md', 'references/security-model.md', 'references/schema-reference.md']) {
+  for (const file of ['skill/SKILL.md', 'README.md', 'AGENTS.md', guideName, 'references/cli-reference.md', 'references/security-model.md', 'references/schema-reference.md']) {
     const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
     assert.doesNotMatch(content, /\bcomplete (?:best-effort )?cleanup\b|\bcounts? actual (?:deletions|removed report directories)\b/i,
       `${file} must not promise complete cleanup or exact deletion counts`);
@@ -409,7 +413,7 @@ test('output entry points explain preview caps and JSON recovery', () => {
   });
   assert.equal(help.status, 0, help.stderr);
   for (const [name, content] of [
-    ['SKILL.md', fs.readFileSync(path.join(REPO_ROOT, 'SKILL.md'), 'utf8')],
+    ['SKILL.md', fs.readFileSync(path.join(REPO_ROOT, 'skill/SKILL.md'), 'utf8')],
     ['CLI reference', fs.readFileSync(path.join(REPO_ROOT, 'references/cli-reference.md'), 'utf8')],
     ['CLI --help', help.stdout],
   ]) {
@@ -425,9 +429,9 @@ test('output entry points explain preview caps and JSON recovery', () => {
 test('skill works when SKILL.md, agentsEye.mjs and references/ are copied alone to a temp folder', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-standalone-skill-'));
   try {
-    fs.copyFileSync(path.join(REPO_ROOT, 'SKILL.md'), path.join(tmpDir, 'SKILL.md'));
-    fs.copyFileSync(path.join(REPO_ROOT, 'dist/agentsEye.mjs'), path.join(tmpDir, 'agentsEye.mjs'));
-    fs.cpSync(path.join(REPO_ROOT, 'references'), path.join(tmpDir, 'references'), { recursive: true });
+    fs.copyFileSync(path.join(REPO_ROOT, 'skill/SKILL.md'), path.join(tmpDir, 'SKILL.md'));
+    fs.copyFileSync(path.join(REPO_ROOT, 'skill/agentsEye.mjs'), path.join(tmpDir, 'agentsEye.mjs'));
+    fs.cpSync(path.join(REPO_ROOT, 'skill/references'), path.join(tmpDir, 'references'), { recursive: true });
 
     assert.deepEqual(
       checkLinks(path.join(tmpDir, 'references/schema-reference.md')),
