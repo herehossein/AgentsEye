@@ -569,6 +569,13 @@ async function launchProfile(
       args.push('--disable-features=CalculateNativeWinOcclusion');
       // Keep headed and headless managed runs on the same mock keychain: no login-keychain prompts or hangs.
       if (process.platform === 'darwin') args.push('--use-mock-keychain');
+      if (
+        process.platform === 'linux' &&
+        (!process.env.DBUS_SESSION_BUS_ADDRESS ||
+          !/^(?:unix|tcp):/.test(process.env.DBUS_SESSION_BUS_ADDRESS))
+      ) {
+        args.push('--password-store=basic');
+      }
     }
     if (!options.headed) args.push('--disable-gpu');
     if (!options.headed) args.unshift('--headless=new');
@@ -595,9 +602,10 @@ async function launchProfile(
       spawnError = error;
     });
 
-    const startTimeout = Math.min(Math.max(options.timeoutMs, 15_000), 30_000);
+    const startTimeout = Math.min(Math.max(options.timeoutMs, 30_000), 45_000);
     const deadline = Date.now() + startTimeout;
     let version: any;
+    let lastProbeError: any;
     while (Date.now() < deadline) {
       options.signal?.throwIfAborted();
       if (spawnError || child.exitCode !== null || child.signalCode !== null) {
@@ -608,18 +616,19 @@ async function launchProfile(
       }
       try {
         version = await httpJson(`http://127.0.0.1:${port}/json/version`, {
-          timeoutMs: Math.min(1_000, Math.max(1, deadline - Date.now())),
+          timeoutMs: Math.min(2_500, Math.max(1, deadline - Date.now())),
           signal: options.signal,
         });
         break;
-      } catch {
+      } catch (probeError: any) {
+        lastProbeError = probeError;
         options.signal?.throwIfAborted();
         await sleep(150, options.signal);
       }
     }
     if (!version) {
       throw new InspectorError(
-        `Browser did not expose DevTools within ${startTimeout}ms.\n${stderr.slice(-2_000)}`,
+        `Browser did not expose DevTools within ${startTimeout}ms (${lastProbeError?.message || 'no response'}).\n${stderr.slice(-2_000)}`,
         'BROWSER_START_TIMEOUT',
       );
     }
