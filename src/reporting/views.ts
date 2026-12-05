@@ -3,7 +3,7 @@ import { UsageError } from '../errors/errors.js';
 import { shortText, safeJsonStringify } from '../utils/helpers.js';
 import { redactUrl } from '../security/redaction.js';
 import { diffReports } from './diff.js';
-import { formatInteractiveTreeText, retentionNotice } from './formatters.js';
+import { formatActionTarget, formatInteractiveTreeText, retentionNotice } from './formatters.js';
 
 export function sanitizeOptionsForReport(options: any, finalUrl: string): any {
   return {
@@ -101,6 +101,7 @@ export function selectSections(report: any, options: any = {}): any {
     'durationMs',
     'target',
     'navigationDiverged',
+    'signals',
     'auth',
     'warnings',
     'meta',
@@ -391,6 +392,81 @@ function selectDiverseIssues(issues: any[], limit = 8): any[] {
   return selected;
 }
 
+function collectSkippedActions(report: any): {
+  total: number;
+  items: Array<{ type: string; target: string; status: string; reason: string }>;
+} {
+  const actionList = Array.isArray(report?.interactions?.actions)
+    ? report.interactions.actions
+    : [];
+  const explicitSkipped = actionList.filter(
+    (a: any) => a && (a.status === 'skipped' || a.status === 'failed'),
+  );
+  const exploreSkipped = Array.isArray(report?.interactions?.exploration?.skipped)
+    ? report.interactions.exploration.skipped
+    : [];
+  const items: Array<{ type: string; target: string; status: string; reason: string }> = [];
+  for (const a of explicitSkipped) {
+    if (items.length >= 10) break;
+    items.push({
+      type: String(a.type || 'action'),
+      target: shortText(formatActionTarget(a), 80),
+      status: String(a.status || 'skipped'),
+      reason: shortText(a.reason || 'action skipped', 140),
+    });
+  }
+  for (const s of exploreSkipped) {
+    if (items.length >= 10) break;
+    const targetLabel =
+      typeof s === 'string'
+        ? '@ref'
+        : shortText(s?.ref || (s?.target ? formatActionTarget({ target: s.target }) : '@ref'), 80);
+    const reasonText = typeof s === 'string' ? s : s?.reason || 'safety gate';
+    items.push({
+      type: 'explore',
+      target: targetLabel,
+      status: 'skipped',
+      reason: shortText(reasonText, 140),
+    });
+  }
+  return {
+    total: explicitSkipped.length + exploreSkipped.length,
+    items,
+  };
+}
+
+function buildTruthfulSignals(report: any): {
+  issues: number;
+  uncaughtErrors: number;
+  networkFailures: number;
+  skippedActions: number;
+  navigationDiverged: boolean;
+} {
+  const issuesCount = Array.isArray(report?.issues) ? report.issues.length : 0;
+  const uncaughtErrors = Array.isArray(report?.errors?.uncaught)
+    ? report.errors.uncaught.length
+    : 0;
+  const networkFailures =
+    typeof report?.network?.summary?.failed === 'number'
+      ? report.network.summary.failed
+      : typeof report?.network?.failed === 'number'
+        ? report.network.failed
+        : Array.isArray(report?.network?.failures)
+          ? report.network.failures.length
+          : 0;
+  const skipped = collectSkippedActions(report);
+  const navigationDiverged = Boolean(
+    report?.navigationDiverged ?? report?.target?.navigationDiverged,
+  );
+  return {
+    issues: issuesCount,
+    uncaughtErrors,
+    networkFailures,
+    skippedActions: skipped.total,
+    navigationDiverged,
+  };
+}
+
 export function minimalSummary(report: any, options: any = {}): any {
   report = report ?? {};
   const notice = retentionNotice(report);
@@ -442,11 +518,14 @@ export function minimalSummary(report: any, options: any = {}): any {
   const navigationDiverged = Boolean(
     report.navigationDiverged ?? report.target?.navigationDiverged,
   );
+  const skippedSummary = collectSkippedActions(report);
+  const signals = buildTruthfulSignals(report);
   const summary: any = {
     ok: report.ok,
     status,
     schemaVersion: report.schemaVersion,
     navigationDiverged,
+    signals,
     security: report.security
       ? { ...report.security }
       : {
@@ -588,6 +667,7 @@ export function minimalSummary(report: any, options: any = {}): any {
       ).length,
       explored: report.interactions.exploration?.performed ?? 0,
       ...(skippedCount > 0 ? { skipped: skippedCount } : {}),
+      ...(skippedSummary.items.length > 0 ? { skippedActions: skippedSummary.items } : {}),
       diff: report.interactions.diff?.summary ?? null,
     };
     if (summary.interactions.explored === 0 && skippedCount > 0) {
@@ -751,6 +831,9 @@ export function minimalSummary(report: any, options: any = {}): any {
     if (summary.interactions?.actions) {
       delete summary.interactions.actions;
     }
+    if (summary.interactions?.skippedActions && byteSize() >= 5950) {
+      summary.interactions.skippedActions = summary.interactions.skippedActions.slice(0, 3);
+    }
     if (summary.interactions) {
       summary.interactions.diff = null;
     }
@@ -794,6 +877,9 @@ export function minimalSummary(report: any, options: any = {}): any {
     }
   }
   if (byteSize() >= 5950) {
+    if (summary.interactions?.skippedActions) {
+      delete summary.interactions.skippedActions;
+    }
     summary.issues = [];
     summary.warnings = [];
     summary.truncated = { ...(summary.truncated ?? {}), issues: true };
@@ -822,6 +908,7 @@ export function focusReport(report: any, slice: string, options: any = {}): any 
     ok: report.ok,
     schemaVersion: report.schemaVersion,
     navigationDiverged: Boolean(report.navigationDiverged ?? report.target?.navigationDiverged),
+    signals: buildTruthfulSignals(report),
     security: report.security,
     target: report.target,
     ...(report.auth ? { auth: report.auth } : {}),
@@ -841,7 +928,12 @@ export function focusReport(report: any, slice: string, options: any = {}): any 
         ...(isCapped ? { truncated: true } : {}),
       };
   switch (slice) {
-    case 'issues':
+    case 'issues': {
+      const skipped = collectSkippedActions(report);
+      const netSummary = report.network?.summary ?? report.network ?? null;
+      const rawFailures = Array.isArray(report.network?.failures) ? report.network.failures : [];
+      const failedCount =
+        typeof netSummary?.failed === 'number' ? netSummary.failed : rawFailures.length;
       return {
         ...header,
         issues: report.issues,
@@ -855,8 +947,20 @@ export function focusReport(report: any, slice: string, options: any = {}): any 
         },
         shifts: report.performance?.page?.webVitals?.cls ?? null,
         errors: report.errors,
+        networkFailures: {
+          total: netSummary?.total ?? 0,
+          failed: failedCount,
+          failures: rawFailures.slice(0, 10).map((f: any) => ({
+            method: f.method ?? null,
+            url: shortText(f.url, 200),
+            status: f.status ?? null,
+            errorText: f.errorText ?? null,
+          })),
+        },
+        ...(skipped.items.length > 0 ? { skippedActions: skipped.items } : {}),
         dialogs: report.dialogs,
       };
+    }
     case 'forms':
       return { ...header, forms: report.forms, errors: boundedErrors, dialogs: report.dialogs };
     case 'dom':

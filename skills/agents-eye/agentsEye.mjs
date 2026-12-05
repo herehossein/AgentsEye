@@ -2416,11 +2416,24 @@ function formatSummaryText(report) {
   push(
     `Layout: overflow=${layout.horizontalOverflow ? "YES" : "no"} scrollTrap=${layout.scrollTrap ? "YES" : "no"} nodes=${layout.nodes ?? "?"}${issueCountList ? ` (${issueCountList})` : ""}`
   );
+  const sig = report.signals;
+  const hasNonIssueSignals = Boolean(
+    sig && (sig.uncaughtErrors > 0 || sig.networkFailures > 0 || sig.skippedActions > 0 || sig.navigationDiverged)
+  );
+  if (hasNonIssueSignals) {
+    push(
+      `Signals: issues=${sig.issues} uncaughtErrors=${sig.uncaughtErrors} networkFailures=${sig.networkFailures} skippedActions=${sig.skippedActions} navigationDiverged=${sig.navigationDiverged ? "yes" : "no"}`
+    );
+  }
   if (report.issues?.length) {
     push("Issues:");
     for (const issue of report.issues) {
       push(`  [${issue.severity || "info"}] ${issue.code}: ${issue.message}`);
     }
+  } else if (hasNonIssueSignals) {
+    push(
+      "Issues: no layout/a11y issues (non-zero runtime signals detected; see Errors/Network/Interactions/Navigation)"
+    );
   } else {
     push("Issues: none detected");
   }
@@ -2470,6 +2483,12 @@ function formatSummaryText(report) {
   if (report.interactions) {
     const inter = report.interactions;
     push(`Interactions: performed=${inter.performed ?? 0} explored=${inter.explored ?? 0}`);
+    if (Array.isArray(inter.skippedActions) && inter.skippedActions.length) {
+      push("  Skipped Actions:");
+      for (const sa of inter.skippedActions) {
+        push(`    - ${sa.type} ${sa.target}: ${sa.status} (${sa.reason})`);
+      }
+    }
     if (inter.diff) {
       const d = inter.diff;
       push(
@@ -2514,9 +2533,23 @@ function formatFocusSliceText(report, options = {}) {
   if (run.id) push(`Run: ${run.id}`);
   if (notice) push(notice);
   if (report.issues !== void 0) {
+    const sig = report.signals;
+    const hasNonIssueSignals = Boolean(
+      sig && (sig.uncaughtErrors > 0 || sig.networkFailures > 0 || sig.skippedActions > 0 || sig.navigationDiverged)
+    );
+    if (hasNonIssueSignals) {
+      push(
+        `Signals: issues=${sig.issues} uncaughtErrors=${sig.uncaughtErrors} networkFailures=${sig.networkFailures} skippedActions=${sig.skippedActions} navigationDiverged=${sig.navigationDiverged ? "yes" : "no"}`
+      );
+    }
     push("Issues:");
     for (const issue of report.issues || []) {
       push(`  [${issue.severity || "info"}] ${issue.code}: ${issue.message}`);
+    }
+    if (!(report.issues || []).length) {
+      push(
+        hasNonIssueSignals ? "  (no layout/a11y issues; non-zero runtime signals detected)" : "  (none)"
+      );
     }
     if (report.shifts != null) push(`Cumulative Layout Shift (CLS): ${report.shifts}`);
     if (report.layout)
@@ -2525,6 +2558,30 @@ function formatFocusSliceText(report, options = {}) {
       );
     if (report.scrollLock)
       push(`ScrollLock: trapRisk=${report.scrollLock.trapRisk ? "yes" : "no"}`);
+    if (report.errors?.uncaught?.length || report.errors?.logErrors?.length) {
+      const u = report.errors?.uncaught || [];
+      const l = report.errors?.logErrors || [];
+      push(`Errors: uncaught=${u.length} logErrors=${l.length}`);
+      for (const err of u.slice(0, 5)) {
+        push(`  uncaught: ${err.text || err.message || safeJsonStringify(err)}`);
+      }
+    }
+    if (report.networkFailures?.failed > 0) {
+      push(
+        `Network Failures: ${report.networkFailures.failed} failed (of ${report.networkFailures.total ?? 0})`
+      );
+      for (const f of (report.networkFailures.failures || []).slice(0, 10)) {
+        push(
+          `  failed: ${f.method || "?"} ${f.url}${f.status != null ? ` [${f.status}]` : ""} ${f.errorText || ""}`
+        );
+      }
+    }
+    if (Array.isArray(report.skippedActions) && report.skippedActions.length) {
+      push(`Skipped Actions (${report.skippedActions.length}):`);
+      for (const sa of report.skippedActions) {
+        push(`  - ${sa.type} ${sa.target}: ${sa.status} (${sa.reason})`);
+      }
+    }
     if (report.console?.entries?.length) {
       push("Console Errors:");
       for (const entry of report.console.entries)
@@ -3265,6 +3322,7 @@ function selectSections(report, options = {}) {
     "durationMs",
     "target",
     "navigationDiverged",
+    "signals",
     "auth",
     "warnings",
     "meta",
@@ -3509,6 +3567,54 @@ function selectDiverseIssues(issues, limit = 8) {
   }
   return selected;
 }
+function collectSkippedActions(report) {
+  const actionList = Array.isArray(report?.interactions?.actions) ? report.interactions.actions : [];
+  const explicitSkipped = actionList.filter(
+    (a) => a && (a.status === "skipped" || a.status === "failed")
+  );
+  const exploreSkipped = Array.isArray(report?.interactions?.exploration?.skipped) ? report.interactions.exploration.skipped : [];
+  const items = [];
+  for (const a of explicitSkipped) {
+    if (items.length >= 10) break;
+    items.push({
+      type: String(a.type || "action"),
+      target: shortText(formatActionTarget(a), 80),
+      status: String(a.status || "skipped"),
+      reason: shortText(a.reason || "action skipped", 140)
+    });
+  }
+  for (const s of exploreSkipped) {
+    if (items.length >= 10) break;
+    const targetLabel = typeof s === "string" ? "@ref" : shortText(s?.ref || (s?.target ? formatActionTarget({ target: s.target }) : "@ref"), 80);
+    const reasonText = typeof s === "string" ? s : s?.reason || "safety gate";
+    items.push({
+      type: "explore",
+      target: targetLabel,
+      status: "skipped",
+      reason: shortText(reasonText, 140)
+    });
+  }
+  return {
+    total: explicitSkipped.length + exploreSkipped.length,
+    items
+  };
+}
+function buildTruthfulSignals(report) {
+  const issuesCount = Array.isArray(report?.issues) ? report.issues.length : 0;
+  const uncaughtErrors = Array.isArray(report?.errors?.uncaught) ? report.errors.uncaught.length : 0;
+  const networkFailures = typeof report?.network?.summary?.failed === "number" ? report.network.summary.failed : typeof report?.network?.failed === "number" ? report.network.failed : Array.isArray(report?.network?.failures) ? report.network.failures.length : 0;
+  const skipped = collectSkippedActions(report);
+  const navigationDiverged = Boolean(
+    report?.navigationDiverged ?? report?.target?.navigationDiverged
+  );
+  return {
+    issues: issuesCount,
+    uncaughtErrors,
+    networkFailures,
+    skippedActions: skipped.total,
+    navigationDiverged
+  };
+}
 function minimalSummary(report, options = {}) {
   report = report ?? {};
   const notice = retentionNotice(report);
@@ -3550,11 +3656,14 @@ function minimalSummary(report, options = {}) {
   const navigationDiverged = Boolean(
     report.navigationDiverged ?? report.target?.navigationDiverged
   );
+  const skippedSummary = collectSkippedActions(report);
+  const signals = buildTruthfulSignals(report);
   const summary = {
     ok: report.ok,
     status,
     schemaVersion: report.schemaVersion,
     navigationDiverged,
+    signals,
     security: report.security ? { ...report.security } : {
       promptInjectionDetected: false,
       threatLevel: "clean",
@@ -3681,6 +3790,7 @@ function minimalSummary(report, options = {}) {
       ).length,
       explored: report.interactions.exploration?.performed ?? 0,
       ...skippedCount > 0 ? { skipped: skippedCount } : {},
+      ...skippedSummary.items.length > 0 ? { skippedActions: skippedSummary.items } : {},
       diff: report.interactions.diff?.summary ?? null
     };
     if (summary.interactions.explored === 0 && skippedCount > 0) {
@@ -3836,6 +3946,9 @@ function minimalSummary(report, options = {}) {
     if (summary.interactions?.actions) {
       delete summary.interactions.actions;
     }
+    if (summary.interactions?.skippedActions && byteSize() >= 5950) {
+      summary.interactions.skippedActions = summary.interactions.skippedActions.slice(0, 3);
+    }
     if (summary.interactions) {
       summary.interactions.diff = null;
     }
@@ -3877,6 +3990,9 @@ function minimalSummary(report, options = {}) {
     }
   }
   if (byteSize() >= 5950) {
+    if (summary.interactions?.skippedActions) {
+      delete summary.interactions.skippedActions;
+    }
     summary.issues = [];
     summary.warnings = [];
     summary.truncated = { ...summary.truncated ?? {}, issues: true };
@@ -3904,6 +4020,7 @@ function focusReport(report, slice, options = {}) {
     ok: report.ok,
     schemaVersion: report.schemaVersion,
     navigationDiverged: Boolean(report.navigationDiverged ?? report.target?.navigationDiverged),
+    signals: buildTruthfulSignals(report),
     security: report.security,
     target: report.target,
     ...report.auth ? { auth: report.auth } : {},
@@ -3919,7 +4036,11 @@ function focusReport(report, slice, options = {}) {
     ...isCapped ? { truncated: true } : {}
   };
   switch (slice) {
-    case "issues":
+    case "issues": {
+      const skipped = collectSkippedActions(report);
+      const netSummary = report.network?.summary ?? report.network ?? null;
+      const rawFailures = Array.isArray(report.network?.failures) ? report.network.failures : [];
+      const failedCount = typeof netSummary?.failed === "number" ? netSummary.failed : rawFailures.length;
       return {
         ...header,
         issues: report.issues,
@@ -3933,8 +4054,20 @@ function focusReport(report, slice, options = {}) {
         },
         shifts: report.performance?.page?.webVitals?.cls ?? null,
         errors: report.errors,
+        networkFailures: {
+          total: netSummary?.total ?? 0,
+          failed: failedCount,
+          failures: rawFailures.slice(0, 10).map((f) => ({
+            method: f.method ?? null,
+            url: shortText(f.url, 200),
+            status: f.status ?? null,
+            errorText: f.errorText ?? null
+          }))
+        },
+        ...skipped.items.length > 0 ? { skippedActions: skipped.items } : {},
         dialogs: report.dialogs
       };
+    }
     case "forms":
       return { ...header, forms: report.forms, errors: boundedErrors, dialogs: report.dialogs };
     case "dom":

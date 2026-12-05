@@ -132,11 +132,27 @@ interface ReportRun {
   createdAt?: string;
 }
 
+export interface TruthfulSignals {
+  issues: number;
+  uncaughtErrors: number;
+  networkFailures: number;
+  skippedActions: number;
+  navigationDiverged: boolean;
+}
+
+export interface SkippedActionSummary {
+  type: string;
+  target: string;
+  status: string;
+  reason: string;
+}
+
 export interface MinimalSummary {
   ok: boolean;
   status: string | number;
   schemaVersion: '1.0';
   navigationDiverged?: boolean;
+  signals?: TruthfulSignals;
   security: SecurityAudit;
   auth?: AuthReport;
   session?: Partial<SessionReport> & { cookieCount?: number };
@@ -248,6 +264,7 @@ export interface MinimalSummary {
     explored: number;
     skipped?: number;
     skipReasons?: string[];
+    skippedActions?: SkippedActionSummary[];
     diff: unknown | null;
     actions?: Array<Record<string, unknown>>;
   };

@@ -172,11 +172,29 @@ export function formatSummaryText(report: any): string {
     } nodes=${layout.nodes ?? '?'}${issueCountList ? ` (${issueCountList})` : ''}`,
   );
 
+  const sig = report.signals;
+  const hasNonIssueSignals = Boolean(
+    sig &&
+    (sig.uncaughtErrors > 0 ||
+      sig.networkFailures > 0 ||
+      sig.skippedActions > 0 ||
+      sig.navigationDiverged),
+  );
+  if (hasNonIssueSignals) {
+    push(
+      `Signals: issues=${sig.issues} uncaughtErrors=${sig.uncaughtErrors} networkFailures=${sig.networkFailures} skippedActions=${sig.skippedActions} navigationDiverged=${sig.navigationDiverged ? 'yes' : 'no'}`,
+    );
+  }
+
   if (report.issues?.length) {
     push('Issues:');
     for (const issue of report.issues) {
       push(`  [${issue.severity || 'info'}] ${issue.code}: ${issue.message}`);
     }
+  } else if (hasNonIssueSignals) {
+    push(
+      'Issues: no layout/a11y issues (non-zero runtime signals detected; see Errors/Network/Interactions/Navigation)',
+    );
   } else {
     push('Issues: none detected');
   }
@@ -243,6 +261,12 @@ export function formatSummaryText(report: any): string {
   if (report.interactions) {
     const inter = report.interactions;
     push(`Interactions: performed=${inter.performed ?? 0} explored=${inter.explored ?? 0}`);
+    if (Array.isArray(inter.skippedActions) && inter.skippedActions.length) {
+      push('  Skipped Actions:');
+      for (const sa of inter.skippedActions) {
+        push(`    - ${sa.type} ${sa.target}: ${sa.status} (${sa.reason})`);
+      }
+    }
     if (inter.diff) {
       const d = inter.diff;
       push(
@@ -301,9 +325,29 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
   if (notice) push(notice);
 
   if (report.issues !== undefined) {
+    const sig = report.signals;
+    const hasNonIssueSignals = Boolean(
+      sig &&
+      (sig.uncaughtErrors > 0 ||
+        sig.networkFailures > 0 ||
+        sig.skippedActions > 0 ||
+        sig.navigationDiverged),
+    );
+    if (hasNonIssueSignals) {
+      push(
+        `Signals: issues=${sig.issues} uncaughtErrors=${sig.uncaughtErrors} networkFailures=${sig.networkFailures} skippedActions=${sig.skippedActions} navigationDiverged=${sig.navigationDiverged ? 'yes' : 'no'}`,
+      );
+    }
     push('Issues:');
     for (const issue of report.issues || []) {
       push(`  [${issue.severity || 'info'}] ${issue.code}: ${issue.message}`);
+    }
+    if (!(report.issues || []).length) {
+      push(
+        hasNonIssueSignals
+          ? '  (no layout/a11y issues; non-zero runtime signals detected)'
+          : '  (none)',
+      );
     }
     if (report.shifts != null) push(`Cumulative Layout Shift (CLS): ${report.shifts}`);
     if (report.layout)
@@ -314,6 +358,30 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
       );
     if (report.scrollLock)
       push(`ScrollLock: trapRisk=${report.scrollLock.trapRisk ? 'yes' : 'no'}`);
+    if (report.errors?.uncaught?.length || report.errors?.logErrors?.length) {
+      const u = report.errors?.uncaught || [];
+      const l = report.errors?.logErrors || [];
+      push(`Errors: uncaught=${u.length} logErrors=${l.length}`);
+      for (const err of u.slice(0, 5)) {
+        push(`  uncaught: ${err.text || err.message || safeJsonStringify(err)}`);
+      }
+    }
+    if (report.networkFailures?.failed > 0) {
+      push(
+        `Network Failures: ${report.networkFailures.failed} failed (of ${report.networkFailures.total ?? 0})`,
+      );
+      for (const f of (report.networkFailures.failures || []).slice(0, 10)) {
+        push(
+          `  failed: ${f.method || '?'} ${f.url}${f.status != null ? ` [${f.status}]` : ''} ${f.errorText || ''}`,
+        );
+      }
+    }
+    if (Array.isArray(report.skippedActions) && report.skippedActions.length) {
+      push(`Skipped Actions (${report.skippedActions.length}):`);
+      for (const sa of report.skippedActions) {
+        push(`  - ${sa.type} ${sa.target}: ${sa.status} (${sa.reason})`);
+      }
+    }
     if (report.console?.entries?.length) {
       push('Console Errors:');
       for (const entry of report.console.entries)

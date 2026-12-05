@@ -72,6 +72,15 @@ export interface MinimalSummary {
   /** True when normalized finalUrl (origin or path) differs from requestedUrl */
   navigationDiverged?: boolean;
 
+  /** Always-present compact runtime defect counters so empty layout issues[] never hide errors, network failures, skipped actions, or navigation divergence */
+  signals?: {
+    issues: number;
+    uncaughtErrors: number;
+    networkFailures: number;
+    skippedActions: number;
+    navigationDiverged: boolean;
+  };
+
   /** Top-level prompt injection audit & safety status */
   security: {
     promptInjectionDetected: boolean;
@@ -242,6 +251,7 @@ export interface MinimalSummary {
     explored: number;
     skipped?: number;
     skipReasons?: string[];
+    skippedActions?: Array<{ type: string; target: string; status: string; reason: string }>;
     diff: unknown | null;
     actions?: Array<{
       type: string;
@@ -290,6 +300,16 @@ export interface MinimalSummary {
     "status": { "type": ["string", "number"] },
     "schemaVersion": { "type": "string", "enum": ["1.0"] },
     "navigationDiverged": { "type": "boolean" },
+    "signals": {
+      "type": "object",
+      "properties": {
+        "issues": { "type": "integer" },
+        "uncaughtErrors": { "type": "integer" },
+        "networkFailures": { "type": "integer" },
+        "skippedActions": { "type": "integer" },
+        "navigationDiverged": { "type": "boolean" }
+      }
+    },
     "security": {
       "type": "object",
       "required": ["promptInjectionDetected", "threatLevel", "notice", "findingsCount"],
@@ -339,6 +359,16 @@ export interface MinimalSummary {
         "requestedUrl": { "type": "string" },
         "finalUrl": { "type": "string" },
         "navigationDiverged": { "type": "boolean" },
+    "signals": {
+      "type": "object",
+      "properties": {
+        "issues": { "type": "integer" },
+        "uncaughtErrors": { "type": "integer" },
+        "networkFailures": { "type": "integer" },
+        "skippedActions": { "type": "integer" },
+        "navigationDiverged": { "type": "boolean" }
+      }
+    },
         "title": { "type": ["string", "null"] },
         "httpStatus": { "type": ["integer", "null"] }
       }
