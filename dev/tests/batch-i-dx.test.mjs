@@ -765,3 +765,116 @@ test('I6: loopback matrix overflow triggers --assert no-horizontal-overflow exit
     fs.rmSync(testCwd, { recursive: true, force: true });
   }
 });
+
+// ============================================================================
+// I7: Screenshot Path/Overwrite Ergonomics & Matrix Scroll Reset
+// ============================================================================
+test('I7: --screenshot validates extensionless paths, auto-creates trailing-slash dirs, honors --overwrite, and resets matrix scroll', async (t) => {
+  if (!hasBrowser()) {
+    t.skip('SKIPPED: No installed Chromium browser found on system');
+    return;
+  }
+  const testCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-i7-test-'));
+  const server = http.createServer((req, res) => {
+    if (req.url === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!DOCTYPE html>
+<html>
+<head><title>I7 Scroll & Screenshot</title></head>
+<body>
+  <div style="height: 3000px;">Tall Page</div>
+  <script>
+    window.scrollTo(0, 750);
+  </script>
+</body>
+</html>`);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const targetUrl = `http://127.0.0.1:${port}/`;
+
+  try {
+    // 1. Extensionless non-directory path rejected with exit 2
+    const badRes = await runCli(
+      [targetUrl, '--managed', '--ephemeral', '--screenshot', 'noext-file'],
+      testCwd,
+    );
+    assert.equal(badRes.status, 2);
+    assert.match(badRes.stderr, /must end with \.png/i);
+
+    // 2. Trailing slash directory auto-created inside CWD
+    const dirRes = await runCli(
+      [
+        targetUrl,
+        '--managed',
+        '--ephemeral',
+        '--screenshot',
+        'shots-dir/',
+        '--timeout',
+        '20000',
+      ],
+      testCwd,
+    );
+    assert.equal(dirRes.status, 0, `CLI exited ${dirRes.status}: ${dirRes.stderr}`);
+    const dirOut = JSON.parse(dirRes.stdout);
+    const savedFiles = fs.readdirSync(path.join(testCwd, 'shots-dir'));
+    assert.equal(savedFiles.length, 1);
+    assert.equal(savedFiles[0], `${dirOut.run.id}.png`);
+
+    // 3. No-overwrite default refuses existing file; --overwrite replaces it
+    const existingShot = path.join(testCwd, 'fixed.png');
+    fs.writeFileSync(existingShot, 'old-bytes');
+    const refuseRes = await runCli(
+      [targetUrl, '--managed', '--ephemeral', '--screenshot', 'fixed.png'],
+      testCwd,
+    );
+    assert.equal(refuseRes.status, 2);
+    assert.match(refuseRes.stderr, /Refusing to overwrite/i);
+
+    const overwriteRes = await runCli(
+      [
+        targetUrl,
+        '--managed',
+        '--ephemeral',
+        '--screenshot',
+        'fixed.png',
+        '--overwrite',
+        '--timeout',
+        '20000',
+      ],
+      testCwd,
+    );
+    assert.equal(overwriteRes.status, 0, `CLI exited ${overwriteRes.status}: ${overwriteRes.stderr}`);
+    assert.ok(fs.statSync(existingShot).size > 100);
+
+    // 4. --viewports matrix resets scrollY to 0 on each viewport
+    const matrixOutFile = path.join(testCwd, 'matrix-report.json');
+    const matrixRes = await runCli(
+      [
+        targetUrl,
+        '--managed',
+        '--ephemeral',
+        '--viewports',
+        '375x667,1280x800',
+        '--out',
+        'matrix-report.json',
+        '--timeout',
+        '20000',
+      ],
+      testCwd,
+    );
+    assert.equal(matrixRes.status, 0, `CLI exited ${matrixRes.status}: ${matrixRes.stderr}`);
+    const fullMatrix = JSON.parse(fs.readFileSync(matrixOutFile, 'utf8'));
+    assert.equal(fullMatrix.matrix.snapshots.length, 2);
+    for (const snap of fullMatrix.matrix.snapshots) {
+      assert.equal(snap.page.metrics.scrollY, 0);
+    }
+  } finally {
+    server.close();
+    fs.rmSync(testCwd, { recursive: true, force: true });
+  }
+});

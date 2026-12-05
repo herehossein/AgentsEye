@@ -871,6 +871,7 @@ function parseArgs(argv) {
     pretty: false,
     out: null,
     allowOutsideCwd: false,
+    overwrite: false,
     screenshot: null,
     fullPage: false,
     screenshotFormat: "png",
@@ -1256,6 +1257,9 @@ function parseArgs(argv) {
       case "allow-outside-cwd":
         options.allowOutsideCwd = true;
         break;
+      case "overwrite":
+        options.overwrite = true;
+        break;
       case "full-page":
         options.fullPage = true;
         break;
@@ -1487,6 +1491,9 @@ function parseArgs(argv) {
   if (options.command !== "inspect" && options.assertRules.length > 0) {
     throw new UsageError("--assert is only available for inspection");
   }
+  if (options.command !== "inspect" && options.overwrite) {
+    throw new UsageError("--overwrite is only available for inspection");
+  }
   for (const id of options.runIds) validateRunId(id);
   if (options.fullPage && !options.screenshot && options.command !== "inspect") {
     throw new UsageError("--full-page is only available for inspection");
@@ -1570,9 +1577,10 @@ function parsePngSize(buffer) {
     height: buf.readUInt32BE(20)
   };
 }
-async function writeFileSecure(filePath, data) {
+async function writeFileSecure(filePath, data, options = {}) {
   await fsp.mkdir(path2.dirname(filePath), { recursive: true });
-  const handle = await fsp.open(filePath, "wx", 384);
+  const flag = options.overwrite ? "w" : "wx";
+  const handle = await fsp.open(filePath, flag, 384);
   try {
     await handle.writeFile(data);
   } finally {
@@ -7212,8 +7220,10 @@ async function takeScreenshot(cdp, options, warnings) {
     const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
     filePath = path5.join(filePath, `screenshot-${stamp}.${format}`);
   }
-  assertFileDoesNotExist(filePath);
-  await writeFileSecure(filePath, buffer);
+  if (!options.overwrite) {
+    assertFileDoesNotExist(filePath);
+  }
+  await writeFileSecure(filePath, buffer, { overwrite: Boolean(options.overwrite) });
   const pngSize = format === "png" ? parsePngSize(buffer) : null;
   return [
     {
@@ -10980,6 +10990,27 @@ async function inspectPage(cdp, options, browserInfo) {
     if (isPrivateHost(parsedFinalUrl.hostname)) {
       warnings.push("Target is a private/loopback host; only inspect trusted applications.");
     }
+    const hasExplicitScroll = Array.isArray(options.actions) && options.actions.some((a) => a?.type === "scroll");
+    if (options.matrix && !hasExplicitScroll) {
+      await evaluate(
+        cdp,
+        `(() => {
+          try {
+            window.scrollTo({ left: 0, top: 0, behavior: 'instant' });
+            if (document.documentElement) {
+              document.documentElement.scrollTop = 0;
+              document.documentElement.scrollLeft = 0;
+            }
+            if (document.body) {
+              document.body.scrollTop = 0;
+              document.body.scrollLeft = 0;
+            }
+          } catch {}
+        })()`,
+        options
+      ).catch(() => {
+      });
+    }
     const probeConfig = makeProbeConfig(options);
     const probeExpression = `(${inPageProbe.toString()})(${JSON.stringify(probeConfig)})`;
     let probe = null;
@@ -11383,9 +11414,11 @@ Output:
   --ephemeral                   Attempt owned report deletion after output, not browser-state cleanup;
                                  no later show/diff
   --pretty                      Pretty-print JSON
-  --out <path>                  Also write comprehensive report to a new file
+  --out <path>                  Also write comprehensive report to a file (no-overwrite by default)
   --allow-outside-cwd           Allow --out/--screenshot outside current directory
-  --screenshot <path>           Also copy first viewport screenshot to this path
+  --overwrite                   Allow overwriting existing --out or --screenshot files
+  --screenshot <path>           Also copy first viewport screenshot to a file (.png|.jpg|.jpeg|.webp)
+                                or directory (existing dir or trailing / or \\, auto-created)
   --full-page                   Capture full-page screenshot
   --screenshot-format <fmt>     png|jpeg|webp (default png)
   --screenshot-quality <n>      Quality for jpeg/webp (0-100)
@@ -11463,6 +11496,29 @@ function buildInteractionDeltaPayload(report) {
     delta.scrollChanged = Boolean(interactions?.diff?.scrollChanged);
   }
   return delta;
+}
+function resolveScreenshotTarget(rawValue, options) {
+  const resolved = resolveSafePath(rawValue, options, "--screenshot");
+  const trimmed = rawValue.trim();
+  const hasTrailingSep = trimmed.endsWith("/") || trimmed.endsWith("\\");
+  const exists = fs5.existsSync(resolved);
+  const isExistingDir = exists && fs5.statSync(resolved).isDirectory();
+  if (hasTrailingSep || isExistingDir) {
+    if (exists && !isExistingDir) {
+      throw new UsageError(`--screenshot directory path exists as a file: ${resolved}`);
+    }
+    return { isDirectory: true, resolved };
+  }
+  const ext = path7.extname(resolved).toLowerCase();
+  if (![".png", ".jpg", ".jpeg", ".webp"].includes(ext)) {
+    throw new UsageError(
+      `--screenshot file path must end with .png, .jpg, .jpeg, or .webp (or end with '/' / '\\\\' for a directory): ${rawValue}`
+    );
+  }
+  if (!options.overwrite) {
+    assertFileDoesNotExist(resolved);
+  }
+  return { isDirectory: false, resolved };
 }
 async function main(argv = process.argv.slice(2)) {
   let options;
@@ -11619,13 +11675,13 @@ ${result.failures.map((f) => `  ${f}`).join("\n")}
       options.storageStateData = parseStorageStatePayload(rawJson);
     }
     const outPath = options.out ? resolveSafePath(options.out, options, "--out") : null;
-    if (outPath) assertFileDoesNotExist(outPath);
-    if (options.screenshot) {
-      const screenshotPath = resolveSafePath(options.screenshot, options, "--screenshot");
-      if (fs5.existsSync(screenshotPath) && !fs5.statSync(screenshotPath).isDirectory()) {
-        assertFileDoesNotExist(screenshotPath);
+    if (outPath) {
+      if (fs5.existsSync(outPath) && fs5.statSync(outPath).isDirectory()) {
+        throw new UsageError(`--out path is a directory: ${outPath}`);
       }
+      if (!options.overwrite) assertFileDoesNotExist(outPath);
     }
+    const screenshotTarget = options.screenshot ? resolveScreenshotTarget(options.screenshot, options) : null;
     await validateResolvedTargetUrl(options.url, {
       timeoutMs: options.timeoutMs,
       signal: controller.signal
@@ -11740,13 +11796,12 @@ ${result.failures.map((f) => `  ${f}`).join("\n")}
         };
       }
     }
-    if (options.screenshot && report.screenshots.length) {
+    if (screenshotTarget && report.screenshots.length) {
       controller.signal.throwIfAborted();
-      let destination = resolveSafePath(options.screenshot, options, "--screenshot");
-      if (fs5.existsSync(destination) && fs5.statSync(destination).isDirectory()) {
-        destination = path7.join(destination, `${activeRun.id}.${options.screenshotFormat}`);
-      }
-      await writeFileSecure(destination, await fsp4.readFile(report.screenshots[0].path));
+      const destination = screenshotTarget.isDirectory ? path7.join(screenshotTarget.resolved, `${activeRun.id}.${options.screenshotFormat}`) : screenshotTarget.resolved;
+      await writeFileSecure(destination, await fsp4.readFile(report.screenshots[0].path), {
+        overwrite: Boolean(options.overwrite)
+      });
       report.screenshots.push({ ...report.screenshots[0], role: "output", path: destination });
     }
     report.durationMs = snapshots.reduce(
@@ -11765,7 +11820,8 @@ ${result.failures.map((f) => `  ${f}`).join("\n")}
       controller.signal.throwIfAborted();
       await writeFileSecure(
         outPath,
-        JSON.stringify(selectSections(report, options), null, options.pretty ? 2 : 0)
+        JSON.stringify(selectSections(report, options), null, options.pretty ? 2 : 0),
+        { overwrite: Boolean(options.overwrite) }
       );
     }
     if (options.delta && (report.interactions?.beforeSnapshot || report.interactions?.afterSnapshot)) {

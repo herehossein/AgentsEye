@@ -231,6 +231,7 @@ export interface ParsedArgs {
   pretty: boolean;
   out: string | null;
   allowOutsideCwd: boolean;
+  overwrite: boolean;
   screenshot: string | null;
   fullPage: boolean;
   screenshotFormat: 'png' | 'jpeg' | 'webp';
@@ -333,6 +334,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     pretty: false,
     out: null,
     allowOutsideCwd: false,
+    overwrite: false,
     screenshot: null,
     fullPage: false,
     screenshotFormat: 'png',
@@ -723,6 +725,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
       case 'allow-outside-cwd':
         options.allowOutsideCwd = true;
         break;
+      case 'overwrite':
+        options.overwrite = true;
+        break;
       case 'full-page':
         options.fullPage = true;
         break;
@@ -961,6 +966,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
   if (options.command !== 'inspect' && options.assertRules.length > 0) {
     throw new UsageError('--assert is only available for inspection');
+  }
+  if (options.command !== 'inspect' && options.overwrite) {
+    throw new UsageError('--overwrite is only available for inspection');
   }
   for (const id of options.runIds) validateRunId(id);
   if (options.fullPage && !options.screenshot && options.command !== 'inspect') {

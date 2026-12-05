@@ -50,6 +50,33 @@ function buildInteractionDeltaPayload(report: any): any {
   return delta;
 }
 
+function resolveScreenshotTarget(
+  rawValue: string,
+  options: any,
+): { isDirectory: boolean; resolved: string } {
+  const resolved = resolveSafePath(rawValue, options, '--screenshot');
+  const trimmed = rawValue.trim();
+  const hasTrailingSep = trimmed.endsWith('/') || trimmed.endsWith('\\');
+  const exists = fs.existsSync(resolved);
+  const isExistingDir = exists && fs.statSync(resolved).isDirectory();
+  if (hasTrailingSep || isExistingDir) {
+    if (exists && !isExistingDir) {
+      throw new UsageError(`--screenshot directory path exists as a file: ${resolved}`);
+    }
+    return { isDirectory: true, resolved };
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  if (!['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) {
+    throw new UsageError(
+      `--screenshot file path must end with .png, .jpg, .jpeg, or .webp (or end with '/' / '\\\\' for a directory): ${rawValue}`,
+    );
+  }
+  if (!options.overwrite) {
+    assertFileDoesNotExist(resolved);
+  }
+  return { isDirectory: false, resolved };
+}
+
 export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
   let options: any;
   try {
@@ -214,13 +241,15 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       options.storageStateData = parseStorageStatePayload(rawJson);
     }
     const outPath = options.out ? resolveSafePath(options.out, options, '--out') : null;
-    if (outPath) assertFileDoesNotExist(outPath);
-    if (options.screenshot) {
-      const screenshotPath = resolveSafePath(options.screenshot, options, '--screenshot');
-      if (fs.existsSync(screenshotPath) && !fs.statSync(screenshotPath).isDirectory()) {
-        assertFileDoesNotExist(screenshotPath);
+    if (outPath) {
+      if (fs.existsSync(outPath) && fs.statSync(outPath).isDirectory()) {
+        throw new UsageError(`--out path is a directory: ${outPath}`);
       }
+      if (!options.overwrite) assertFileDoesNotExist(outPath);
     }
+    const screenshotTarget = options.screenshot
+      ? resolveScreenshotTarget(options.screenshot, options)
+      : null;
     // Resolve before launching: malformed/metadata targets must never open a browser.
     await validateResolvedTargetUrl(options.url, {
       timeoutMs: options.timeoutMs,
@@ -360,13 +389,14 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
         };
       }
     }
-    if (options.screenshot && report.screenshots.length) {
+    if (screenshotTarget && report.screenshots.length) {
       controller.signal.throwIfAborted();
-      let destination = resolveSafePath(options.screenshot, options, '--screenshot');
-      if (fs.existsSync(destination) && fs.statSync(destination).isDirectory()) {
-        destination = path.join(destination, `${activeRun.id}.${options.screenshotFormat}`);
-      }
-      await writeFileSecure(destination, await fsp.readFile(report.screenshots[0].path));
+      const destination = screenshotTarget.isDirectory
+        ? path.join(screenshotTarget.resolved, `${activeRun.id}.${options.screenshotFormat}`)
+        : screenshotTarget.resolved;
+      await writeFileSecure(destination, await fsp.readFile(report.screenshots[0].path), {
+        overwrite: Boolean(options.overwrite),
+      });
       report.screenshots.push({ ...report.screenshots[0], role: 'output', path: destination });
     }
     report.durationMs = snapshots.reduce(
@@ -387,6 +417,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       await writeFileSecure(
         outPath,
         JSON.stringify(selectSections(report, options), null, options.pretty ? 2 : 0),
+        { overwrite: Boolean(options.overwrite) },
       );
     }
     if (

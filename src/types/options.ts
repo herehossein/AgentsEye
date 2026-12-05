@@ -111,6 +111,7 @@ export interface InspectorOptions {
   pretty?: boolean;
   out?: string;
   allowOutsideCwd?: boolean;
+  overwrite?: boolean;
   screenshot?: string;
   fullPage?: boolean;
   screenshotFormat?: 'png' | 'jpeg' | 'webp';

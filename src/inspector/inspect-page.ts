@@ -955,6 +955,28 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
       warnings.push('Target is a private/loopback host; only inspect trusted applications.');
     }
 
+    const hasExplicitScroll =
+      Array.isArray(options.actions) && options.actions.some((a: any) => a?.type === 'scroll');
+    if (options.matrix && !hasExplicitScroll) {
+      await evaluate(
+        cdp,
+        `(() => {
+          try {
+            window.scrollTo({ left: 0, top: 0, behavior: 'instant' });
+            if (document.documentElement) {
+              document.documentElement.scrollTop = 0;
+              document.documentElement.scrollLeft = 0;
+            }
+            if (document.body) {
+              document.body.scrollTop = 0;
+              document.body.scrollLeft = 0;
+            }
+          } catch {}
+        })()`,
+        options,
+      ).catch(() => {});
+    }
+
     // Probe with one retry if the execution context was replaced by a late SPA navigation.
     const probeConfig = makeProbeConfig(options);
     const probeExpression = `(${inPageProbe.toString()})(${JSON.stringify(probeConfig)})`;

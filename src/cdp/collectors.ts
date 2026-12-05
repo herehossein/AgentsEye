@@ -368,8 +368,10 @@ export async function takeScreenshot(
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     filePath = path.join(filePath, `screenshot-${stamp}.${format}`);
   }
-  assertFileDoesNotExist(filePath);
-  await writeFileSecure(filePath, buffer);
+  if (!options.overwrite) {
+    assertFileDoesNotExist(filePath);
+  }
+  await writeFileSecure(filePath, buffer, { overwrite: Boolean(options.overwrite) });
   const pngSize = format === 'png' ? parsePngSize(buffer) : null;
   return [
     {

@@ -151,7 +151,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 
 | Flag | Argument | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--matrix` | boolean | `false` | Sequentially inspects standard Tailwind breakpoints: Mobile (`375x667`), `sm` (`640x800`), `md` (`768x1024`), `lg` (`1024x768`), `xl` (`1280x800`), and `2xl` (`1536x960`). Computes cross-breakpoint diffs and captures screenshots for each. |
+| `--matrix` | boolean | `false` | Sequentially inspects standard Tailwind breakpoints: Mobile (`375x667`), `sm` (`640x800`), `md` (`768x1024`), `lg` (`1024x768`), `xl` (`1280x800`), and `2xl` (`1536x960`). Computes cross-breakpoint diffs and captures screenshots for each, resetting scroll position to `(0, 0)` per viewport unless `--scroll` is specified. |
 | `--viewports` | `<list>` | `null` | Inspects a custom comma-separated list of viewports or presets (`mobile`, `sm`, `md`, `lg`, `xl`, `2xl`, `desktop`, `tablet`, or `WxH`, e.g. `375x667,sm,lg,1920x1080`). Automatically activates matrix mode. |
 | `--diff` | `<id-1> <id-2>` | `null` | Offline structural comparison between two previous runs. |
 
@@ -176,9 +176,10 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--assert` | `<rule>` | `[]` | **Repeatable** (inspect-only). Evaluates single-run verdict rules (`no-horizontal-overflow`, `no-uncaught-errors`, `no-network-failures`, `no-navigation-divergence`), including per-viewport checks under `--matrix`, returning concise verdicts and exit `1` on failure. |
 | `--format` | `json \| text` | `json` | Formats stdout output as JSON or clean plain human-readable text. |
 | `--pretty` | boolean | `false` | Indents stdout JSON with 2 spaces for human legibility. |
-| `--out` | `<path>` | `null` | Writes the full selected JSON report subject to redaction; refuses overwrite. Rejected with `--private`/`--incognito`. |
+| `--out` | `<path>` | `null` | Writes the full selected JSON report subject to redaction; refuses overwrite unless `--overwrite` is passed. Rejected with `--private`/`--incognito`. |
 | `--allow-outside-cwd`| boolean | `false` | Permits `--out` or `--screenshot` paths outside the current working directory. |
-| `--screenshot` | `<path>` | `null` | Copies the initial viewport screenshot to the specified file path or directory (`<dir>/<run-id>.<fmt>`). Rejected with `--private`/`--incognito`, even with `--allow-outside-cwd`. |
+| `--overwrite` | boolean | `false` | Opt-in overwrite for existing `--out` or `--screenshot` file targets (default refuses to overwrite). |
+| `--screenshot` | `<path>` | `null` | Copies the initial viewport screenshot to a file path (`.png`, `.jpg`, `.jpeg`, `.webp`) or directory (existing dir or trailing `/` / `\`, auto-created inside path bounds as `<dir>/<run-id>.<fmt>`). Extensionless non-directory paths exit `2`; rejected with `--private`/`--incognito`, even with `--allow-outside-cwd`. |
 | `--full-page` | boolean | `false` | Captures complete scrollable document height instead of viewport bounds. |
 | `--screenshot-format`| `png \| jpeg \| webp`| `png` | Image format for screenshot capture. |
 | `--screenshot-quality`| `<0-100>` | `90` | Image compression quality for `jpeg` and `webp`. |

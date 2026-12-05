@@ -53,9 +53,11 @@ export function parsePngSize(
 export async function writeFileSecure(
   filePath: string,
   data: string | NodeJS.ArrayBufferView,
+  options: { overwrite?: boolean } = {},
 ): Promise<void> {
   await fsp.mkdir(path.dirname(filePath), { recursive: true });
-  const handle = await fsp.open(filePath, 'wx', 0o600);
+  const flag = options.overwrite ? 'w' : 'wx';
+  const handle = await fsp.open(filePath, flag, 0o600);
   try {
     await handle.writeFile(data);
   } finally {

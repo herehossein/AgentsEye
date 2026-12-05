@@ -151,9 +151,11 @@ Output:
   --ephemeral                   Attempt owned report deletion after output, not browser-state cleanup;
                                  no later show/diff
   --pretty                      Pretty-print JSON
-  --out <path>                  Also write comprehensive report to a new file
+  --out <path>                  Also write comprehensive report to a file (no-overwrite by default)
   --allow-outside-cwd           Allow --out/--screenshot outside current directory
-  --screenshot <path>           Also copy first viewport screenshot to this path
+  --overwrite                   Allow overwriting existing --out or --screenshot files
+  --screenshot <path>           Also copy first viewport screenshot to a file (.png|.jpg|.jpeg|.webp)
+                                or directory (existing dir or trailing / or \\, auto-created)
   --full-page                   Capture full-page screenshot
   --screenshot-format <fmt>     png|jpeg|webp (default png)
   --screenshot-quality <n>      Quality for jpeg/webp (0-100)
