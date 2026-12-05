@@ -1,6 +1,6 @@
 # agentsEye CLI Reference
 
-> **Tool**: `agentsEye` v2.8.1  
+> **Tool**: `agentsEye` v2.8.2  
 > **Node.js**: `>= 22.0.0` (native WebSocket, `node:fs/promises`, `node:crypto`)  
 > **Protocol**: Chromium DevTools Protocol (CDP) over native loopback WebSocket  
 

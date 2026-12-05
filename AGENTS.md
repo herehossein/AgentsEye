@@ -1,6 +1,6 @@
 # agentsEye repository instructions
 
-> **Project**: `agentsEye` v2.8.1
+> **Project**: `agentsEye` v2.8.2
 
 ## Task Lifecycle & Router
 - **Read Order**:
