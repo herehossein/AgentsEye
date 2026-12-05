@@ -100,6 +100,7 @@ export function selectSections(report: any, options: any = {}): any {
     'generatedAt',
     'durationMs',
     'target',
+    'navigationDiverged',
     'auth',
     'warnings',
     'meta',
@@ -438,10 +439,14 @@ export function minimalSummary(report: any, options: any = {}): any {
   if (allWarnings.length > initialWarnings.length) {
     if (truncatedObj) truncatedObj.warnings = true;
   }
+  const navigationDiverged = Boolean(
+    report.navigationDiverged ?? report.target?.navigationDiverged,
+  );
   const summary: any = {
     ok: report.ok,
     status,
     schemaVersion: report.schemaVersion,
+    navigationDiverged,
     security: report.security
       ? { ...report.security }
       : {
@@ -455,6 +460,7 @@ export function minimalSummary(report: any, options: any = {}): any {
       ...report.target,
       requestedUrl: shortText(report.target?.requestedUrl, 240),
       finalUrl: shortText(report.target?.finalUrl, 240),
+      navigationDiverged,
       title: shortText(report.target?.title, 120),
     },
     ...(report.auth
@@ -757,6 +763,7 @@ export function minimalSummary(report: any, options: any = {}): any {
     summary.target = {
       requestedUrl: shortText(report.target?.requestedUrl, 120),
       finalUrl: shortText(report.target?.finalUrl, 120),
+      navigationDiverged,
       title: shortText(report.target?.title, 80),
       httpStatus: report.target?.httpStatus ?? null,
     };
@@ -814,6 +821,7 @@ export function focusReport(report: any, slice: string, options: any = {}): any 
   const header = {
     ok: report.ok,
     schemaVersion: report.schemaVersion,
+    navigationDiverged: Boolean(report.navigationDiverged ?? report.target?.navigationDiverged),
     security: report.security,
     target: report.target,
     ...(report.auth ? { auth: report.auth } : {}),

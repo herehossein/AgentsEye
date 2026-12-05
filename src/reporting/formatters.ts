@@ -126,6 +126,11 @@ export function formatSummaryText(report: any): string {
       target.httpStatus != null ? ` [HTTP ${target.httpStatus}]` : ''
     }`,
   );
+  if (report.navigationDiverged || target.navigationDiverged) {
+    push(
+      `Navigation: DIVERGED (requested ${target.requestedUrl || '?'} -> final ${target.finalUrl || '?'})`,
+    );
+  }
   if (target.title) push(`Title: ${target.title}`);
   if (report.auth) {
     if (report.auth.status === 'unauthenticated') {
@@ -284,6 +289,11 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
   const securityBanner = formatSecurityBanner(report.security);
   if (securityBanner) push(securityBanner);
   push(`Target: ${target.finalUrl || target.requestedUrl || '(unknown)'}`);
+  if (report.navigationDiverged || target.navigationDiverged) {
+    push(
+      `Navigation: DIVERGED (requested ${target.requestedUrl || '?'} -> final ${target.finalUrl || '?'})`,
+    );
+  }
   if (report.auth?.status === 'unauthenticated') {
     push(`Auth: AUTH_REQUIRED - ${report.auth.reason || 'Authentication required'}`);
   }
@@ -550,6 +560,11 @@ export function formatText(report: any, options: any = {}): string {
 
   push(`${TOOL_NAME} v${TOOL_VERSION}`);
   push(`Target: ${target.finalUrl || target.requestedUrl || options?.url || '(unknown)'}`);
+  if (report.navigationDiverged || target.navigationDiverged) {
+    push(
+      `Navigation: DIVERGED (requested ${target.requestedUrl || '?'} -> final ${target.finalUrl || '?'})`,
+    );
+  }
   if (target.httpStatus != null) push(`HTTP status: ${target.httpStatus}`);
   push(`Title: ${target.title ?? page.title ?? '(none)'}`);
   if (report.auth) {

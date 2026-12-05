@@ -136,12 +136,14 @@ export interface MinimalSummary {
   ok: boolean;
   status: string | number;
   schemaVersion: '1.0';
+  navigationDiverged?: boolean;
   security: SecurityAudit;
   auth?: AuthReport;
   session?: Partial<SessionReport> & { cookieCount?: number };
   target: {
     requestedUrl: string;
     finalUrl: string;
+    navigationDiverged?: boolean;
     title: string | null;
     httpStatus: number | null;
   };
@@ -309,12 +311,14 @@ export interface FullReport {
   tool: { name: string; version: string };
   generatedAt: string;
   durationMs: number | null;
+  navigationDiverged?: boolean;
   security: SecurityAudit;
   auth?: AuthReport;
   session?: SessionReport;
   target: {
     requestedUrl: string;
     finalUrl: string;
+    navigationDiverged?: boolean;
     title: string | null;
     httpStatus: number | null;
     mimeType?: string | null;

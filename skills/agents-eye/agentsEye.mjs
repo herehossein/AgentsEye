@@ -2378,6 +2378,11 @@ function formatSummaryText(report) {
   push(
     `Target: ${target.finalUrl || target.requestedUrl || "(unknown)"}${target.httpStatus != null ? ` [HTTP ${target.httpStatus}]` : ""}`
   );
+  if (report.navigationDiverged || target.navigationDiverged) {
+    push(
+      `Navigation: DIVERGED (requested ${target.requestedUrl || "?"} -> final ${target.finalUrl || "?"})`
+    );
+  }
   if (target.title) push(`Title: ${target.title}`);
   if (report.auth) {
     if (report.auth.status === "unauthenticated") {
@@ -2498,6 +2503,11 @@ function formatFocusSliceText(report, options = {}) {
   const securityBanner = formatSecurityBanner(report.security);
   if (securityBanner) push(securityBanner);
   push(`Target: ${target.finalUrl || target.requestedUrl || "(unknown)"}`);
+  if (report.navigationDiverged || target.navigationDiverged) {
+    push(
+      `Navigation: DIVERGED (requested ${target.requestedUrl || "?"} -> final ${target.finalUrl || "?"})`
+    );
+  }
   if (report.auth?.status === "unauthenticated") {
     push(`Auth: AUTH_REQUIRED - ${report.auth.reason || "Authentication required"}`);
   }
@@ -2738,6 +2748,11 @@ function formatText(report, options = {}) {
   const env = report.environment || {};
   push(`${TOOL_NAME} v${TOOL_VERSION}`);
   push(`Target: ${target.finalUrl || target.requestedUrl || options?.url || "(unknown)"}`);
+  if (report.navigationDiverged || target.navigationDiverged) {
+    push(
+      `Navigation: DIVERGED (requested ${target.requestedUrl || "?"} -> final ${target.finalUrl || "?"})`
+    );
+  }
   if (target.httpStatus != null) push(`HTTP status: ${target.httpStatus}`);
   push(`Title: ${target.title ?? page.title ?? "(none)"}`);
   if (report.auth) {
@@ -3249,6 +3264,7 @@ function selectSections(report, options = {}) {
     "generatedAt",
     "durationMs",
     "target",
+    "navigationDiverged",
     "auth",
     "warnings",
     "meta",
@@ -3531,10 +3547,14 @@ function minimalSummary(report, options = {}) {
   if (allWarnings.length > initialWarnings.length) {
     if (truncatedObj) truncatedObj.warnings = true;
   }
+  const navigationDiverged = Boolean(
+    report.navigationDiverged ?? report.target?.navigationDiverged
+  );
   const summary = {
     ok: report.ok,
     status,
     schemaVersion: report.schemaVersion,
+    navigationDiverged,
     security: report.security ? { ...report.security } : {
       promptInjectionDetected: false,
       threatLevel: "clean",
@@ -3545,6 +3565,7 @@ function minimalSummary(report, options = {}) {
       ...report.target,
       requestedUrl: shortText(report.target?.requestedUrl, 240),
       finalUrl: shortText(report.target?.finalUrl, 240),
+      navigationDiverged,
       title: shortText(report.target?.title, 120)
     },
     ...report.auth ? {
@@ -3827,6 +3848,7 @@ function minimalSummary(report, options = {}) {
     summary.target = {
       requestedUrl: shortText(report.target?.requestedUrl, 120),
       finalUrl: shortText(report.target?.finalUrl, 120),
+      navigationDiverged,
       title: shortText(report.target?.title, 80),
       httpStatus: report.target?.httpStatus ?? null
     };
@@ -3881,6 +3903,7 @@ function focusReport(report, slice, options = {}) {
   const header = {
     ok: report.ok,
     schemaVersion: report.schemaVersion,
+    navigationDiverged: Boolean(report.navigationDiverged ?? report.target?.navigationDiverged),
     security: report.security,
     target: report.target,
     ...report.auth ? { auth: report.auth } : {},
@@ -10089,6 +10112,15 @@ async function waitForInteractiveLogin(cdp, targetUrl, state, options, warnings)
     });
   }
 }
+var PROTECTED_ROUTE_SEGMENT_RE = /(?:^|\/)(?:dashboard|admin|account|settings|profile|app|portal|billing|offers|orders|console|workspace)(?:\/|$)/i;
+function normalizePathForDivergence(pathname) {
+  if (!pathname || pathname === "/") return "/";
+  return pathname.replace(/\/+$/, "") || "/";
+}
+function computeNavigationDivergence(requestedUrl, finalUrl) {
+  if (requestedUrl.origin !== finalUrl.origin) return true;
+  return normalizePathForDivergence(requestedUrl.pathname) !== normalizePathForDivergence(finalUrl.pathname);
+}
 function detectAuthStatus({
   targetUrl,
   finalUrl,
@@ -10243,6 +10275,12 @@ function detectAuthStatus({
   const redirectedProtectedToRoot = targetUrl.pathname !== "/" && parsedFinal !== null && parsedFinal.pathname === "/";
   if (!redirectedProtectedToRoot && !hasSameOriginApiAuthFailure && (hasAuthToken || hasAuthCookie)) {
     return { status: "authenticated" };
+  }
+  if (!isTargetLogin && redirectedProtectedToRoot && !hasAuthToken && !hasAuthCookie && PROTECTED_ROUTE_SEGMENT_RE.test(targetPath)) {
+    return {
+      status: "unauthenticated",
+      reason: `Client-side redirect from protected path (${targetPath}) to root without active auth session`
+    };
   }
   return { status: "unknown" };
 }
@@ -10424,6 +10462,12 @@ async function inspectPage(cdp, options, browserInfo) {
       parsedFinalUrl = targetUrl;
     }
     const finalUrl = parsedFinalUrl.toString();
+    const navigationDiverged = computeNavigationDivergence(targetUrl, parsedFinalUrl);
+    if (navigationDiverged) {
+      warnings.push(
+        `Navigation diverged from requested URL: ${redactUrl(targetUrl.toString())} -> ${redactUrl(finalUrl)}`
+      );
+    }
     if (isPrivateHost(parsedFinalUrl.hostname)) {
       warnings.push("Target is a private/loopback host; only inspect trusted applications.");
     }
@@ -10547,11 +10591,13 @@ async function inspectPage(cdp, options, browserInfo) {
       tool: { name: TOOL_NAME, version: TOOL_VERSION },
       generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
       durationMs: null,
+      navigationDiverged,
       auth,
       session,
       target: {
         requestedUrl: targetUrl.toString(),
         finalUrl,
+        navigationDiverged,
         title: probe.page?.title ?? null,
         httpStatus,
         mimeType: mainDocument?.mimeType ?? null
@@ -11307,6 +11353,7 @@ export {
   collectPerformance,
   compactDom,
   compactInteractiveTree,
+  computeNavigationDivergence,
   computeUnifiedTextDiff,
   connectCdp,
   createRun,

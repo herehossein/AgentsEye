@@ -101,7 +101,11 @@ import {
   performInteractions,
 } from './interactions/runner.js';
 
-import { inspectPage, detectAuthStatus } from './inspector/inspect-page.js';
+import {
+  inspectPage,
+  detectAuthStatus,
+  computeNavigationDivergence,
+} from './inspector/inspect-page.js';
 
 import { main } from './inspector/main.js';
 
@@ -148,6 +152,7 @@ export {
   installRequestGuard,
   inspectPage,
   detectAuthStatus,
+  computeNavigationDivergence,
   performInteractions,
   cleanupDomRefs,
   DOM_CLEANUP_SCRIPT,

@@ -279,6 +279,22 @@ async function waitForInteractiveLogin(
   }
 }
 
+const PROTECTED_ROUTE_SEGMENT_RE =
+  /(?:^|\/)(?:dashboard|admin|account|settings|profile|app|portal|billing|offers|orders|console|workspace)(?:\/|$)/i;
+
+function normalizePathForDivergence(pathname: string): string {
+  if (!pathname || pathname === '/') return '/';
+  return pathname.replace(/\/+$/, '') || '/';
+}
+
+export function computeNavigationDivergence(requestedUrl: URL, finalUrl: URL): boolean {
+  if (requestedUrl.origin !== finalUrl.origin) return true;
+  return (
+    normalizePathForDivergence(requestedUrl.pathname) !==
+    normalizePathForDivergence(finalUrl.pathname)
+  );
+}
+
 export function detectAuthStatus({
   targetUrl,
   finalUrl,
@@ -498,6 +514,19 @@ export function detectAuthStatus({
     (hasAuthToken || hasAuthCookie)
   ) {
     return { status: 'authenticated' };
+  }
+
+  if (
+    !isTargetLogin &&
+    redirectedProtectedToRoot &&
+    !hasAuthToken &&
+    !hasAuthCookie &&
+    PROTECTED_ROUTE_SEGMENT_RE.test(targetPath)
+  ) {
+    return {
+      status: 'unauthenticated',
+      reason: `Client-side redirect from protected path (${targetPath}) to root without active auth session`,
+    };
   }
 
   return { status: 'unknown' };
@@ -720,6 +749,12 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
       parsedFinalUrl = targetUrl;
     }
     const finalUrl = parsedFinalUrl.toString();
+    const navigationDiverged = computeNavigationDivergence(targetUrl, parsedFinalUrl);
+    if (navigationDiverged) {
+      warnings.push(
+        `Navigation diverged from requested URL: ${redactUrl(targetUrl.toString())} -> ${redactUrl(finalUrl)}`,
+      );
+    }
     if (isPrivateHost(parsedFinalUrl.hostname)) {
       warnings.push('Target is a private/loopback host; only inspect trusted applications.');
     }
@@ -858,11 +893,13 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
       tool: { name: TOOL_NAME, version: TOOL_VERSION },
       generatedAt: new Date().toISOString(),
       durationMs: null,
+      navigationDiverged,
       auth,
       session,
       target: {
         requestedUrl: targetUrl.toString(),
         finalUrl,
+        navigationDiverged,
         title: probe.page?.title ?? null,
         httpStatus,
         mimeType: mainDocument?.mimeType ?? null,

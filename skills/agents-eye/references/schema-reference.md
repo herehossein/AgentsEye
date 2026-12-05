@@ -69,6 +69,9 @@ export interface MinimalSummary {
   /** Schema version identifier (e.g. "1.0") */
   schemaVersion: "1.0";
 
+  /** True when normalized finalUrl (origin or path) differs from requestedUrl */
+  navigationDiverged?: boolean;
+
   /** Top-level prompt injection audit & safety status */
   security: {
     promptInjectionDetected: boolean;
@@ -89,6 +92,7 @@ export interface MinimalSummary {
   target: {
     requestedUrl: string;
     finalUrl: string;
+    navigationDiverged?: boolean;
     title: string | null;
     httpStatus: number | null;
   };
@@ -285,6 +289,7 @@ export interface MinimalSummary {
     "ok": { "type": "boolean" },
     "status": { "type": ["string", "number"] },
     "schemaVersion": { "type": "string", "enum": ["1.0"] },
+    "navigationDiverged": { "type": "boolean" },
     "security": {
       "type": "object",
       "required": ["promptInjectionDetected", "threatLevel", "notice", "findingsCount"],
@@ -333,6 +338,7 @@ export interface MinimalSummary {
       "properties": {
         "requestedUrl": { "type": "string" },
         "finalUrl": { "type": "string" },
+        "navigationDiverged": { "type": "boolean" },
         "title": { "type": ["string", "null"] },
         "httpStatus": { "type": ["integer", "null"] }
       }
@@ -572,6 +578,7 @@ export interface FullReport {
   tool: { name: string; version: string };
   generatedAt: string;          // ISO 8601 timestamp
   durationMs: number | null;
+  navigationDiverged?: boolean;
   run?: MinimalSummary["run"];
   security: {
     promptInjectionDetected: boolean;
@@ -586,6 +593,7 @@ export interface FullReport {
   target: {
     requestedUrl: string;
     finalUrl: string;
+    navigationDiverged?: boolean;
     title: string | null;
     httpStatus: number | null;
     mimeType: string | null;
