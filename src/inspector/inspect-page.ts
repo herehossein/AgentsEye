@@ -923,7 +923,13 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
 
     if (options.waitFor) {
       const found = await waitForSelector(cdp, options.waitFor, options);
-      if (!found) warnings.push(`Selector did not appear before timeout: ${options.waitFor}`);
+      if (!found) {
+        warnings.push(
+          options.waitVisible
+            ? `Selector did not become visible before timeout: ${options.waitFor}`
+            : `Selector did not appear before timeout: ${options.waitFor}`,
+        );
+      }
     }
     if (!(await waitForNetworkIdle(state, options))) {
       warnings.push('Network-idle deadline reached; pending requests remain in the report');

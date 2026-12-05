@@ -355,7 +355,7 @@ export function inPageInteractionProbe(command, safety) {
         ['slider', 'spinbutton', 'combobox'].includes(node.getAttribute?.('role'))
       );
     });
-    const visible =
+    const layoutVisible =
       el.isConnected &&
       el.getClientRects().length > 0 &&
       style.display !== 'none' &&
@@ -363,6 +363,18 @@ export function inPageInteractionProbe(command, safety) {
       Number(style.opacity) > 0 &&
       rect.width > 0 &&
       rect.height > 0 &&
+      !chain.some((node) => {
+        try {
+          const st = getComputedStyle(node);
+          return (
+            st.display === 'none' || Number(st.opacity) <= 0 || st.contentVisibility === 'hidden'
+          );
+        } catch {
+          return false;
+        }
+      });
+    const visible =
+      layoutVisible &&
       rect.x < innerWidth &&
       rect.y < innerHeight &&
       rect.x + rect.width > 0 &&
@@ -383,6 +395,7 @@ export function inPageInteractionProbe(command, safety) {
       ].join(' '),
       rect,
       connected: Boolean(el.isConnected),
+      layoutVisible,
       visible,
       disabled,
       navigation,
@@ -395,7 +408,7 @@ export function inPageInteractionProbe(command, safety) {
     };
   };
   const publicTarget = (info) => {
-    const { safetyText: _safetyText, ...safe } = info;
+    const { safetyText: _safetyText, layoutVisible: _layoutVisible, ...safe } = info;
     return safe;
   };
   if (command.op === 'snapshot') {
@@ -706,7 +719,30 @@ export function inPageInteractionProbe(command, safety) {
     }
     return { ...context, status: 'applied', target: command.selector };
   }
-  const info = describe(target);
+  let info = describe(target);
+  if (
+    command.op === 'target' &&
+    !command.automatic &&
+    info.connected &&
+    info.layoutVisible &&
+    !info.visible
+  ) {
+    const preSafety = safety(
+      { ...info, visible: true },
+      command.allowDestructive,
+      command.automatic,
+      command.type || command.op,
+    );
+    if (!preSafety) {
+      const proto =
+        typeof Element !== 'undefined' ? Element.prototype : Object.getPrototypeOf(target);
+      const scrollFn = proto?.scrollIntoView || target.scrollIntoView;
+      if (typeof scrollFn === 'function') {
+        scrollFn.call(target, { block: 'center', inline: 'nearest', behavior: 'instant' });
+      }
+      info = describe(target);
+    }
+  }
   const reason = safety(
     info,
     command.allowDestructive,

@@ -774,7 +774,9 @@ export async function performInteractions(
           },
         );
         if (!found)
-          waitWarning = `--wait-after selector did not appear before timeout: ${options.waitAfter}`;
+          waitWarning = options.waitVisible
+            ? `--wait-after selector did not become visible before timeout: ${options.waitAfter}`
+            : `--wait-after selector did not appear before timeout: ${options.waitAfter}`;
       } catch (error: any) {
         if (options.signal?.aborted) throw error;
         waitWarning = `--wait-after stopped: ${error.message}`;

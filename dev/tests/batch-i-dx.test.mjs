@@ -878,3 +878,109 @@ test('I7: --screenshot validates extensionless paths, auto-creates trailing-slas
     fs.rmSync(testCwd, { recursive: true, force: true });
   }
 });
+
+// ============================================================================
+// I8: Auto-Scroll Into View for Explicit Interactions & --wait-visible
+// ============================================================================
+test('I8: --click auto-scrolls offscreen visible button, keeps display:none skipped, and --wait-visible waits for visibility', async (t) => {
+  if (!hasBrowser()) {
+    t.skip('SKIPPED: No installed Chromium browser found on system');
+    return;
+  }
+  const testCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-i8-test-'));
+  const server = http.createServer((req, res) => {
+    if (req.url === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!DOCTYPE html>
+<html>
+<head><title>I8 Auto-Scroll & Wait-Visible</title></head>
+<body>
+  <div id="status">initial</div>
+  <div id="delayed-banner" style="display: none;">Visible Now</div>
+  <div id="hidden-forever" style="display: none;">Always Hidden</div>
+  <button id="hidden-btn" style="display: none;">Hidden Action</button>
+  <div style="height: 2500px;">Spacer</div>
+  <button id="offscreen-btn" onclick="document.getElementById('status').textContent = 'clicked'">Offscreen Action</button>
+  <script>
+    setTimeout(() => {
+      document.getElementById('delayed-banner').style.display = 'block';
+    }, 500);
+  </script>
+</body>
+</html>`);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const targetUrl = `http://127.0.0.1:${port}/`;
+
+  try {
+    // 1. Auto-scroll + click offscreen button AND wait for delayed visible element
+    const clickRes = await runCli(
+      [
+        targetUrl,
+        '--private',
+        '--wait-for',
+        '#delayed-banner',
+        '--wait-visible',
+        '--click',
+        '#offscreen-btn',
+        '--selector',
+        '#status',
+        '--timeout',
+        '20000',
+      ],
+      testCwd,
+    );
+    assert.equal(clickRes.status, 0, `CLI exited ${clickRes.status}: ${clickRes.stderr}`);
+    const clickOut = JSON.parse(clickRes.stdout);
+    assert.equal(clickOut.interactions.performed, 1);
+    assert.equal(clickOut.signals.skippedActions, 0);
+    assert.equal(clickOut.dom.tree.ownText, 'clicked');
+
+    // 2. Truly hidden display:none button is still skipped
+    const hiddenRes = await runCli(
+      [
+        targetUrl,
+        '--private',
+        '--click',
+        '#hidden-btn',
+        '--timeout',
+        '20000',
+      ],
+      testCwd,
+    );
+    assert.equal(hiddenRes.status, 0, `CLI exited ${hiddenRes.status}: ${hiddenRes.stderr}`);
+    const hiddenOut = JSON.parse(hiddenRes.stdout);
+    assert.equal(hiddenOut.interactions.performed, 0);
+    assert.equal(hiddenOut.signals.skippedActions, 1);
+    assert.match(hiddenOut.interactions.skippedActions[0].reason, /hidden or outside the viewport/i);
+
+    // 3. --wait-visible warns when element exists in DOM but remains display:none
+    const waitTimeoutRes = await runCli(
+      [
+        targetUrl,
+        '--private',
+        '--wait-for',
+        '#hidden-forever',
+        '--wait-visible',
+        '--timeout',
+        '900',
+      ],
+      testCwd,
+    );
+    assert.equal(waitTimeoutRes.status, 0, `CLI exited ${waitTimeoutRes.status}: ${waitTimeoutRes.stderr}`);
+    const waitTimeoutOut = JSON.parse(waitTimeoutRes.stdout);
+    assert.ok(
+      waitTimeoutOut.warnings.some((w) =>
+        /Selector did not become visible before timeout: #hidden-forever/.test(w),
+      ),
+    );
+  } finally {
+    server.close();
+    fs.rmSync(testCwd, { recursive: true, force: true });
+  }
+});

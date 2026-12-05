@@ -79,6 +79,7 @@ Loading / waiting:
                                 ignored for read-only/explore-only, skipped/failed endings or safety stops;
                                 timeout warns and continues; document/URL changes stop waiting;
                                 no visibility, shadow/frame or semantic-ref matching
+  --wait-visible                Require --wait-for/--wait-after selector to be rendered and visible (non-zero box)
   --wait-ms <ms>                Extra settle time after load (default ${DEFAULTS.waitMs})
   --action-settle-ms <ms>       Max settle window per interaction (default 2000)
   --idle-ms <ms>                Network-idle window (default ${DEFAULTS.idleMs})

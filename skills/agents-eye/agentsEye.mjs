@@ -835,6 +835,7 @@ function parseArgs(argv) {
     loginTimeoutMs: null,
     waitFor: null,
     waitAfter: null,
+    waitVisible: false,
     waitMs: DEFAULTS.waitMs,
     actionSettleMs: 2e3,
     idleMs: DEFAULTS.idleMs,
@@ -1109,6 +1110,9 @@ function parseArgs(argv) {
         options.waitAfter = selector;
         break;
       }
+      case "wait-visible":
+        options.waitVisible = true;
+        break;
       case "wait-ms":
         options.waitMs = parseInteger(take(), "--wait-ms", { min: 0, max: 12e4 });
         break;
@@ -1493,6 +1497,9 @@ function parseArgs(argv) {
   }
   if (options.command !== "inspect" && options.overwrite) {
     throw new UsageError("--overwrite is only available for inspection");
+  }
+  if (options.command !== "inspect" && options.waitVisible) {
+    throw new UsageError("--wait-visible is only available for inspection");
   }
   for (const id of options.runIds) validateRunId(id);
   if (options.fullPage && !options.screenshot && options.command !== "inspect") {
@@ -6700,7 +6707,28 @@ async function waitForLoad(state, options, warnings) {
 async function waitForSelector(cdp, selector, options, checkCurrent) {
   if (!selector) return true;
   const deadline = Date.now() + options.timeoutMs;
-  const expression = `Boolean(document.querySelector(${JSON.stringify(selector)}))`;
+  const expression = options.waitVisible ? `(() => {
+        const els = document.querySelectorAll(${JSON.stringify(selector)});
+        for (const el of els) {
+          if (!el || !el.isConnected) continue;
+          if (el.getClientRects().length === 0) continue;
+          const rect = el.getBoundingClientRect();
+          if (!rect || rect.width <= 0 || rect.height <= 0) continue;
+          let hidden = false;
+          for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+            const st = getComputedStyle(cur);
+            if (st.display === 'none' || Number(st.opacity) <= 0 || st.contentVisibility === 'hidden') {
+              hidden = true;
+              break;
+            }
+          }
+          if (hidden) continue;
+          const selfStyle = getComputedStyle(el);
+          if (selfStyle.visibility === 'hidden' || selfStyle.visibility === 'collapse') continue;
+          return true;
+        }
+        return false;
+      })()` : `Boolean(document.querySelector(${JSON.stringify(selector)}))`;
   const remaining = () => Math.max(250, Math.min(5e3, deadline - Date.now()));
   while (Date.now() < deadline) {
     options.signal?.throwIfAborted();
@@ -9031,7 +9059,15 @@ function inPageInteractionProbe(command, safety) {
       const ctrlType = (node.control?.type || "").toLowerCase();
       return node.isContentEditable || ["textarea", "select"].includes(nodeTag) || nodeTag === "input" && !["button", "checkbox", "radio"].includes(nodeType) || nodeTag === "label" && Boolean(node.control) && !["checkbox", "radio"].includes(ctrlType) || ["slider", "spinbutton", "combobox"].includes(node.getAttribute?.("role"));
     });
-    const visible = el.isConnected && el.getClientRects().length > 0 && style.display !== "none" && style.visibility === "visible" && Number(style.opacity) > 0 && rect.width > 0 && rect.height > 0 && rect.x < innerWidth && rect.y < innerHeight && rect.x + rect.width > 0 && rect.y + rect.height > 0;
+    const layoutVisible = el.isConnected && el.getClientRects().length > 0 && style.display !== "none" && style.visibility === "visible" && Number(style.opacity) > 0 && rect.width > 0 && rect.height > 0 && !chain.some((node) => {
+      try {
+        const st = getComputedStyle(node);
+        return st.display === "none" || Number(st.opacity) <= 0 || st.contentVisibility === "hidden";
+      } catch {
+        return false;
+      }
+    });
+    const visible = layoutVisible && rect.x < innerWidth && rect.y < innerHeight && rect.x + rect.width > 0 && rect.y + rect.height > 0;
     return {
       id: state.ids.get(el),
       tag,
@@ -9048,6 +9084,7 @@ function inPageInteractionProbe(command, safety) {
       ].join(" "),
       rect,
       connected: Boolean(el.isConnected),
+      layoutVisible,
       visible,
       disabled,
       navigation,
@@ -9060,7 +9097,7 @@ function inPageInteractionProbe(command, safety) {
     };
   };
   const publicTarget = (info2) => {
-    const { safetyText: _safetyText, ...safe } = info2;
+    const { safetyText: _safetyText, layoutVisible: _layoutVisible, ...safe } = info2;
     return safe;
   };
   if (command.op === "snapshot") {
@@ -9344,7 +9381,23 @@ function inPageInteractionProbe(command, safety) {
     }
     return { ...context, status: "applied", target: command.selector };
   }
-  const info = describe(target);
+  let info = describe(target);
+  if (command.op === "target" && !command.automatic && info.connected && info.layoutVisible && !info.visible) {
+    const preSafety = safety(
+      { ...info, visible: true },
+      command.allowDestructive,
+      command.automatic,
+      command.type || command.op
+    );
+    if (!preSafety) {
+      const proto = typeof Element !== "undefined" ? Element.prototype : Object.getPrototypeOf(target);
+      const scrollFn = proto?.scrollIntoView || target.scrollIntoView;
+      if (typeof scrollFn === "function") {
+        scrollFn.call(target, { block: "center", inline: "nearest", behavior: "instant" });
+      }
+      info = describe(target);
+    }
+  }
   const reason = safety(
     info,
     command.allowDestructive,
@@ -10099,7 +10152,7 @@ async function performInteractions(cdp, options, beforeProbe = null, captureStat
           }
         );
         if (!found)
-          waitWarning = `--wait-after selector did not appear before timeout: ${options.waitAfter}`;
+          waitWarning = options.waitVisible ? `--wait-after selector did not become visible before timeout: ${options.waitAfter}` : `--wait-after selector did not appear before timeout: ${options.waitAfter}`;
       } catch (error) {
         if (options.signal?.aborted) throw error;
         waitWarning = `--wait-after stopped: ${error.message}`;
@@ -10960,7 +11013,11 @@ async function inspectPage(cdp, options, browserInfo) {
     }
     if (options.waitFor) {
       const found = await waitForSelector(cdp, options.waitFor, options);
-      if (!found) warnings.push(`Selector did not appear before timeout: ${options.waitFor}`);
+      if (!found) {
+        warnings.push(
+          options.waitVisible ? `Selector did not become visible before timeout: ${options.waitFor}` : `Selector did not appear before timeout: ${options.waitFor}`
+        );
+      }
     }
     if (!await waitForNetworkIdle(state, options)) {
       warnings.push("Network-idle deadline reached; pending requests remain in the report");
@@ -11342,6 +11399,7 @@ Loading / waiting:
                                 ignored for read-only/explore-only, skipped/failed endings or safety stops;
                                 timeout warns and continues; document/URL changes stop waiting;
                                 no visibility, shadow/frame or semantic-ref matching
+  --wait-visible                Require --wait-for/--wait-after selector to be rendered and visible (non-zero box)
   --wait-ms <ms>                Extra settle time after load (default ${DEFAULTS.waitMs})
   --action-settle-ms <ms>       Max settle window per interaction (default 2000)
   --idle-ms <ms>                Network-idle window (default ${DEFAULTS.idleMs})

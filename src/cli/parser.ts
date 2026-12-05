@@ -195,6 +195,7 @@ export interface ParsedArgs {
   loginTimeoutMs: number | null;
   waitFor: string | null;
   waitAfter: string | null;
+  waitVisible: boolean;
   waitMs: number;
   actionSettleMs: number;
   idleMs: number;
@@ -298,6 +299,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     loginTimeoutMs: null,
     waitFor: null,
     waitAfter: null,
+    waitVisible: false,
     waitMs: DEFAULTS.waitMs,
     actionSettleMs: 2_000,
     idleMs: DEFAULTS.idleMs,
@@ -576,6 +578,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
         options.waitAfter = selector;
         break;
       }
+      case 'wait-visible':
+        options.waitVisible = true;
+        break;
       case 'wait-ms':
         options.waitMs = parseInteger(take(), '--wait-ms', { min: 0, max: 120_000 });
         break;
@@ -969,6 +974,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
   if (options.command !== 'inspect' && options.overwrite) {
     throw new UsageError('--overwrite is only available for inspection');
+  }
+  if (options.command !== 'inspect' && options.waitVisible) {
+    throw new UsageError('--wait-visible is only available for inspection');
   }
   for (const id of options.runIds) validateRunId(id);
   if (options.fullPage && !options.screenshot && options.command !== 'inspect') {

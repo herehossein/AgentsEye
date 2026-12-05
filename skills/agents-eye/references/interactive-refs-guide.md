@@ -57,6 +57,7 @@ Refs are accepted by `--click`, `--hover`, and `--scroll`, not by DOM selectors 
 # Click an actionable button or tab by ref
 node agentsEye.mjs http://localhost:3000 --click e1 --temp
 ```
+Explicit `--click` and `--hover` targets that are attached and layout-visible outside the viewport are automatically scrolled into view (`scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })`) before hit-testing. Truly hidden, disabled, or occluded targets are still skipped with explicit reasons.
 
 ### Hover via Ref
 ```bash
@@ -94,7 +95,7 @@ node agentsEye.mjs http://localhost:3000 --click "#load" \
   --wait-after "#results[data-ready]" --timeout 10000 --temp
 ```
 
-`--wait-for` checks main-document existence before actions; `--wait-after` checks it once after the entire action/exploration sequence, regardless of the flag's position. It does not wait between actions. Both check existence only, not visibility, shadow DOM, iframe content or semantic refs. `--interactive-scope` limits collected refs, not the wait selector.
+`--wait-for` checks main-document existence before actions; `--wait-after` checks it once after the entire action/exploration sequence, regardless of the flag's position. It does not wait between actions. By default both check existence only, not visibility, shadow DOM, iframe content or semantic refs; pass `--wait-visible` to require a rendered, visible match (`display !== 'none'`, `visibility !== 'hidden'`, `opacity > 0`, non-zero box). `--interactive-scope` limits collected refs, not the wait selector.
 
 The post-action wait requires at least one performed explicit action and a performed final action. Read-only and exploration-only runs do not wait. A skipped/failed final action or an existing navigation/document/uncertain-input stop skips the wait; a document or URL change during polling stops it. Waiting never retries clicks or relaxes safety gates.
 

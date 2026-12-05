@@ -636,12 +636,35 @@ export async function waitForLoad(
 export async function waitForSelector(
   cdp: CdpClient,
   selector: string | undefined,
-  options: { timeoutMs: number; signal?: AbortSignal },
+  options: { timeoutMs: number; waitVisible?: boolean; signal?: AbortSignal },
   checkCurrent?: (timeoutMs: number) => Promise<void>,
 ): Promise<boolean> {
   if (!selector) return true;
   const deadline = Date.now() + options.timeoutMs;
-  const expression = `Boolean(document.querySelector(${JSON.stringify(selector)}))`;
+  const expression = options.waitVisible
+    ? `(() => {
+        const els = document.querySelectorAll(${JSON.stringify(selector)});
+        for (const el of els) {
+          if (!el || !el.isConnected) continue;
+          if (el.getClientRects().length === 0) continue;
+          const rect = el.getBoundingClientRect();
+          if (!rect || rect.width <= 0 || rect.height <= 0) continue;
+          let hidden = false;
+          for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+            const st = getComputedStyle(cur);
+            if (st.display === 'none' || Number(st.opacity) <= 0 || st.contentVisibility === 'hidden') {
+              hidden = true;
+              break;
+            }
+          }
+          if (hidden) continue;
+          const selfStyle = getComputedStyle(el);
+          if (selfStyle.visibility === 'hidden' || selfStyle.visibility === 'collapse') continue;
+          return true;
+        }
+        return false;
+      })()`
+    : `Boolean(document.querySelector(${JSON.stringify(selector)}))`;
   const remaining = () => Math.max(250, Math.min(5_000, deadline - Date.now()));
   while (Date.now() < deadline) {
     options.signal?.throwIfAborted();
