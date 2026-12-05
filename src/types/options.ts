@@ -119,6 +119,7 @@ export interface InspectorOptions {
   include?: string[];
   exclude?: string[];
   summaryOnly?: boolean;
+  assertRules?: string[];
   quiet?: boolean;
   runsDir?: string;
   testRunsDir?: string;

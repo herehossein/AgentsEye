@@ -108,6 +108,18 @@ function formatSecurityBanner(security: any): string | null {
   return `[SECURITY ALERT] Prompt Injection DETECTED (${level}). ${detail}`;
 }
 
+function appendAssertionsLines(lines: string[], assertions: any): void {
+  if (!assertions || typeof assertions !== 'object') return;
+  if (assertions.ok) {
+    lines.push(`Assertions: PASS (${(assertions.passed || []).join(', ')})`);
+    return;
+  }
+  lines.push(`Assertions: FAIL (${(assertions.failures || []).length})`);
+  for (const f of assertions.failures || []) {
+    lines.push(`  FAIL [${f.rule}] ${f.message}`);
+  }
+}
+
 export function formatSummaryText(report: any): string {
   const lines: string[] = [];
   const push = (line = '') => lines.push(line);
@@ -283,7 +295,15 @@ export function formatSummaryText(report: any): string {
 
   if (report.matrix) {
     push(`Matrix: ${report.matrix.viewports?.length ?? 0} viewports analyzed`);
+    for (const v of report.matrix.viewports || []) {
+      const vp = v?.viewport || {};
+      push(
+        `  viewport=${vp.width ?? '?'}x${vp.height ?? '?'} overflow=${v?.overflow ? 'YES' : 'no'} issues=${v?.issues ?? 0}`,
+      );
+    }
   }
+
+  appendAssertionsLines(lines, report.assertions);
 
   if (report.warnings?.length) {
     push('Warnings:');
@@ -575,6 +595,7 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
       );
     }
   }
+  appendAssertionsLines(lines, report.assertions);
   return `${lines.join('\n')}\n`;
 }
 
@@ -831,6 +852,7 @@ export function formatText(report: any, options: any = {}): string {
   if (report.meta?.truncation) {
     push(`Truncation: ${JSON.stringify(report.meta.truncation)}`);
   }
+  appendAssertionsLines(lines, report.assertions);
   return `${lines.join('\n')}\n`;
 }
 
@@ -934,6 +956,7 @@ export function serializeOutput(report: any, options: any = {}): string {
         totalChars: fullJson.length,
         ...(report?.run?.id ? { runId: report.run.id } : {}),
         ...(report?.query ? { query: report.query } : {}),
+        ...(report?.assertions ? { assertions: report.assertions } : {}),
         hint,
         preview: '',
       };

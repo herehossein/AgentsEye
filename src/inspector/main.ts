@@ -5,7 +5,7 @@ import { TOOL_NAME, TOOL_VERSION, SCHEMA_VERSION, MATRIX_VIEWPORTS } from '../co
 import { parseArgs } from '../cli/parser.js';
 import { printHelp } from '../cli/help.js';
 import { cleanRuns, readRun, createRun, persistRun, listRuns } from '../storage/runs.js';
-import { selectSections, queryReport, outputView } from '../reporting/views.js';
+import { selectSections, queryReport, outputView, evaluateAssertions } from '../reporting/views.js';
 import { diffReports, diffInteractiveSnapshots } from '../reporting/diff.js';
 import { serializeOutput } from '../reporting/formatters.js';
 import {
@@ -416,13 +416,22 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       options.actions.length > 0 &&
       !(options.exclude || []).includes('interactions') &&
       isInteractionsIncluded;
+    const assertions =
+      Array.isArray(options.assertRules) && options.assertRules.length > 0
+        ? evaluateAssertions(report, options.assertRules)
+        : null;
+    const view = outputView(report, options);
+    const outPayload =
+      assertions && view && typeof view === 'object' && !Array.isArray(view)
+        ? { ...view, assertions }
+        : view;
     process.stdout.write(
-      serializeOutput(outputView(report, options), {
+      serializeOutput(outPayload, {
         ...options,
         interactionActions: hasInteractionActions ? report.interactions?.actions : undefined,
       }),
     );
-    if (!report.ok) process.exitCode = 1;
+    if (!report.ok || (assertions && !assertions.ok)) process.exitCode = 1;
   } catch (error: any) {
     if (controller.signal.aborted) {
       if (error.cleanupIncomplete || error.code === 'BROWSER_CLEANUP_FAILED')

@@ -2,6 +2,7 @@ import { UsageError } from '../errors/errors.js';
 import { validateBrowserArg, validateCustomHeader } from '../security/url-guard.js';
 import { validateRunId } from '../security/path-guard.js';
 import {
+  ASSERT_RULES,
   DEFAULTS,
   DEFAULT_LOGIN_TIMEOUT_MS,
   DEFAULT_STYLE_PROPS,
@@ -238,6 +239,7 @@ export interface ParsedArgs {
   include: string[] | null;
   exclude: string[] | null;
   summaryOnly: boolean;
+  assertRules: string[];
   full: boolean;
   focus: string | null;
   command: 'inspect' | 'show' | 'diff' | 'clean' | 'runs';
@@ -339,6 +341,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     include: null,
     exclude: null,
     summaryOnly: false,
+    assertRules: [],
     full: false,
     focus: null,
     command: 'inspect',
@@ -750,6 +753,13 @@ export function parseArgs(argv: string[]): ParsedArgs {
       case 'summary-only':
         options.summaryOnly = true;
         break;
+      case 'assert': {
+        const rule = parseEnum(take(), '--assert', ASSERT_RULES);
+        if (!options.assertRules.includes(rule)) {
+          options.assertRules.push(rule);
+        }
+        break;
+      }
       case 'focus':
         options.focus = parseEnum(take(), '--focus', FOCUS_SLICES);
         if (options.focus === 'storage') {
@@ -948,6 +958,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
   if (options.command !== 'inspect' && (options.storageState || options.localStorage.length > 0)) {
     throw new UsageError('--storage-state and --local-storage are only available for inspection');
+  }
+  if (options.command !== 'inspect' && options.assertRules.length > 0) {
+    throw new UsageError('--assert is only available for inspection');
   }
   for (const id of options.runIds) validateRunId(id);
   if (options.fullPage && !options.screenshot && options.command !== 'inspect') {

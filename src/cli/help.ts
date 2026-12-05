@@ -161,6 +161,7 @@ Output:
   --include <sections>          Full-report sections to include
   --exclude <sections>          Full-report sections to exclude
   --summary-only                Explicit compact-summary mode
+  --assert <rule>               Repeatable verdict check (no-horizontal-overflow|no-uncaught-errors|no-network-failures|no-navigation-divergence); exits 1 on failure
   --quiet                       Suppress informational stderr output
   -h, --help                    Show this help
   -V, --version                 Show the version

@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import {
   computeNavigationDivergence,
   detectAuthStatus,
+  evaluateAssertions,
   findBrowser,
   focusReport,
   formatText,
@@ -609,6 +610,156 @@ test('I5: suppresses scroll-lock-trap-risk when open modal/dialog is visible, bu
     assert.equal(trapOut.scrollLock.intentionalModalLock, false);
     assert.equal(trapOut.scrollLock.trapRisk, true);
     assert.ok(trapOut.issues.some((i) => i.code === 'scroll-lock-trap-risk' && i.severity === 'error'));
+  } finally {
+    server.close();
+    fs.rmSync(testCwd, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// I6: Shell-Filterable Text Output & Lightweight --assert Verdict Flag
+// ============================================================================
+test('I6: parseArgs and evaluateAssertions validate rules and produce concise single/matrix verdicts', () => {
+  const parsed = parseArgs([
+    'https://example.com',
+    '--assert',
+    'no-horizontal-overflow',
+    '--assert',
+    'no-uncaught-errors',
+    '--assert',
+    'no-network-failures',
+    '--assert',
+    'no-navigation-divergence',
+  ]);
+  assert.deepEqual(parsed.assertRules, [
+    'no-horizontal-overflow',
+    'no-uncaught-errors',
+    'no-network-failures',
+    'no-navigation-divergence',
+  ]);
+  assert.throws(() => parseArgs(['https://example.com', '--assert', 'bad-rule']), {
+    name: 'UsageError',
+    exitCode: 2,
+  });
+  assert.throws(() => parseArgs(['runs', '--assert', 'no-uncaught-errors']), {
+    name: 'UsageError',
+    exitCode: 2,
+  });
+
+  const matrixReport = {
+    navigationDiverged: true,
+    target: { requestedUrl: 'https://example.com/a', finalUrl: 'https://example.com/b' },
+    matrix: {
+      snapshots: [
+        {
+          environment: { viewport: { width: 375, height: 667 } },
+          page: { metrics: { horizontalOverflow: false, overflowElements: [] } },
+          errors: { uncaught: [] },
+          network: { summary: { failed: 0 }, failures: [] },
+        },
+        {
+          environment: { viewport: { width: 768, height: 1024 } },
+          page: {
+            metrics: {
+              horizontalOverflow: true,
+              documentClientWidth: 768,
+              documentScrollWidth: 776,
+              overflowElements: [{ cssPath: 'div.-mx-4' }],
+            },
+          },
+          errors: { uncaught: [{ text: 'Boom' }] },
+          network: {
+            summary: { failed: 1 },
+            failures: [{ method: 'GET', url: 'https://example.com/api', status: 500 }],
+          },
+        },
+      ],
+    },
+  };
+  const res = evaluateAssertions(matrixReport, parsed.assertRules);
+  assert.equal(res.ok, false);
+  assert.equal(res.passed.length, 0);
+  assert.equal(res.failures.length, 4);
+  assert.equal(res.failures[0].message, '768: 8px overflow -> div.-mx-4');
+  assert.match(res.failures[1].message, /768: 1 uncaught error\(s\): Boom/);
+  assert.match(res.failures[2].message, /768: 1 network failure\(s\): GET https:\/\/example\.com\/api \[500\]/);
+  assert.match(res.failures[3].message, /navigation diverged/);
+});
+
+test('I6: loopback matrix overflow triggers --assert no-horizontal-overflow exit 1 with grep-friendly verdict', async (t) => {
+  if (!hasBrowser()) {
+    t.skip('SKIPPED: No installed Chromium browser found on system');
+    return;
+  }
+  const testCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-i6-test-'));
+  const server = http.createServer((req, res) => {
+    if (req.url === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Matrix Overflow</title>
+  <style>
+    body { margin: 0; }
+    .wide-only-md { width: 100%; }
+    @media (min-width: 700px) and (max-width: 800px) {
+      .wide-only-md { width: 780px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="box" class="wide-only-md">Content</div>
+</body>
+</html>`);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  try {
+    const failRes = await runCli(
+      [
+        `http://127.0.0.1:${port}/`,
+        '--private',
+        '--viewports',
+        '375x667,768x1024',
+        '--assert',
+        'no-horizontal-overflow',
+        '--format',
+        'text',
+        '--timeout',
+        '20000',
+      ],
+      testCwd,
+    );
+    assert.equal(failRes.status, 1);
+    assert.match(failRes.stdout, /viewport=375x667 overflow=no/);
+    assert.match(failRes.stdout, /viewport=768x1024 overflow=YES/);
+    assert.match(failRes.stdout, /Assertions: FAIL \(1\)/);
+    assert.match(failRes.stdout, /FAIL \[no-horizontal-overflow\] 768: 12px overflow/);
+
+    const passRes = await runCli(
+      [
+        `http://127.0.0.1:${port}/`,
+        '--private',
+        '--viewport',
+        '375x667',
+        '--assert',
+        'no-horizontal-overflow',
+        '--assert',
+        'no-uncaught-errors',
+        '--timeout',
+        '20000',
+      ],
+      testCwd,
+    );
+    assert.equal(passRes.status, 0);
+    const out = JSON.parse(passRes.stdout);
+    assert.equal(out.assertions.ok, true);
+    assert.deepEqual(out.assertions.passed, ['no-horizontal-overflow', 'no-uncaught-errors']);
   } finally {
     server.close();
     fs.rmSync(testCwd, { recursive: true, force: true });

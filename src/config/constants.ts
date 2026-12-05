@@ -26,6 +26,13 @@ export const FOCUS_SLICES = [
   'session',
 ] as const;
 
+export const ASSERT_RULES = [
+  'no-horizontal-overflow',
+  'no-uncaught-errors',
+  'no-network-failures',
+  'no-navigation-divergence',
+] as const;
+
 export const TAILWIND_VIEWPORTS = Object.freeze({
   mobile: Object.freeze({ width: 375, height: 667, dpr: 1, mobile: true }),
   sm: Object.freeze({ width: 640, height: 800, dpr: 1, mobile: false }),

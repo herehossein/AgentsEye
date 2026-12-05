@@ -30,6 +30,12 @@ var FOCUS_SLICES = [
   "interactive",
   "session"
 ];
+var ASSERT_RULES = [
+  "no-horizontal-overflow",
+  "no-uncaught-errors",
+  "no-network-failures",
+  "no-navigation-divergence"
+];
 var TAILWIND_VIEWPORTS = Object.freeze({
   mobile: Object.freeze({ width: 375, height: 667, dpr: 1, mobile: true }),
   sm: Object.freeze({ width: 640, height: 800, dpr: 1, mobile: false }),
@@ -873,6 +879,7 @@ function parseArgs(argv) {
     include: null,
     exclude: null,
     summaryOnly: false,
+    assertRules: [],
     full: false,
     focus: null,
     command: "inspect",
@@ -1279,6 +1286,13 @@ function parseArgs(argv) {
       case "summary-only":
         options.summaryOnly = true;
         break;
+      case "assert": {
+        const rule = parseEnum(take(), "--assert", ASSERT_RULES);
+        if (!options.assertRules.includes(rule)) {
+          options.assertRules.push(rule);
+        }
+        break;
+      }
       case "focus":
         options.focus = parseEnum(take(), "--focus", FOCUS_SLICES);
         if (options.focus === "storage") {
@@ -1469,6 +1483,9 @@ function parseArgs(argv) {
   }
   if (options.command !== "inspect" && (options.storageState || options.localStorage.length > 0)) {
     throw new UsageError("--storage-state and --local-storage are only available for inspection");
+  }
+  if (options.command !== "inspect" && options.assertRules.length > 0) {
+    throw new UsageError("--assert is only available for inspection");
   }
   for (const id of options.runIds) validateRunId(id);
   if (options.fullPage && !options.screenshot && options.command !== "inspect") {
@@ -2394,6 +2411,17 @@ function formatSecurityBanner(security) {
   const detail = security.mode === "warn" ? "Malicious instructions were NOT neutralized (warn mode)." : "Malicious instructions neutralized.";
   return `[SECURITY ALERT] Prompt Injection DETECTED (${level}). ${detail}`;
 }
+function appendAssertionsLines(lines, assertions) {
+  if (!assertions || typeof assertions !== "object") return;
+  if (assertions.ok) {
+    lines.push(`Assertions: PASS (${(assertions.passed || []).join(", ")})`);
+    return;
+  }
+  lines.push(`Assertions: FAIL (${(assertions.failures || []).length})`);
+  for (const f of assertions.failures || []) {
+    lines.push(`  FAIL [${f.rule}] ${f.message}`);
+  }
+}
 function formatSummaryText(report) {
   const lines = [];
   const push = (line = "") => lines.push(line);
@@ -2529,7 +2557,14 @@ function formatSummaryText(report) {
   }
   if (report.matrix) {
     push(`Matrix: ${report.matrix.viewports?.length ?? 0} viewports analyzed`);
+    for (const v of report.matrix.viewports || []) {
+      const vp2 = v?.viewport || {};
+      push(
+        `  viewport=${vp2.width ?? "?"}x${vp2.height ?? "?"} overflow=${v?.overflow ? "YES" : "no"} issues=${v?.issues ?? 0}`
+      );
+    }
   }
+  appendAssertionsLines(lines, report.assertions);
   if (report.warnings?.length) {
     push("Warnings:");
     for (const w of report.warnings) push(`  - ${w}`);
@@ -2781,6 +2816,7 @@ function formatFocusSliceText(report, options = {}) {
       );
     }
   }
+  appendAssertionsLines(lines, report.assertions);
   return `${lines.join("\n")}
 `;
 }
@@ -3006,6 +3042,7 @@ function formatText(report, options = {}) {
   if (report.meta?.truncation) {
     push(`Truncation: ${JSON.stringify(report.meta.truncation)}`);
   }
+  appendAssertionsLines(lines, report.assertions);
   return `${lines.join("\n")}
 `;
 }
@@ -3081,6 +3118,7 @@ ${output}`;
         totalChars: fullJson.length,
         ...report?.run?.id ? { runId: report.run.id } : {},
         ...report?.query ? { query: report.query } : {},
+        ...report?.assertions ? { assertions: report.assertions } : {},
         hint,
         preview: ""
       };
@@ -4329,6 +4367,89 @@ function queryReport(report, query, options = {}) {
     data: value,
     errors: report.errors,
     dialogs: report.dialogs
+  };
+}
+function formatOverflowVerdict(snap) {
+  const vpWidth = snap?.environment?.viewport?.width ?? snap?.page?.metrics?.documentClientWidth ?? "?";
+  const clientW = snap?.page?.metrics?.documentClientWidth ?? snap?.page?.metrics?.innerWidth;
+  const scrollW = snap?.page?.metrics?.documentScrollWidth;
+  const firstEl = snap?.page?.metrics?.overflowElements?.[0];
+  let overflowPx = typeof scrollW === "number" && typeof clientW === "number" && scrollW > clientW ? Math.round(scrollW - clientW) : null;
+  if (overflowPx == null && firstEl?.rect && typeof clientW === "number") {
+    const rightOverflow = (firstEl.rect.right ?? 0) - clientW;
+    const leftOverflow = -(firstEl.rect.left ?? 0);
+    const maxPx = Math.round(Math.max(0, rightOverflow, leftOverflow));
+    if (maxPx > 0) overflowPx = maxPx;
+  }
+  const targetHint = firstEl?.cssPath ? ` -> ${shortText(firstEl.cssPath, 80)}` : "";
+  return {
+    viewport: vpWidth,
+    message: `${vpWidth}: ${overflowPx != null ? `${overflowPx}px ` : ""}overflow${targetHint}`
+  };
+}
+function evaluateAssertions(report, rules) {
+  const uniqueRules = [...new Set((rules || []).filter(Boolean))];
+  const failures = [];
+  const snapshots = Array.isArray(report?.matrix?.snapshots) && report.matrix.snapshots.length > 0 ? report.matrix.snapshots : [report];
+  for (const rule of uniqueRules) {
+    if (rule === "no-horizontal-overflow") {
+      for (const snap of snapshots) {
+        if (snap?.page?.metrics?.horizontalOverflow) {
+          const verdict = formatOverflowVerdict(snap);
+          failures.push({ rule, viewport: verdict.viewport, message: verdict.message });
+        }
+      }
+      continue;
+    }
+    if (rule === "no-uncaught-errors") {
+      const seen = /* @__PURE__ */ new Set();
+      for (const snap of snapshots) {
+        const list = Array.isArray(snap?.errors?.uncaught) ? snap.errors.uncaught : [];
+        if (list.length === 0) continue;
+        const first = list[0];
+        const text = shortText(first?.text ?? first?.message ?? "Uncaught error", 120);
+        const vp = snap?.environment?.viewport?.width;
+        const prefix = snapshots.length > 1 && vp ? `${vp}: ` : "";
+        const msg = `${prefix}${list.length} uncaught error(s): ${text}`;
+        if (!seen.has(msg)) {
+          seen.add(msg);
+          failures.push({ rule, ...vp ? { viewport: vp } : {}, message: msg });
+        }
+      }
+      continue;
+    }
+    if (rule === "no-network-failures") {
+      const seen = /* @__PURE__ */ new Set();
+      for (const snap of snapshots) {
+        const failedCount = typeof snap?.network?.summary?.failed === "number" ? snap.network.summary.failed : typeof snap?.network?.failed === "number" ? snap.network.failed : Array.isArray(snap?.network?.failures) ? snap.network.failures.length : 0;
+        if (failedCount === 0) continue;
+        const first = Array.isArray(snap?.network?.failures) ? snap.network.failures[0] : null;
+        const detail = first ? `: ${first.method || "?"} ${shortText(first.url, 90)}${first.status != null ? ` [${first.status}]` : ""}` : "";
+        const vp = snap?.environment?.viewport?.width;
+        const prefix = snapshots.length > 1 && vp ? `${vp}: ` : "";
+        const msg = `${prefix}${failedCount} network failure(s)${detail}`;
+        if (!seen.has(msg)) {
+          seen.add(msg);
+          failures.push({ rule, ...vp ? { viewport: vp } : {}, message: msg });
+        }
+      }
+      continue;
+    }
+    if (rule === "no-navigation-divergence") {
+      const diverged = Boolean(report?.navigationDiverged ?? report?.target?.navigationDiverged);
+      if (diverged) {
+        failures.push({
+          rule,
+          message: `navigation diverged: ${shortText(report?.target?.requestedUrl, 80)} -> ${shortText(report?.target?.finalUrl, 80)}`
+        });
+      }
+    }
+  }
+  const failedRules = new Set(failures.map((f) => f.rule));
+  return {
+    ok: failures.length === 0,
+    passed: uniqueRules.filter((r) => !failedRules.has(r)),
+    failures
   };
 }
 function outputView(report, options = {}) {
@@ -11272,6 +11393,7 @@ Output:
   --include <sections>          Full-report sections to include
   --exclude <sections>          Full-report sections to exclude
   --summary-only                Explicit compact-summary mode
+  --assert <rule>               Repeatable verdict check (no-horizontal-overflow|no-uncaught-errors|no-network-failures|no-navigation-divergence); exits 1 on failure
   --quiet                       Suppress informational stderr output
   -h, --help                    Show this help
   -V, --version                 Show the version
@@ -11432,8 +11554,8 @@ ${result.failures.map((f) => `  ${f}`).join("\n")}
         process.stdout.write(serializeOutput(delta, options));
         return;
       }
-      const view = (options.full || options.include || options.exclude) && !options.query ? selectSections(saved, options) : queryReport(saved, options.query, options);
-      process.stdout.write(serializeOutput(view, options));
+      const view2 = (options.full || options.include || options.exclude) && !options.query ? selectSections(saved, options) : queryReport(saved, options.query, options);
+      process.stdout.write(serializeOutput(view2, options));
       return;
     }
     if (options.command === "diff") {
@@ -11655,13 +11777,16 @@ ${result.failures.map((f) => `  ${f}`).join("\n")}
     const include = options.include ?? options.only;
     const isInteractionsIncluded = !include || (Array.isArray(include) ? include.includes("interactions") : typeof include === "string" ? include.split(",").map((s) => s.trim()).includes("interactions") : include instanceof Set ? include.has("interactions") : true);
     const hasInteractionActions = options.actions && options.actions.length > 0 && !(options.exclude || []).includes("interactions") && isInteractionsIncluded;
+    const assertions = Array.isArray(options.assertRules) && options.assertRules.length > 0 ? evaluateAssertions(report, options.assertRules) : null;
+    const view = outputView(report, options);
+    const outPayload = assertions && view && typeof view === "object" && !Array.isArray(view) ? { ...view, assertions } : view;
     process.stdout.write(
-      serializeOutput(outputView(report, options), {
+      serializeOutput(outPayload, {
         ...options,
         interactionActions: hasInteractionActions ? report.interactions?.actions : void 0
       })
     );
-    if (!report.ok) process.exitCode = 1;
+    if (!report.ok || assertions && !assertions.ok) process.exitCode = 1;
   } catch (error) {
     if (controller.signal.aborted) {
       if (error.cleanupIncomplete || error.code === "BROWSER_CLEANUP_FAILED")
@@ -11770,6 +11895,7 @@ export {
   diffInteractiveSnapshots,
   diffReports,
   evaluate,
+  evaluateAssertions,
   findBrowser,
   focusReport,
   formatActionTarget,

@@ -1210,6 +1210,121 @@ export function queryReport(report: any, query: unknown, options: any = {}): any
   };
 }
 
+export interface AssertionFailure {
+  rule: string;
+  viewport?: number | string;
+  message: string;
+}
+
+export interface AssertionResult {
+  ok: boolean;
+  passed: string[];
+  failures: AssertionFailure[];
+}
+
+function formatOverflowVerdict(snap: any): { viewport: number | string; message: string } {
+  const vpWidth =
+    snap?.environment?.viewport?.width ?? snap?.page?.metrics?.documentClientWidth ?? '?';
+  const clientW = snap?.page?.metrics?.documentClientWidth ?? snap?.page?.metrics?.innerWidth;
+  const scrollW = snap?.page?.metrics?.documentScrollWidth;
+  const firstEl = snap?.page?.metrics?.overflowElements?.[0];
+  let overflowPx: number | null =
+    typeof scrollW === 'number' && typeof clientW === 'number' && scrollW > clientW
+      ? Math.round(scrollW - clientW)
+      : null;
+  if (overflowPx == null && firstEl?.rect && typeof clientW === 'number') {
+    const rightOverflow = (firstEl.rect.right ?? 0) - clientW;
+    const leftOverflow = -(firstEl.rect.left ?? 0);
+    const maxPx = Math.round(Math.max(0, rightOverflow, leftOverflow));
+    if (maxPx > 0) overflowPx = maxPx;
+  }
+  const targetHint = firstEl?.cssPath ? ` -> ${shortText(firstEl.cssPath, 80)}` : '';
+  return {
+    viewport: vpWidth,
+    message: `${vpWidth}: ${overflowPx != null ? `${overflowPx}px ` : ''}overflow${targetHint}`,
+  };
+}
+
+export function evaluateAssertions(report: any, rules: string[]): AssertionResult {
+  const uniqueRules = [...new Set((rules || []).filter(Boolean))];
+  const failures: AssertionFailure[] = [];
+  const snapshots =
+    Array.isArray(report?.matrix?.snapshots) && report.matrix.snapshots.length > 0
+      ? report.matrix.snapshots
+      : [report];
+
+  for (const rule of uniqueRules) {
+    if (rule === 'no-horizontal-overflow') {
+      for (const snap of snapshots) {
+        if (snap?.page?.metrics?.horizontalOverflow) {
+          const verdict = formatOverflowVerdict(snap);
+          failures.push({ rule, viewport: verdict.viewport, message: verdict.message });
+        }
+      }
+      continue;
+    }
+    if (rule === 'no-uncaught-errors') {
+      const seen = new Set<string>();
+      for (const snap of snapshots) {
+        const list = Array.isArray(snap?.errors?.uncaught) ? snap.errors.uncaught : [];
+        if (list.length === 0) continue;
+        const first = list[0];
+        const text = shortText(first?.text ?? first?.message ?? 'Uncaught error', 120);
+        const vp = snap?.environment?.viewport?.width;
+        const prefix = snapshots.length > 1 && vp ? `${vp}: ` : '';
+        const msg = `${prefix}${list.length} uncaught error(s): ${text}`;
+        if (!seen.has(msg)) {
+          seen.add(msg);
+          failures.push({ rule, ...(vp ? { viewport: vp } : {}), message: msg });
+        }
+      }
+      continue;
+    }
+    if (rule === 'no-network-failures') {
+      const seen = new Set<string>();
+      for (const snap of snapshots) {
+        const failedCount =
+          typeof snap?.network?.summary?.failed === 'number'
+            ? snap.network.summary.failed
+            : typeof snap?.network?.failed === 'number'
+              ? snap.network.failed
+              : Array.isArray(snap?.network?.failures)
+                ? snap.network.failures.length
+                : 0;
+        if (failedCount === 0) continue;
+        const first = Array.isArray(snap?.network?.failures) ? snap.network.failures[0] : null;
+        const detail = first
+          ? `: ${first.method || '?'} ${shortText(first.url, 90)}${first.status != null ? ` [${first.status}]` : ''}`
+          : '';
+        const vp = snap?.environment?.viewport?.width;
+        const prefix = snapshots.length > 1 && vp ? `${vp}: ` : '';
+        const msg = `${prefix}${failedCount} network failure(s)${detail}`;
+        if (!seen.has(msg)) {
+          seen.add(msg);
+          failures.push({ rule, ...(vp ? { viewport: vp } : {}), message: msg });
+        }
+      }
+      continue;
+    }
+    if (rule === 'no-navigation-divergence') {
+      const diverged = Boolean(report?.navigationDiverged ?? report?.target?.navigationDiverged);
+      if (diverged) {
+        failures.push({
+          rule,
+          message: `navigation diverged: ${shortText(report?.target?.requestedUrl, 80)} -> ${shortText(report?.target?.finalUrl, 80)}`,
+        });
+      }
+    }
+  }
+
+  const failedRules = new Set(failures.map((f) => f.rule));
+  return {
+    ok: failures.length === 0,
+    passed: uniqueRules.filter((r) => !failedRules.has(r)),
+    failures,
+  };
+}
+
 export function outputView(report: any, options: any = {}): any {
   const opts = typeof options === 'string' ? { view: options } : options || {};
   const safeReport = report && typeof report === 'object' ? report : {};

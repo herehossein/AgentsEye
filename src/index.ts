@@ -22,6 +22,7 @@ import { parseArgs, parseViewport, validateElementLocator } from './cli/parser.j
 
 import {
   compactDom,
+  evaluateAssertions,
   focusReport,
   minimalSummary,
   outputView,
@@ -128,6 +129,7 @@ export {
   compactDom,
   focusReport,
   queryReport,
+  evaluateAssertions,
   diffReports,
   computeUnifiedTextDiff,
   diffInteractiveSnapshots,
