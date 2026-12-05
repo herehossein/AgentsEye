@@ -2599,7 +2599,9 @@ function formatFocusSliceText(report, options = {}) {
       }
     }
     if (report.scrollLock)
-      push(`ScrollLock: trapRisk=${report.scrollLock.trapRisk ? "yes" : "no"}`);
+      push(
+        `ScrollLock: trapRisk=${report.scrollLock.trapRisk ? "yes" : "no"}${report.scrollLock.intentionalModalLock ? " (intentionalModalLock=yes)" : ""}`
+      );
     if (report.errors?.uncaught?.length || report.errors?.logErrors?.length) {
       const u = report.errors?.uncaught || [];
       const l = report.errors?.logErrors || [];
@@ -8288,12 +8290,20 @@ function inPageProbe(config) {
   const docScrollOverflowsX = (docEl?.scrollWidth ?? 0) > viewportWidth + 1;
   const rootOverflowXClipped = htmlOverflowX === "hidden" || htmlOverflowX === "clip" || bodyOverflowX === "hidden" || bodyOverflowX === "clip";
   const overflowElements = [];
+  let modalOpen = false;
   let contentBottom = Math.max(docEl?.scrollHeight || 0, body?.scrollHeight || 0);
   for (const el of summaryElements) {
     if (el.ownerDocument !== D || el === docEl || el === body) continue;
     const rect = rectOf(el);
     const state = visibleState(el, styleOf(el), rect);
     if (!state.rendered || !state.hasBox) continue;
+    if (!modalOpen && el.getAttribute?.("aria-hidden") !== "true") {
+      const roleAttr = (el.getAttribute?.("role") || "").toLowerCase();
+      const isModalCandidate = el.tagName === "DIALOG" && el.hasAttribute("open") || el.getAttribute?.("aria-modal") === "true" || roleAttr === "dialog" || roleAttr === "alertdialog";
+      if (isModalCandidate && (rect?.viewport.width ?? 0) >= 100 && (rect?.viewport.height ?? 0) >= 80) {
+        modalOpen = true;
+      }
+    }
     let inInnerVerticalScroll = false;
     for (let parent = composedParent(el), depth = 0; parent && parent !== body && parent !== docEl && depth < 200; parent = composedParent(parent), depth += 1) {
       if (/^(auto|scroll|overlay)$/.test(styleValue(styleOf(parent), "overflow-y") || "")) {
@@ -8393,7 +8403,9 @@ function inPageProbe(config) {
       bodyOverflowX,
       bodyOverflowY,
       locked: scrollLocked,
-      trapRisk: /^(hidden|clip)$/.test(htmlOverflowY) || /^(hidden|clip)$/.test(bodyOverflowY) ? contentBottom > innerHeight2 + Math.max(32, innerHeight2 * 0.1) : false
+      modalOpen,
+      intentionalModalLock: Boolean(scrollLocked && modalOpen),
+      trapRisk: !(scrollLocked && modalOpen) && (/^(hidden|clip)$/.test(htmlOverflowY) || /^(hidden|clip)$/.test(bodyOverflowY)) ? contentBottom > innerHeight2 + Math.max(32, innerHeight2 * 0.1) : false
     },
     activeElement: activeElement(),
     hasFocus: typeof D.hasFocus === "function" ? D.hasFocus() : null,
@@ -8515,6 +8527,10 @@ function inPageProbe(config) {
       severity: "error",
       message: `vertical scrolling is locked with content height ${contentBottom}px > viewport ${innerHeight2}px`
     });
+  } else if (page.scrollLock.intentionalModalLock && contentBottom > innerHeight2 + Math.max(32, innerHeight2 * 0.1)) {
+    warnings.push(
+      "Body/html vertical scrolling is locked while an open modal/dialog is visible; scroll-lock-trap-risk suppressed."
+    );
   }
   const smallTargets = config.touch === false ? [] : interactive.items.filter((item) => item.smallTouchTarget).slice(0, 20);
   for (const target of smallTargets) {

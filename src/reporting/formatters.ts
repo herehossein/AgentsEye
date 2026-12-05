@@ -380,7 +380,11 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
       }
     }
     if (report.scrollLock)
-      push(`ScrollLock: trapRisk=${report.scrollLock.trapRisk ? 'yes' : 'no'}`);
+      push(
+        `ScrollLock: trapRisk=${report.scrollLock.trapRisk ? 'yes' : 'no'}${
+          report.scrollLock.intentionalModalLock ? ' (intentionalModalLock=yes)' : ''
+        }`,
+      );
     if (report.errors?.uncaught?.length || report.errors?.logErrors?.length) {
       const u = report.errors?.uncaught || [];
       const l = report.errors?.logErrors || [];

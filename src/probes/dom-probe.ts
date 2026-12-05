@@ -1381,12 +1381,28 @@ export function inPageProbe(config) {
     bodyOverflowX === 'hidden' ||
     bodyOverflowX === 'clip';
   const overflowElements = [];
+  let modalOpen = false;
   let contentBottom = Math.max(docEl?.scrollHeight || 0, body?.scrollHeight || 0);
   for (const el of summaryElements) {
     if (el.ownerDocument !== D || el === docEl || el === body) continue;
     const rect = rectOf(el);
     const state = visibleState(el, styleOf(el), rect);
     if (!state.rendered || !state.hasBox) continue;
+    if (!modalOpen && el.getAttribute?.('aria-hidden') !== 'true') {
+      const roleAttr = (el.getAttribute?.('role') || '').toLowerCase();
+      const isModalCandidate =
+        (el.tagName === 'DIALOG' && el.hasAttribute('open')) ||
+        el.getAttribute?.('aria-modal') === 'true' ||
+        roleAttr === 'dialog' ||
+        roleAttr === 'alertdialog';
+      if (
+        isModalCandidate &&
+        (rect?.viewport.width ?? 0) >= 100 &&
+        (rect?.viewport.height ?? 0) >= 80
+      ) {
+        modalOpen = true;
+      }
+    }
     let inInnerVerticalScroll = false;
     for (
       let parent = composedParent(el), depth = 0;
@@ -1515,8 +1531,11 @@ export function inPageProbe(config) {
       bodyOverflowX,
       bodyOverflowY,
       locked: scrollLocked,
+      modalOpen,
+      intentionalModalLock: Boolean(scrollLocked && modalOpen),
       trapRisk:
-        /^(hidden|clip)$/.test(htmlOverflowY) || /^(hidden|clip)$/.test(bodyOverflowY)
+        !(scrollLocked && modalOpen) &&
+        (/^(hidden|clip)$/.test(htmlOverflowY) || /^(hidden|clip)$/.test(bodyOverflowY))
           ? contentBottom > innerHeight + Math.max(32, innerHeight * 0.1)
           : false,
     },
@@ -1674,6 +1693,13 @@ export function inPageProbe(config) {
       severity: 'error',
       message: `vertical scrolling is locked with content height ${contentBottom}px > viewport ${innerHeight}px`,
     });
+  } else if (
+    page.scrollLock.intentionalModalLock &&
+    contentBottom > innerHeight + Math.max(32, innerHeight * 0.1)
+  ) {
+    warnings.push(
+      'Body/html vertical scrolling is locked while an open modal/dialog is visible; scroll-lock-trap-risk suppressed.',
+    );
   }
   const smallTargets =
     config.touch === false

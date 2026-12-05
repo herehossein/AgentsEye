@@ -676,6 +676,8 @@ export interface FullReport {
       bodyOverflowX: string;
       bodyOverflowY: string;
       locked: boolean;
+      modalOpen?: boolean;
+      intentionalModalLock?: boolean;
       trapRisk: boolean;
     };
     navigator: Record<string, unknown>;

@@ -541,3 +541,76 @@ test('I4: loopback mobile page collects bounded touchTargetsBelow44Items and sur
     fs.rmSync(testCwd, { recursive: true, force: true });
   }
 });
+
+// ============================================================================
+// I5: Suppress False-Positive scroll-lock-trap-risk on Open Modals & Sheets
+// ============================================================================
+test('I5: suppresses scroll-lock-trap-risk when open modal/dialog is visible, but flags non-modal scroll lock', async (t) => {
+  if (!hasBrowser()) {
+    t.skip('SKIPPED: No installed Chromium browser found on system');
+    return;
+  }
+  const testCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-i5-test-'));
+  const server = http.createServer((req, res) => {
+    if (req.url === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    if (req.url === '/modal-open') {
+      res.end(`<!DOCTYPE html>
+<html>
+<head><title>Open Modal Scroll Lock</title></head>
+<body style="overflow: hidden;">
+  <div style="height: 2400px;">Long background content</div>
+  <div role="dialog" aria-modal="true" style="position: fixed; inset: 40px; width: 280px; height: 220px; background: white;">
+    <h2>Filter Sheet</h2>
+    <button>Apply</button>
+  </div>
+</body>
+</html>`);
+      return;
+    }
+    res.end(`<!DOCTYPE html>
+<html>
+<head><title>Broken Scroll Trap</title></head>
+<body style="overflow: hidden;">
+  <div style="height: 2400px;">Long trapped content without modal</div>
+</body>
+</html>`);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  try {
+    const modalRes = await runCli(
+      [`http://127.0.0.1:${port}/modal-open`, '--private', '--focus', 'issues', '--timeout', '20000'],
+      testCwd,
+    );
+    assert.equal(modalRes.status, 0, `CLI exited ${modalRes.status}: ${modalRes.stderr}`);
+    const modalOut = JSON.parse(modalRes.stdout);
+    assert.equal(modalOut.scrollLock.locked, true);
+    assert.equal(modalOut.scrollLock.modalOpen, true);
+    assert.equal(modalOut.scrollLock.intentionalModalLock, true);
+    assert.equal(modalOut.scrollLock.trapRisk, false);
+    assert.equal(
+      modalOut.issues.some((i) => i.code === 'scroll-lock-trap-risk'),
+      false,
+    );
+
+    const trapRes = await runCli(
+      [`http://127.0.0.1:${port}/trap`, '--private', '--focus', 'issues', '--timeout', '20000'],
+      testCwd,
+    );
+    assert.equal(trapRes.status, 0, `CLI exited ${trapRes.status}: ${trapRes.stderr}`);
+    const trapOut = JSON.parse(trapRes.stdout);
+    assert.equal(trapOut.scrollLock.locked, true);
+    assert.equal(trapOut.scrollLock.modalOpen, false);
+    assert.equal(trapOut.scrollLock.intentionalModalLock, false);
+    assert.equal(trapOut.scrollLock.trapRisk, true);
+    assert.ok(trapOut.issues.some((i) => i.code === 'scroll-lock-trap-risk' && i.severity === 'error'));
+  } finally {
+    server.close();
+    fs.rmSync(testCwd, { recursive: true, force: true });
+  }
+});
