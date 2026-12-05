@@ -32,7 +32,7 @@ Start with default budgeted summary:
 ```bash
 node agentsEye.mjs http://localhost:3000 --temp
 ```
-Read `ok`, `warnings`, the run ID and findings. Reuse `show <run-id> <slice-or-path>` before another inspection. Avoid unbudgeted `--full` to stdout. Use targeted slices (`--focus <slice>`):
+Read `ok`, `signals`, `navigationDiverged`, `warnings`, the run ID and findings. Reuse `show <run-id> <slice-or-path>` before another inspection. Avoid unbudgeted `--full` to stdout. Use targeted slices (`--focus <slice>`):
 - `interactive`: Bounded refs/names/state/bounds (text tree: `--focus interactive --compact --format text`).
 - `issues`: Mobile overflow, body scroll-locks, small touch targets, and contrast.
 - `network`: Failed requests (HTTP 4xx/5xx and browser loading failures), status breakdown, and slowest captured requests. Use `--compact` to omit the full request list; use `--block <pattern>` to block matching URL patterns.
@@ -67,7 +67,7 @@ Token Budgeting & Security:
   node agentsEye.mjs <url> --click "#menu" --key Escape --scroll 0,500 --delta --temp
   ```
 - `--key` accepts only the 12 keys listed in the [CLI Reference](references/cli-reference.md#f-interactions--state-exploration).
-- `--explore` tries recognized disclosure controls (`<summary>`, tabs, qualifying ARIA/accordion buttons) and records diffs; `--max-explore <n>` defaults to 8, max 50. `--click`/`--explore` do not auto-scroll; prepend `--scroll <target>` for offscreen controls.
+- `--explore` tries recognized disclosure controls (`<summary>`, tabs, qualifying ARIA/accordion buttons) and records diffs; `--max-explore <n>` defaults to 8, max 50. Explicit `--click`/`--hover` auto-scrolls offscreen safe targets; `--explore` does not.
 
 ### 5. Interaction Gates & Results
 - Destructive English/Persian labels are skipped by default. `--allow-destructive` relaxes only the keyword filter, not structural/actionability gates; use only for authorized actions on test apps.
@@ -77,14 +77,14 @@ Token Budgeting & Security:
 ### 6. Running Browser & Authentication
 - Default: supported personal `DevToolsActivePort` → authorized strict loopback browser WebSocket (Chrome 144+: enable `chrome://inspect/#remote-debugging`, approve native prompt; Edge: native opt-in). Closed/unconfigured personal browsers are not forcibly launched; fallback is a persistent managed profile with independent logins.
 - `--managed` skips personal discovery; `--managed --headed` leaves a new window for manual login. Headless managed browsers close gracefully; profiles remain. Shared modes own a new background tab, not active tabs: cookies/localStorage are shared, tab sessionStorage/in-memory state is not. Default context need not be the foreground GUI profile. Visiting can mutate shared auth/storage; no permission/download overrides. Close owned tabs/proven popups; never kill attached processes/delete profiles.
-- `--login` (`--interactive-login`) launches headed managed mode for interactive user sign-in (2-min default timeout); session cookies/tokens persist in `profiles/<profileId>/browser/` for later runs. `--clear-session` wipes stored profile session state. On `AUTH_REQUIRED` or `auth.status === 'unauthenticated'`, stop autonomous retries and instruct the human developer to run `node agentsEye.mjs <url> --login`.
+- `--login` (`--interactive-login`) launches headed managed mode for interactive user sign-in (2-min default timeout); session cookies/tokens persist in `profiles/<profileId>/browser/` for later runs. `--clear-session` wipes stored profile session state. On `AUTH_REQUIRED` or `auth.status === 'unauthenticated'`, stop autonomous retries and instruct the human developer to run `node agentsEye.mjs <url> --login`. For non-interactive test auth, seed origin-scoped state via `--storage-state <path>` or `--local-storage <key=value>`.
 - Explicit `--cdp` still creates a fresh isolated incognito context/tab; `--private --cdp` discards reports, leaving the external browser intact. Only browser endpoints; non-loopback requires `--allow-remote-cdp`. `--browser-arg` affects new launches only. Use `--disable-cache` after code edits, `--ignore-certificate-errors` for local self-signed HTTPS, and `--no-sandbox` for Linux/Docker containers (unsafe on untrusted web). [Profiles & Retention](references/browser-profiles-and-retention.md) covers storage, consent and stale locks.
 
 ### 7. Waits, Emulation & Screenshots
-- `--wait-for "<css>"` checks main-document existence before actions; `--wait-after "<css>"` checks post-click readiness once after performed actions (explicit input required). Neither checks visibility/shadow/frame content. Timeout warns and continues. Use `--timeout <ms>` & `--wait-ms <ms>` for cold builds/hydration; `--no-network-idle` for long-polling.
+- `--wait-for "<css>"` checks main-document existence before actions; `--wait-after "<css>"` checks post-click readiness once after performed actions (explicit input required). Neither checks shadow/frame content; add `--wait-visible` to require visibility. Timeout warns and continues. Use `--timeout <ms>` & `--wait-ms <ms>` for cold builds/hydration; `--no-network-idle` for long-polling.
 - Emulate viewport (`375x667` default, `--desktop`, `--viewport desktop|tablet|sm|md|lg|xl|2xl`, `--viewports mobile,desktop`), theme (`--color-scheme dark`), motion (`--reduced-motion reduce`), DPR (`--dpr 2`). Time/locale (`--timezone Asia/Tehran --locale fa-IR`) require `--private` or `--cdp` (skipped in personal/managed modes with `environment.timezone`/`locale` set to `null`). Locale does not translate the app, change `Accept-Language`, or force RTL.
 - Non-private `--matrix` keeps viewport reports/screenshots in `matrix.snapshots`; inspect separately. `diff` compares the primary snapshot, not every breakpoint.
-- `--screenshot <path|dir>` exports a screenshot (`--full-page` for document height): refuses file overwrite, or writes `<run-id>.<fmt>` inside an existing `<dir>`. Screenshots are unredacted; inspect locally. No pixel-by-pixel comparison.
+- `--screenshot <path|dir>` exports a screenshot (`--full-page` for document height): refuses file overwrite unless `--overwrite`, or writes `<run-id>.<fmt>` in an existing/trailing-slash `<dir>`. Screenshots are unredacted; inspect locally. No pixel-by-pixel comparison.
 
 ### 8. Useful Offline Paths
 Paths: `interactive.items`; `network.failures` / `network.slowest`; `page.metrics.overflowElements` / `page.scrollLock`; `errors.uncaught` / `console.errors`; `performance.page.webVitals`; `interactions.actions`; `issues`; `dialogs` (auto-dismissed); `duplicateIds`; `images`; `frames`; `landmarks`; `headingsOutline`. Filter full reports with `--include` / `--exclude` (or aliases `--only` / `--skip`). Indexing: `show <id> interactive.items[15]`. See [Schema Reference](references/schema-reference.md).
@@ -132,7 +132,7 @@ The autonomous verification loop:
 ## 4. Exit Code Semantics
 
 - `0` / `report.ok === true`: **Inspection completed**, not a clean page. Review `issues`, `network.failures`, `errors.uncaught`, `console.errors`, and `warnings`; tool success is not a bug-free verdict.
-- `1`: **Runtime Failure**. Operational/DNS, browser, navigation, or probe failure; read diagnostics before retrying.
+- `1`: **Runtime Failure / Assertion Failed**. Operational/DNS, browser, navigation, probe, or `--assert <rule>` verdict failure; read diagnostics before retrying.
 - `2`: **Usage / Preflight Rejection**. Invalid input or SSRF-policy rejection, including blocked metadata targets. Do not bypass the policy merely to make a run succeed.
 - `130` / `143`: **Interrupted**. Process cancelled via SIGINT (Ctrl+C) or SIGTERM.
 
