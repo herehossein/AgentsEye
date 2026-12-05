@@ -105,6 +105,7 @@ import {
   inspectPage,
   detectAuthStatus,
   computeNavigationDivergence,
+  parseStorageStatePayload,
 } from './inspector/inspect-page.js';
 
 import { main } from './inspector/main.js';
@@ -153,6 +154,7 @@ export {
   inspectPage,
   detectAuthStatus,
   computeNavigationDivergence,
+  parseStorageStatePayload,
   performInteractions,
   cleanupDomRefs,
   DOM_CLEANUP_SCRIPT,

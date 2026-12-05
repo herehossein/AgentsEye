@@ -8,7 +8,7 @@ import {
   validateTargetUrl,
   isPrivateHost,
 } from '../security/url-guard.js';
-import { InspectorError } from '../errors/errors.js';
+import { InspectorError, UsageError } from '../errors/errors.js';
 import { DEFAULTS, SCHEMA_VERSION, TOOL_NAME, TOOL_VERSION } from '../config/constants.js';
 import { makeProbeConfig, inPageProbe } from '../probes/dom-probe.js';
 import { evaluate } from '../cdp/client.js';
@@ -575,6 +575,200 @@ function cookieMatchesTargetUrl(cookie: any, targetUrl: URL): boolean {
   return true;
 }
 
+export interface StorageStateData {
+  cookies: Array<Record<string, any>>;
+  origins: Array<{
+    origin: string;
+    localStorage: Array<{ name: string; value: string }>;
+    sessionStorage: Array<{ name: string; value: string }>;
+  }>;
+}
+
+export function parseStorageStatePayload(raw: unknown): StorageStateData {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new UsageError(
+      '--storage-state JSON must be an object with optional cookies and origins arrays',
+    );
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.cookies !== undefined && !Array.isArray(obj.cookies)) {
+    throw new UsageError('--storage-state "cookies" must be an array');
+  }
+  if (obj.origins !== undefined && !Array.isArray(obj.origins)) {
+    throw new UsageError('--storage-state "origins" must be an array');
+  }
+  const cookies: Array<Record<string, any>> = [];
+  for (const item of (obj.cookies as unknown[]) ?? []) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new UsageError('--storage-state cookie entry must be an object');
+    }
+    const c = item as Record<string, unknown>;
+    if (typeof c.name !== 'string' || !c.name || /[\r\n\0]/.test(c.name)) {
+      throw new UsageError('--storage-state cookie entry requires a valid string name');
+    }
+    if (typeof c.value !== 'string' || /[\r\n\0]/.test(c.value)) {
+      throw new UsageError('--storage-state cookie value must be a valid string');
+    }
+    cookies.push({ ...c });
+  }
+  const origins: StorageStateData['origins'] = [];
+  const parsePairs = (list: unknown, label: string): Array<{ name: string; value: string }> => {
+    if (list === undefined) return [];
+    if (!Array.isArray(list)) {
+      throw new UsageError(`--storage-state "${label}" must be an array`);
+    }
+    return list.map((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        throw new UsageError(`--storage-state ${label} entry must be an object`);
+      }
+      const pair = entry as Record<string, unknown>;
+      if (typeof pair.name !== 'string' || !pair.name || /[\r\n\0]/.test(pair.name)) {
+        throw new UsageError(`--storage-state ${label} entry requires a valid string name`);
+      }
+      if (pair.value !== undefined && typeof pair.value !== 'string') {
+        throw new UsageError(`--storage-state ${label} entry value must be a string`);
+      }
+      return { name: pair.name, value: String(pair.value ?? '') };
+    });
+  };
+  for (const item of (obj.origins as unknown[]) ?? []) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new UsageError('--storage-state origin entry must be an object');
+    }
+    const entry = item as Record<string, unknown>;
+    if (typeof entry.origin !== 'string' || !entry.origin.trim()) {
+      throw new UsageError('--storage-state origin entry requires an origin string');
+    }
+    origins.push({
+      origin: entry.origin,
+      localStorage: parsePairs(entry.localStorage, 'localStorage'),
+      sessionStorage: parsePairs(entry.sessionStorage, 'sessionStorage'),
+    });
+  }
+  return { cookies, origins };
+}
+
+async function seedOriginStorage(
+  cdp: CdpClient,
+  targetUrl: URL,
+  options: any,
+  warnings: string[],
+  cdpOptions: { timeoutMs?: number; signal?: AbortSignal },
+): Promise<string | null> {
+  let stateData: StorageStateData | null = null;
+  if (options.storageStateData) {
+    stateData = parseStorageStatePayload(options.storageStateData);
+  } else if (options.storageState && typeof options.storageState === 'object') {
+    stateData = parseStorageStatePayload(options.storageState);
+  }
+
+  const localEntries: Array<[string, string]> = [];
+  const sessionEntries: Array<[string, string]> = [];
+
+  if (stateData) {
+    const matchingCookies: Array<Record<string, any>> = [];
+    let skippedCookies = 0;
+    for (const rawCookie of stateData.cookies) {
+      let domain = typeof rawCookie.domain === 'string' ? rawCookie.domain : '';
+      let cookiePath = typeof rawCookie.path === 'string' && rawCookie.path ? rawCookie.path : '/';
+      if (!domain && typeof rawCookie.url === 'string') {
+        try {
+          const parsedCookieUrl = new URL(rawCookie.url);
+          domain = parsedCookieUrl.hostname;
+          if (!rawCookie.path) cookiePath = parsedCookieUrl.pathname || '/';
+        } catch {}
+      }
+      const candidate = { ...rawCookie, domain, path: cookiePath };
+      if (!cookieMatchesTargetUrl(candidate, targetUrl)) {
+        skippedCookies += 1;
+        continue;
+      }
+      const cdpCookie: Record<string, any> = {
+        name: rawCookie.name,
+        value: rawCookie.value,
+        domain,
+        path: cookiePath,
+        secure: Boolean(rawCookie.secure),
+        httpOnly: Boolean(rawCookie.httpOnly),
+      };
+      if (['Strict', 'Lax', 'None'].includes(String(rawCookie.sameSite))) {
+        cdpCookie.sameSite = rawCookie.sameSite;
+      }
+      if (
+        typeof rawCookie.expires === 'number' &&
+        Number.isFinite(rawCookie.expires) &&
+        rawCookie.expires > 0
+      ) {
+        cdpCookie.expires = rawCookie.expires;
+      }
+      matchingCookies.push(cdpCookie);
+    }
+    if (skippedCookies > 0) {
+      warnings.push(
+        `Skipped ${skippedCookies} cookie(s) from --storage-state outside target origin.`,
+      );
+    }
+    if (matchingCookies.length > 0) {
+      await cdp.send('Network.setCookies', { cookies: matchingCookies }, cdpOptions);
+    }
+
+    let skippedOrigins = 0;
+    for (const entry of stateData.origins) {
+      let parsedOrigin: URL | null = null;
+      try {
+        parsedOrigin = new URL(entry.origin);
+      } catch {}
+      if (!parsedOrigin || parsedOrigin.origin !== targetUrl.origin) {
+        skippedOrigins += 1;
+        continue;
+      }
+      for (const item of entry.localStorage) {
+        localEntries.push([item.name, item.value]);
+      }
+      for (const item of entry.sessionStorage) {
+        sessionEntries.push([item.name, item.value]);
+      }
+    }
+    if (skippedOrigins > 0) {
+      warnings.push(
+        `Skipped ${skippedOrigins} origin storage block(s) from --storage-state outside target origin.`,
+      );
+    }
+  }
+
+  if (Array.isArray(options.localStorage)) {
+    for (const entry of options.localStorage) {
+      if (entry && typeof entry.key === 'string' && entry.key) {
+        localEntries.push([entry.key, String(entry.value ?? '')]);
+      }
+    }
+  }
+
+  if (localEntries.length === 0 && sessionEntries.length === 0) {
+    return null;
+  }
+
+  const seedScript = `(() => {
+    try {
+      if (location.origin !== ${JSON.stringify(targetUrl.origin)}) return;
+      const localItems = ${JSON.stringify(localEntries)};
+      const sessionItems = ${JSON.stringify(sessionEntries)};
+      for (const [k, v] of localItems) {
+        try { localStorage.setItem(k, v); } catch {}
+      }
+      for (const [k, v] of sessionItems) {
+        try { sessionStorage.setItem(k, v); } catch {}
+      }
+    } catch {}
+  })()`;
+  const res = await cdp.send(
+    'Page.addScriptToEvaluateOnNewDocument',
+    { source: seedScript },
+    cdpOptions,
+  );
+  return res?.identifier ?? null;
+}
+
 async function buildSessionDiagnostics(
   cdp: CdpClient,
   parsedFinalUrl: URL,
@@ -684,6 +878,7 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
 
   let disposeGuard: (() => Promise<void>) | null = null;
   let perfScriptId: string | null = null;
+  let storageSeedScriptId: string | null = null;
   try {
     options.signal?.throwIfAborted();
     const isShared = Boolean(
@@ -706,6 +901,7 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
     const initialFrame = await cdp.send('Page.getFrameTree', {}, cdpOptions);
     state.mainFrameId = initialFrame.frameTree?.frame?.id ?? null;
     const targetUrl = await validateResolvedTargetUrl(options.url, cdpOptions);
+    storageSeedScriptId = await seedOriginStorage(cdp, targetUrl, options, warnings, cdpOptions);
     logInfo(options, `Navigating to ${redactUrl(targetUrl.toString())}`);
     if (options.login) {
       await cdp.send('Page.bringToFront', {}, cdpOptions).catch(() => {});
@@ -1023,6 +1219,11 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
     if (perfScriptId) {
       await cdp
         .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: perfScriptId })
+        .catch(() => {});
+    }
+    if (storageSeedScriptId) {
+      await cdp
+        .send('Page.removeScriptToEvaluateOnNewDocument', { identifier: storageSeedScriptId })
         .catch(() => {});
     }
     await cleanupDomRefs(cdp, { timeoutMs: 2_000, signal: undefined }).catch(() => {});

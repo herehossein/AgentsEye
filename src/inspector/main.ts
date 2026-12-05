@@ -18,8 +18,8 @@ import { redactString } from '../security/redaction.js';
 import { sanitizePromptInjection } from '../security/prompt-injection.js';
 import { logInfo, logWarn, writeFileSecure } from '../utils/helpers.js';
 import { acquireBrowser, clearManagedSession } from '../cdp/browser.js';
-import { inspectPage } from './inspect-page.js';
-import { InspectorError } from '../errors/errors.js';
+import { inspectPage, parseStorageStatePayload } from './inspect-page.js';
+import { InspectorError, UsageError } from '../errors/errors.js';
 
 function buildInteractionDeltaPayload(report: any): any {
   const interactions = report.interactions;
@@ -199,6 +199,20 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     // Validate local options and output paths before resolving DNS or allocating browser/storage state.
     validateCustomHeaders(options.headers);
     if (options.cdp) validateCdpEndpoint(options.cdp, options.allowRemoteCdp);
+    if (options.storageState) {
+      const storageStatePath = resolveSafePath(options.storageState, options, '--storage-state');
+      let rawJson: unknown;
+      try {
+        const text = await fsp.readFile(storageStatePath, 'utf8');
+        rawJson = JSON.parse(text);
+      } catch (err: any) {
+        if (err instanceof UsageError) throw err;
+        throw new UsageError(
+          `Unable to read valid JSON from --storage-state (${storageStatePath}): ${err.code || 'INVALID_JSON'}`,
+        );
+      }
+      options.storageStateData = parseStorageStatePayload(rawJson);
+    }
     const outPath = options.out ? resolveSafePath(options.out, options, '--out') : null;
     if (outPath) assertFileDoesNotExist(outPath);
     if (options.screenshot) {

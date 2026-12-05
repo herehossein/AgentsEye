@@ -12,6 +12,8 @@ import {
   focusReport,
   formatText,
   minimalSummary,
+  parseArgs,
+  parseStorageStatePayload,
 } from '../../dist/agentsEye.mjs';
 
 const SCRIPT_PATH = path.resolve('dist/agentsEye.mjs');
@@ -303,6 +305,165 @@ test('I2: loopback page with hydration uncaught error, 403 Fetch, and blocked de
     assert.match(stdout, /Network Failures: 1 failed/);
     assert.match(stdout, /Skipped Actions \(1\):/);
     assert.match(stdout, /destructive action blocked/i);
+  } finally {
+    server.close();
+    fs.rmSync(testCwd, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// I3: Origin Storage Seeding (--storage-state / --local-storage)
+// ============================================================================
+test('I3: parseArgs and parseStorageStatePayload validate storage flags and reject non-inspect commands', () => {
+  const parsed = parseArgs([
+    'https://example.com/dashboard',
+    '--storage-state',
+    './state.json',
+    '--local-storage',
+    'token=abc=def==',
+    '--local-storage',
+    'theme=dark',
+  ]);
+  assert.equal(parsed.storageState, './state.json');
+  assert.deepEqual(parsed.localStorage, [
+    { key: 'token', value: 'abc=def==' },
+    { key: 'theme', value: 'dark' },
+  ]);
+
+  assert.throws(() => parseArgs(['https://example.com', '--local-storage', '=nope']), {
+    name: 'UsageError',
+    exitCode: 2,
+  });
+  assert.throws(() => parseArgs(['https://example.com', '--local-storage', 'noequals']), {
+    name: 'UsageError',
+    exitCode: 2,
+  });
+  assert.throws(() => parseArgs(['runs', '--local-storage', 'a=b']), {
+    name: 'UsageError',
+    exitCode: 2,
+  });
+  assert.throws(() => parseArgs(['show', 'run-1', '--storage-state', 's.json']), {
+    name: 'UsageError',
+    exitCode: 2,
+  });
+
+  const valid = parseStorageStatePayload({
+    cookies: [{ name: 'sid', value: 'secret-123', domain: '127.0.0.1', path: '/' }],
+    origins: [
+      {
+        origin: 'http://127.0.0.1:3000',
+        localStorage: [{ name: 'jwt', value: 'tok-xyz' }],
+        sessionStorage: [{ name: 'tab', value: '1' }],
+      },
+    ],
+  });
+  assert.equal(valid.cookies.length, 1);
+  assert.equal(valid.origins.length, 1);
+  assert.throws(() => parseStorageStatePayload([]), { name: 'UsageError', exitCode: 2 });
+});
+
+test('I3: --local-storage and --storage-state authenticate SPA dashboard, skip cross-origin, and redact values', async (t) => {
+  if (!hasBrowser()) {
+    t.skip('SKIPPED: No installed Chromium browser found on system');
+    return;
+  }
+  const testCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-i3-test-'));
+  const server = http.createServer((req, res) => {
+    if (req.url === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!DOCTYPE html>
+<html>
+<head><title>SPA Dashboard</title></head>
+<body>
+  <main id="app"></main>
+  <script>
+    const token = localStorage.getItem('access_token');
+    const sess = sessionStorage.getItem('session_flag');
+    const hasCookie = document.cookie.includes('session_id=');
+    if (location.pathname.startsWith('/dashboard') && !token) {
+      history.replaceState(null, '', '/');
+      document.getElementById('app').innerHTML = '<h1>Public Home</h1>';
+    } else {
+      document.getElementById('app').innerHTML = '<h1>Authenticated Dashboard</h1><p id="flags">' + Boolean(sess) + ':' + Boolean(hasCookie) + '</p>';
+    }
+  </script>
+</body>
+</html>`);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const origin = `http://127.0.0.1:${port}`;
+  const stateFile = path.join(testCwd, 'auth-state.json');
+  const secretToken = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturevalue999';
+  const crossSecret = 'cross-origin-secret-never-seed';
+  fs.writeFileSync(
+    stateFile,
+    JSON.stringify({
+      cookies: [
+        { name: 'session_id', value: 'cookie-secret-val-1234', domain: '127.0.0.1', path: '/' },
+        { name: 'evil_cookie', value: crossSecret, domain: 'evil.example.com', path: '/' },
+      ],
+      origins: [
+        {
+          origin,
+          localStorage: [{ name: 'access_token', value: secretToken }],
+          sessionStorage: [{ name: 'session_flag', value: 'active-flag' }],
+        },
+        {
+          origin: 'https://evil.example.com',
+          localStorage: [{ name: 'leak', value: crossSecret }],
+        },
+      ],
+    }),
+  );
+
+  try {
+    // 1. --local-storage seeds before SPA boot scripts run and omits raw values from stdout
+    const res1 = await runCli(
+      [
+        `${origin}/dashboard`,
+        '--private',
+        '--local-storage',
+        `access_token=${secretToken}`,
+        '--timeout',
+        '20000',
+      ],
+      testCwd,
+    );
+    assert.equal(res1.status, 0, `CLI exited ${res1.status}: ${res1.stderr}`);
+    const out1 = JSON.parse(res1.stdout);
+    assert.equal(out1.navigationDiverged, false);
+    assert.equal(out1.auth?.status, 'authenticated');
+    assert.equal(out1.headings?.items?.[0]?.text, 'Authenticated Dashboard');
+    assert.equal(res1.stdout.includes(secretToken), false);
+
+    // 2. --storage-state seeds matching cookies/localStorage/sessionStorage and skips cross-origin
+    const res2 = await runCli(
+      [
+        `${origin}/dashboard`,
+        '--private',
+        '--storage-state',
+        'auth-state.json',
+        '--selector',
+        '#flags',
+        '--timeout',
+        '20000',
+      ],
+      testCwd,
+    );
+    assert.equal(res2.status, 0, `CLI exited ${res2.status}: ${res2.stderr}`);
+    const out2 = JSON.parse(res2.stdout);
+    assert.equal(out2.navigationDiverged, false);
+    assert.equal(out2.auth?.status, 'authenticated');
+    assert.equal(out2.dom?.tree?.ownText, 'true:true');
+    assert.ok(out2.warnings.some((w) => /Skipped 1 cookie\(s\)/.test(w)));
+    assert.ok(out2.warnings.some((w) => /Skipped 1 origin storage block\(s\)/.test(w)));
+    assert.equal(res2.stdout.includes(secretToken), false);
+    assert.equal(res2.stdout.includes(crossSecret), false);
   } finally {
     server.close();
     fs.rmSync(testCwd, { recursive: true, force: true });

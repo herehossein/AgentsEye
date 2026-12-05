@@ -26,6 +26,10 @@ export function sanitizeOptionsForReport(options: any, finalUrl: string): any {
     timezone: options.timezone,
     locale: options.locale,
     headers: (options.headers || []).map((header: any) => header.name),
+    ...(options.storageState || options.storageStateData ? { storageState: true } : {}),
+    ...(Array.isArray(options.localStorage) && options.localStorage.length
+      ? { localStorageKeys: options.localStorage.map((entry: any) => String(entry.key)) }
+      : {}),
     timeoutMs: options.timeoutMs,
     waitFor: options.waitFor,
     waitAfter: options.waitAfter,

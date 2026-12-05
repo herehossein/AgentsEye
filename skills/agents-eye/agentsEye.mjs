@@ -724,6 +724,21 @@ function parseHeader(value) {
   validateCustomHeader({ name, value: headerValue });
   return { name, value: headerValue };
 }
+function parseLocalStorageEntry(value) {
+  const raw = String(value ?? "");
+  if (/[\r\n\0]/.test(raw)) {
+    throw new UsageError("--local-storage key and value may not contain CR/LF or null bytes");
+  }
+  const eqIndex = raw.indexOf("=");
+  if (eqIndex <= 0) {
+    throw new UsageError('--local-storage expects "key=value" with a non-empty key');
+  }
+  const key = raw.slice(0, eqIndex);
+  if (!key.trim()) {
+    throw new UsageError("--local-storage expects a non-empty key");
+  }
+  return { key, value: raw.slice(eqIndex + 1) };
+}
 function normalizeStyleProp(prop) {
   const kebab = String(prop).trim().replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
   if (!/^-?[a-z][a-z0-9-]*$/.test(kebab)) {
@@ -807,6 +822,8 @@ function parseArgs(argv) {
     timezone: null,
     locale: null,
     headers: [],
+    storageState: null,
+    localStorage: [],
     timeoutMs: DEFAULTS.timeoutMs,
     explicitTimeout: false,
     loginTimeoutMs: null,
@@ -1058,6 +1075,17 @@ function parseArgs(argv) {
         break;
       case "header":
         options.headers.push(parseHeader(take()));
+        break;
+      case "storage-state": {
+        const value = inline ?? argv[++i];
+        if (typeof value !== "string" || !value.trim() || value.trim().startsWith("-")) {
+          throw new UsageError("--storage-state expects a non-empty file path, not a flag");
+        }
+        options.storageState = value;
+        break;
+      }
+      case "local-storage":
+        options.localStorage.push(parseLocalStorageEntry(take()));
         break;
       case "timeout":
         options.timeoutMs = parseInteger(take(), "--timeout", { min: 100, max: 6e5 });
@@ -1438,6 +1466,9 @@ function parseArgs(argv) {
     throw new UsageError(
       "--private/--incognito, --managed, --login, and --clear-session are only available for inspection"
     );
+  }
+  if (options.command !== "inspect" && (options.storageState || options.localStorage.length > 0)) {
+    throw new UsageError("--storage-state and --local-storage are only available for inspection");
   }
   for (const id of options.runIds) validateRunId(id);
   if (options.fullPage && !options.screenshot && options.command !== "inspect") {
@@ -3255,6 +3286,8 @@ function sanitizeOptionsForReport(options, finalUrl) {
     timezone: options.timezone,
     locale: options.locale,
     headers: (options.headers || []).map((header) => header.name),
+    ...options.storageState || options.storageStateData ? { storageState: true } : {},
+    ...Array.isArray(options.localStorage) && options.localStorage.length ? { localStorageKeys: options.localStorage.map((entry) => String(entry.key)) } : {},
     timeoutMs: options.timeoutMs,
     waitFor: options.waitFor,
     waitAfter: options.waitAfter,
@@ -10447,6 +10480,175 @@ function cookieMatchesTargetUrl(cookie, targetUrl) {
   if (cookie?.secure && targetUrl.protocol !== "https:") return false;
   return true;
 }
+function parseStorageStatePayload(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new UsageError(
+      "--storage-state JSON must be an object with optional cookies and origins arrays"
+    );
+  }
+  const obj = raw;
+  if (obj.cookies !== void 0 && !Array.isArray(obj.cookies)) {
+    throw new UsageError('--storage-state "cookies" must be an array');
+  }
+  if (obj.origins !== void 0 && !Array.isArray(obj.origins)) {
+    throw new UsageError('--storage-state "origins" must be an array');
+  }
+  const cookies = [];
+  for (const item of obj.cookies ?? []) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new UsageError("--storage-state cookie entry must be an object");
+    }
+    const c = item;
+    if (typeof c.name !== "string" || !c.name || /[\r\n\0]/.test(c.name)) {
+      throw new UsageError("--storage-state cookie entry requires a valid string name");
+    }
+    if (typeof c.value !== "string" || /[\r\n\0]/.test(c.value)) {
+      throw new UsageError("--storage-state cookie value must be a valid string");
+    }
+    cookies.push({ ...c });
+  }
+  const origins = [];
+  const parsePairs = (list, label) => {
+    if (list === void 0) return [];
+    if (!Array.isArray(list)) {
+      throw new UsageError(`--storage-state "${label}" must be an array`);
+    }
+    return list.map((entry) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        throw new UsageError(`--storage-state ${label} entry must be an object`);
+      }
+      const pair = entry;
+      if (typeof pair.name !== "string" || !pair.name || /[\r\n\0]/.test(pair.name)) {
+        throw new UsageError(`--storage-state ${label} entry requires a valid string name`);
+      }
+      if (pair.value !== void 0 && typeof pair.value !== "string") {
+        throw new UsageError(`--storage-state ${label} entry value must be a string`);
+      }
+      return { name: pair.name, value: String(pair.value ?? "") };
+    });
+  };
+  for (const item of obj.origins ?? []) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new UsageError("--storage-state origin entry must be an object");
+    }
+    const entry = item;
+    if (typeof entry.origin !== "string" || !entry.origin.trim()) {
+      throw new UsageError("--storage-state origin entry requires an origin string");
+    }
+    origins.push({
+      origin: entry.origin,
+      localStorage: parsePairs(entry.localStorage, "localStorage"),
+      sessionStorage: parsePairs(entry.sessionStorage, "sessionStorage")
+    });
+  }
+  return { cookies, origins };
+}
+async function seedOriginStorage(cdp, targetUrl, options, warnings, cdpOptions) {
+  let stateData = null;
+  if (options.storageStateData) {
+    stateData = parseStorageStatePayload(options.storageStateData);
+  } else if (options.storageState && typeof options.storageState === "object") {
+    stateData = parseStorageStatePayload(options.storageState);
+  }
+  const localEntries = [];
+  const sessionEntries = [];
+  if (stateData) {
+    const matchingCookies = [];
+    let skippedCookies = 0;
+    for (const rawCookie of stateData.cookies) {
+      let domain = typeof rawCookie.domain === "string" ? rawCookie.domain : "";
+      let cookiePath = typeof rawCookie.path === "string" && rawCookie.path ? rawCookie.path : "/";
+      if (!domain && typeof rawCookie.url === "string") {
+        try {
+          const parsedCookieUrl = new URL(rawCookie.url);
+          domain = parsedCookieUrl.hostname;
+          if (!rawCookie.path) cookiePath = parsedCookieUrl.pathname || "/";
+        } catch {
+        }
+      }
+      const candidate = { ...rawCookie, domain, path: cookiePath };
+      if (!cookieMatchesTargetUrl(candidate, targetUrl)) {
+        skippedCookies += 1;
+        continue;
+      }
+      const cdpCookie = {
+        name: rawCookie.name,
+        value: rawCookie.value,
+        domain,
+        path: cookiePath,
+        secure: Boolean(rawCookie.secure),
+        httpOnly: Boolean(rawCookie.httpOnly)
+      };
+      if (["Strict", "Lax", "None"].includes(String(rawCookie.sameSite))) {
+        cdpCookie.sameSite = rawCookie.sameSite;
+      }
+      if (typeof rawCookie.expires === "number" && Number.isFinite(rawCookie.expires) && rawCookie.expires > 0) {
+        cdpCookie.expires = rawCookie.expires;
+      }
+      matchingCookies.push(cdpCookie);
+    }
+    if (skippedCookies > 0) {
+      warnings.push(
+        `Skipped ${skippedCookies} cookie(s) from --storage-state outside target origin.`
+      );
+    }
+    if (matchingCookies.length > 0) {
+      await cdp.send("Network.setCookies", { cookies: matchingCookies }, cdpOptions);
+    }
+    let skippedOrigins = 0;
+    for (const entry of stateData.origins) {
+      let parsedOrigin = null;
+      try {
+        parsedOrigin = new URL(entry.origin);
+      } catch {
+      }
+      if (!parsedOrigin || parsedOrigin.origin !== targetUrl.origin) {
+        skippedOrigins += 1;
+        continue;
+      }
+      for (const item of entry.localStorage) {
+        localEntries.push([item.name, item.value]);
+      }
+      for (const item of entry.sessionStorage) {
+        sessionEntries.push([item.name, item.value]);
+      }
+    }
+    if (skippedOrigins > 0) {
+      warnings.push(
+        `Skipped ${skippedOrigins} origin storage block(s) from --storage-state outside target origin.`
+      );
+    }
+  }
+  if (Array.isArray(options.localStorage)) {
+    for (const entry of options.localStorage) {
+      if (entry && typeof entry.key === "string" && entry.key) {
+        localEntries.push([entry.key, String(entry.value ?? "")]);
+      }
+    }
+  }
+  if (localEntries.length === 0 && sessionEntries.length === 0) {
+    return null;
+  }
+  const seedScript = `(() => {
+    try {
+      if (location.origin !== ${JSON.stringify(targetUrl.origin)}) return;
+      const localItems = ${JSON.stringify(localEntries)};
+      const sessionItems = ${JSON.stringify(sessionEntries)};
+      for (const [k, v] of localItems) {
+        try { localStorage.setItem(k, v); } catch {}
+      }
+      for (const [k, v] of sessionItems) {
+        try { sessionStorage.setItem(k, v); } catch {}
+      }
+    } catch {}
+  })()`;
+  const res = await cdp.send(
+    "Page.addScriptToEvaluateOnNewDocument",
+    { source: seedScript },
+    cdpOptions
+  );
+  return res?.identifier ?? null;
+}
 async function buildSessionDiagnostics(cdp, parsedFinalUrl, cookies, browserInfo, options) {
   const isPrivate = browserInfo?.browserMode === "private" || Boolean(options.private);
   let metadataEntries = [];
@@ -10537,6 +10739,7 @@ async function inspectPage(cdp, options, browserInfo) {
   const state = attachCaptureHandlers(cdp, options);
   let disposeGuard = null;
   let perfScriptId = null;
+  let storageSeedScriptId = null;
   try {
     options.signal?.throwIfAborted();
     const isShared = Boolean(
@@ -10554,6 +10757,7 @@ async function inspectPage(cdp, options, browserInfo) {
     const initialFrame = await cdp.send("Page.getFrameTree", {}, cdpOptions);
     state.mainFrameId = initialFrame.frameTree?.frame?.id ?? null;
     const targetUrl = await validateResolvedTargetUrl(options.url, cdpOptions);
+    storageSeedScriptId = await seedOriginStorage(cdp, targetUrl, options, warnings, cdpOptions);
     logInfo(options, `Navigating to ${redactUrl(targetUrl.toString())}`);
     if (options.login) {
       await cdp.send("Page.bringToFront", {}, cdpOptions).catch(() => {
@@ -10846,6 +11050,10 @@ async function inspectPage(cdp, options, browserInfo) {
       await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: perfScriptId }).catch(() => {
       });
     }
+    if (storageSeedScriptId) {
+      await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: storageSeedScriptId }).catch(() => {
+      });
+    }
     await cleanupDomRefs(cdp, { timeoutMs: 2e3, signal: void 0 }).catch(() => {
     });
     state.dispose();
@@ -10920,6 +11128,8 @@ Viewport / emulation:
   --timezone <IANA>             Override timezone (e.g. Asia/Tehran; private/cdp only, skipped in shared browser mode)
   --locale <bcp47>              Override locale (e.g. fa-IR; private/cdp only, skipped in shared browser mode)
   --header "Name: Value"        Extra request header (repeatable; exact-origin scoped)
+  --storage-state <path>        Seed cookies/origin storage from Playwright/agent-browser JSON (target-origin scoped)
+  --local-storage <k=v>         Seed localStorage key=value before navigation (repeatable; target-origin scoped)
 
 Loading / waiting:
   --timeout <ms>                DNS preflight, navigation/probe timeout and selector-wait budget (default ${DEFAULTS.timeoutMs})
@@ -11221,6 +11431,20 @@ ${result.failures.map((f) => `  ${f}`).join("\n")}
     }
     validateCustomHeaders(options.headers);
     if (options.cdp) validateCdpEndpoint(options.cdp, options.allowRemoteCdp);
+    if (options.storageState) {
+      const storageStatePath = resolveSafePath(options.storageState, options, "--storage-state");
+      let rawJson;
+      try {
+        const text = await fsp4.readFile(storageStatePath, "utf8");
+        rawJson = JSON.parse(text);
+      } catch (err) {
+        if (err instanceof UsageError) throw err;
+        throw new UsageError(
+          `Unable to read valid JSON from --storage-state (${storageStatePath}): ${err.code || "INVALID_JSON"}`
+        );
+      }
+      options.storageStateData = parseStorageStatePayload(rawJson);
+    }
     const outPath = options.out ? resolveSafePath(options.out, options, "--out") : null;
     if (outPath) assertFileDoesNotExist(outPath);
     if (options.screenshot) {
@@ -11518,6 +11742,7 @@ export {
   neutralizeControlTokens,
   outputView,
   parseArgs,
+  parseStorageStatePayload,
   parseViewport,
   performInteractions,
   persistRun,

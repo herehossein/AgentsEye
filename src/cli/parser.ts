@@ -78,6 +78,22 @@ export function parseHeader(value: any): { name: string; value: string } {
   return { name, value: headerValue };
 }
 
+export function parseLocalStorageEntry(value: any): { key: string; value: string } {
+  const raw = String(value ?? '');
+  if (/[\r\n\0]/.test(raw)) {
+    throw new UsageError('--local-storage key and value may not contain CR/LF or null bytes');
+  }
+  const eqIndex = raw.indexOf('=');
+  if (eqIndex <= 0) {
+    throw new UsageError('--local-storage expects "key=value" with a non-empty key');
+  }
+  const key = raw.slice(0, eqIndex);
+  if (!key.trim()) {
+    throw new UsageError('--local-storage expects a non-empty key');
+  }
+  return { key, value: raw.slice(eqIndex + 1) };
+}
+
 export function normalizeStyleProp(prop: any): string {
   const kebab = String(prop)
     .trim()
@@ -171,6 +187,8 @@ export interface ParsedArgs {
   timezone: string | null;
   locale: string | null;
   headers: Array<{ name: string; value: string }>;
+  storageState: string | null;
+  localStorage: Array<{ key: string; value: string }>;
   timeoutMs: number;
   explicitTimeout: boolean;
   loginTimeoutMs: number | null;
@@ -270,6 +288,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
     timezone: null,
     locale: null,
     headers: [],
+    storageState: null,
+    localStorage: [],
     timeoutMs: DEFAULTS.timeoutMs,
     explicitTimeout: false,
     loginTimeoutMs: null,
@@ -525,6 +545,17 @@ export function parseArgs(argv: string[]): ParsedArgs {
         break;
       case 'header':
         options.headers.push(parseHeader(take()));
+        break;
+      case 'storage-state': {
+        const value = inline ?? argv[++i];
+        if (typeof value !== 'string' || !value.trim() || value.trim().startsWith('-')) {
+          throw new UsageError('--storage-state expects a non-empty file path, not a flag');
+        }
+        options.storageState = value;
+        break;
+      }
+      case 'local-storage':
+        options.localStorage.push(parseLocalStorageEntry(take()));
         break;
       case 'timeout':
         options.timeoutMs = parseInteger(take(), '--timeout', { min: 100, max: 600_000 });
@@ -914,6 +945,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
     throw new UsageError(
       '--private/--incognito, --managed, --login, and --clear-session are only available for inspection',
     );
+  }
+  if (options.command !== 'inspect' && (options.storageState || options.localStorage.length > 0)) {
+    throw new UsageError('--storage-state and --local-storage are only available for inspection');
   }
   for (const id of options.runIds) validateRunId(id);
   if (options.fullPage && !options.screenshot && options.command !== 'inspect') {

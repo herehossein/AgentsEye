@@ -68,6 +68,8 @@ Viewport / emulation:
   --timezone <IANA>             Override timezone (e.g. Asia/Tehran; private/cdp only, skipped in shared browser mode)
   --locale <bcp47>              Override locale (e.g. fa-IR; private/cdp only, skipped in shared browser mode)
   --header "Name: Value"        Extra request header (repeatable; exact-origin scoped)
+  --storage-state <path>        Seed cookies/origin storage from Playwright/agent-browser JSON (target-origin scoped)
+  --local-storage <k=v>         Seed localStorage key=value before navigation (repeatable; target-origin scoped)
 
 Loading / waiting:
   --timeout <ms>                DNS preflight, navigation/probe timeout and selector-wait budget (default ${DEFAULTS.timeoutMs})

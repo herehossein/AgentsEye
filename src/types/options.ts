@@ -55,6 +55,8 @@ export interface InspectorOptions {
   locale?: string;
   userAgent?: string;
   headers: HeaderEntry[];
+  storageState?: string | null;
+  localStorage?: Array<{ key: string; value: string }>;
   cdp?: string;
   allowRemoteCdp?: boolean;
   browser?: string;
