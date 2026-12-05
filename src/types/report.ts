@@ -147,6 +147,15 @@ export interface SkippedActionSummary {
   reason: string;
 }
 
+export interface TouchTargetDetail {
+  ref: string;
+  selector: string | null;
+  cssPath?: string;
+  label: string;
+  width: number | null;
+  height: number | null;
+}
+
 export interface MinimalSummary {
   ok: boolean;
   status: string | number;
@@ -188,6 +197,7 @@ export interface MinimalSummary {
     scrollTrap: boolean;
     nodes: number;
     touchTargetsBelow44?: number | null;
+    touchTargetsBelow44Sample?: TouchTargetDetail[];
     issueCounts: Record<string, number>;
   };
   issues: IssueItem[];
@@ -368,6 +378,7 @@ export interface FullReport {
       documentScrollHeight: number | null;
       horizontalOverflow: boolean;
       touchTargetsBelow44?: number | null;
+      touchTargetsBelow44Items?: TouchTargetDetail[];
       overflowElements: Array<{
         cssPath: string;
         rect: RectCoordinates;

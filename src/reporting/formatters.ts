@@ -169,7 +169,11 @@ export function formatSummaryText(report: any): string {
   push(
     `Layout: overflow=${layout.horizontalOverflow ? 'YES' : 'no'} scrollTrap=${
       layout.scrollTrap ? 'YES' : 'no'
-    } nodes=${layout.nodes ?? '?'}${issueCountList ? ` (${issueCountList})` : ''}`,
+    } nodes=${layout.nodes ?? '?'}${
+      typeof layout.touchTargetsBelow44 === 'number' && layout.touchTargetsBelow44 > 0
+        ? ` below44=${layout.touchTargetsBelow44}`
+        : ''
+    }${issueCountList ? ` (${issueCountList})` : ''}`,
   );
 
   const sig = report.signals;
@@ -350,12 +354,31 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
       );
     }
     if (report.shifts != null) push(`Cumulative Layout Shift (CLS): ${report.shifts}`);
-    if (report.layout)
+    if (report.layout) {
       push(
         `Layout: overflow=${report.layout.horizontalOverflow ? 'yes' : 'no'} scrollWidth=${
           report.layout.documentScrollWidth ?? '?'
+        }${
+          typeof report.layout.touchTargetsBelow44 === 'number' &&
+          report.layout.touchTargetsBelow44 > 0
+            ? ` touchTargetsBelow44=${report.layout.touchTargetsBelow44}`
+            : ''
         }`,
       );
+      if (
+        Array.isArray(report.layout.touchTargetsBelow44Items) &&
+        report.layout.touchTargetsBelow44Items.length > 0
+      ) {
+        push(
+          `Touch targets below 44px (${report.layout.touchTargetsBelow44 ?? report.layout.touchTargetsBelow44Items.length}):`,
+        );
+        for (const item of report.layout.touchTargetsBelow44Items.slice(0, 10)) {
+          push(
+            `  - ${item.ref || item.selector || 'el'} (${item.width ?? '?'}x${item.height ?? '?'}) "${item.label || ''}" ${item.cssPath || ''}`,
+          );
+        }
+      }
+    }
     if (report.scrollLock)
       push(`ScrollLock: trapRisk=${report.scrollLock.trapRisk ? 'yes' : 'no'}`);
     if (report.errors?.uncaught?.length || report.errors?.logErrors?.length) {

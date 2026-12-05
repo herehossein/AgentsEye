@@ -588,6 +588,20 @@ export function minimalSummary(report: any, options: any = {}): any {
       ...(report.page?.metrics?.touchTargetsBelow44 !== undefined
         ? { touchTargetsBelow44: report.page.metrics.touchTargetsBelow44 }
         : {}),
+      ...(Array.isArray(report.page?.metrics?.touchTargetsBelow44Items) &&
+      report.page.metrics.touchTargetsBelow44Items.length > 0
+        ? {
+            touchTargetsBelow44Sample: report.page.metrics.touchTargetsBelow44Items
+              .slice(0, 5)
+              .map((t: any) => ({
+                ref: t.ref,
+                selector: t.selector ?? null,
+                label: shortText(t.label, 50),
+                width: t.width ?? null,
+                height: t.height ?? null,
+              })),
+          }
+        : {}),
       issueCounts,
     },
     issues: selectDiverseIssues(issues, 8).map((issue: any) => ({
@@ -718,6 +732,9 @@ export function minimalSummary(report: any, options: any = {}): any {
   // Budget the default view, never the persisted report. Diagnostics retain counts
   // and samples even when a particularly noisy page exceeds the normal budget.
   const byteSize = () => Buffer.byteLength(safeJsonStringify(summary));
+  if (byteSize() > 5800 && summary.layout?.touchTargetsBelow44Sample) {
+    delete summary.layout.touchTargetsBelow44Sample;
+  }
   if (byteSize() > 5800 && summary.cssVars?.vars && Object.keys(summary.cssVars.vars).length > 0) {
     summary.cssVars.vars = {};
     summary.cssVars.truncated = true;

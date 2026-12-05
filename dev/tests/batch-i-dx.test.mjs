@@ -469,3 +469,75 @@ test('I3: --local-storage and --storage-state authenticate SPA dashboard, skip c
     fs.rmSync(testCwd, { recursive: true, force: true });
   }
 });
+
+// ============================================================================
+// I4: Actionable touchTargetsBelow44 Element Details
+// ============================================================================
+test('I4: loopback mobile page collects bounded touchTargetsBelow44Items and surfaces sample + focus details', async (t) => {
+  if (!hasBrowser()) {
+    t.skip('SKIPPED: No installed Chromium browser found on system');
+    return;
+  }
+  const testCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-i4-test-'));
+  const server = http.createServer((req, res) => {
+    if (req.url === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Touch Target Test</title>
+  <style>
+    .tiny { display: inline-block; width: 32px; height: 28px; padding: 0; font-size: 12px; }
+    .ok { display: inline-block; width: 48px; height: 48px; }
+  </style>
+</head>
+<body>
+  <button id="btn-small-1" class="tiny">Save</button>
+  <button id="btn-small-2" class="tiny">Edit</button>
+  <button id="btn-ok" class="ok">Submit OK</button>
+</body>
+</html>`);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  try {
+    const resJson = await runCli(
+      [`http://127.0.0.1:${port}/`, '--private', '--mobile', '--timeout', '20000'],
+      testCwd,
+    );
+    assert.equal(resJson.status, 0, `CLI exited ${resJson.status}: ${resJson.stderr}`);
+    const out = JSON.parse(resJson.stdout);
+    assert.equal(out.layout.touchTargetsBelow44, 2);
+    assert.equal(out.layout.touchTargetsBelow44Sample.length, 2);
+    assert.equal(out.layout.touchTargetsBelow44Sample[0].selector, 'button#btn-small-1.tiny');
+    assert.equal(out.layout.touchTargetsBelow44Sample[0].width, 32);
+    assert.equal(out.layout.touchTargetsBelow44Sample[0].height, 28);
+
+    const resFocus = await runCli(
+      [
+        `http://127.0.0.1:${port}/`,
+        '--private',
+        '--mobile',
+        '--focus',
+        'issues',
+        '--format',
+        'text',
+        '--timeout',
+        '20000',
+      ],
+      testCwd,
+    );
+    assert.equal(resFocus.status, 0, `CLI exited ${resFocus.status}: ${resFocus.stderr}`);
+    assert.match(resFocus.stdout, /touchTargetsBelow44=2/);
+    assert.match(resFocus.stdout, /Touch targets below 44px \(2\):/);
+    assert.match(resFocus.stdout, /32x28.*Save/);
+  } finally {
+    server.close();
+    fs.rmSync(testCwd, { recursive: true, force: true });
+  }
+});

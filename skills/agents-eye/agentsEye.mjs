@@ -2445,7 +2445,7 @@ function formatSummaryText(report) {
   }
   const issueCountList = Object.entries(layout.issueCounts || {}).filter(([, c]) => c > 0).map(([code, c]) => `${code}=${c}`).join(", ");
   push(
-    `Layout: overflow=${layout.horizontalOverflow ? "YES" : "no"} scrollTrap=${layout.scrollTrap ? "YES" : "no"} nodes=${layout.nodes ?? "?"}${issueCountList ? ` (${issueCountList})` : ""}`
+    `Layout: overflow=${layout.horizontalOverflow ? "YES" : "no"} scrollTrap=${layout.scrollTrap ? "YES" : "no"} nodes=${layout.nodes ?? "?"}${typeof layout.touchTargetsBelow44 === "number" && layout.touchTargetsBelow44 > 0 ? ` below44=${layout.touchTargetsBelow44}` : ""}${issueCountList ? ` (${issueCountList})` : ""}`
   );
   const sig = report.signals;
   const hasNonIssueSignals = Boolean(
@@ -2583,10 +2583,21 @@ function formatFocusSliceText(report, options = {}) {
       );
     }
     if (report.shifts != null) push(`Cumulative Layout Shift (CLS): ${report.shifts}`);
-    if (report.layout)
+    if (report.layout) {
       push(
-        `Layout: overflow=${report.layout.horizontalOverflow ? "yes" : "no"} scrollWidth=${report.layout.documentScrollWidth ?? "?"}`
+        `Layout: overflow=${report.layout.horizontalOverflow ? "yes" : "no"} scrollWidth=${report.layout.documentScrollWidth ?? "?"}${typeof report.layout.touchTargetsBelow44 === "number" && report.layout.touchTargetsBelow44 > 0 ? ` touchTargetsBelow44=${report.layout.touchTargetsBelow44}` : ""}`
       );
+      if (Array.isArray(report.layout.touchTargetsBelow44Items) && report.layout.touchTargetsBelow44Items.length > 0) {
+        push(
+          `Touch targets below 44px (${report.layout.touchTargetsBelow44 ?? report.layout.touchTargetsBelow44Items.length}):`
+        );
+        for (const item of report.layout.touchTargetsBelow44Items.slice(0, 10)) {
+          push(
+            `  - ${item.ref || item.selector || "el"} (${item.width ?? "?"}x${item.height ?? "?"}) "${item.label || ""}" ${item.cssPath || ""}`
+          );
+        }
+      }
+    }
     if (report.scrollLock)
       push(`ScrollLock: trapRisk=${report.scrollLock.trapRisk ? "yes" : "no"}`);
     if (report.errors?.uncaught?.length || report.errors?.logErrors?.length) {
@@ -3743,6 +3754,15 @@ function minimalSummary(report, options = {}) {
       scrollTrap: Boolean(report.page?.scrollLock?.trapRisk),
       nodes: report.dom?.stats?.elementNodes,
       ...report.page?.metrics?.touchTargetsBelow44 !== void 0 ? { touchTargetsBelow44: report.page.metrics.touchTargetsBelow44 } : {},
+      ...Array.isArray(report.page?.metrics?.touchTargetsBelow44Items) && report.page.metrics.touchTargetsBelow44Items.length > 0 ? {
+        touchTargetsBelow44Sample: report.page.metrics.touchTargetsBelow44Items.slice(0, 5).map((t) => ({
+          ref: t.ref,
+          selector: t.selector ?? null,
+          label: shortText(t.label, 50),
+          width: t.width ?? null,
+          height: t.height ?? null
+        }))
+      } : {},
       issueCounts
     },
     issues: selectDiverseIssues(issues, 8).map((issue) => ({
@@ -3866,6 +3886,9 @@ function minimalSummary(report, options = {}) {
     };
   }
   const byteSize = () => Buffer.byteLength(safeJsonStringify(summary));
+  if (byteSize() > 5800 && summary.layout?.touchTargetsBelow44Sample) {
+    delete summary.layout.touchTargetsBelow44Sample;
+  }
   if (byteSize() > 5800 && summary.cssVars?.vars && Object.keys(summary.cssVars.vars).length > 0) {
     summary.cssVars.vars = {};
     summary.cssVars.truncated = true;
@@ -7936,6 +7959,7 @@ function inPageProbe(config) {
     return { count: elements.length, items, truncated: elements.length > config.maxForms };
   };
   let touchTargetsBelow44 = 0;
+  const touchTargetsBelow44Items = [];
   const collectInteractive = () => {
     let scopeRoot = null;
     if (typeof config.interactiveScope === "string" && config.interactiveScope.trim()) {
@@ -8055,6 +8079,16 @@ function inPageProbe(config) {
       const isTouchTargetCandidate = config.touch !== false && (Boolean(config.includeDevOverlay) || !insideDevOverlay(el)) && !el.disabled && el.getAttribute("aria-disabled") !== "true" && !(el.tagName === "A" && el.closest("p") && styleValue(style, "display") === "inline") && !["text", "password", "email", "number", "tel", "url", "search"].includes(el.type) && el.tagName !== "TEXTAREA" && isInteractive(el) && !(width <= 1 && height <= 1);
       if (isTouchTargetCandidate && (width < 44 || height < 44)) {
         touchTargetsBelow44 += 1;
+        if (touchTargetsBelow44Items.length < 20) {
+          touchTargetsBelow44Items.push({
+            ref: refId,
+            selector: compactSelector(el),
+            cssPath: cssPath(el),
+            label: cleanName || cut(textOf(el), 50) || el.tagName.toLowerCase(),
+            width: round(width),
+            height: round(height)
+          });
+        }
       }
       const touchThreshold = config.targetSize === "hig" ? 44 : 24;
       items.push({
@@ -8387,6 +8421,7 @@ function inPageProbe(config) {
   const headings = collectHeadings();
   const interactive = collectInteractive();
   page.metrics.touchTargetsBelow44 = config.touch !== false ? touchTargetsBelow44 : null;
+  page.metrics.touchTargetsBelow44Items = config.touch !== false ? touchTargetsBelow44Items : [];
   const forms = collectForms();
   const images = collectImages();
   const duplicateIds = collectDuplicateIds();

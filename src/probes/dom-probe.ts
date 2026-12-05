@@ -957,6 +957,7 @@ export function inPageProbe(config) {
   };
 
   let touchTargetsBelow44 = 0;
+  const touchTargetsBelow44Items = [];
   const collectInteractive = () => {
     let scopeRoot = null;
     if (typeof config.interactiveScope === 'string' && config.interactiveScope.trim()) {
@@ -1137,6 +1138,16 @@ export function inPageProbe(config) {
         !(width <= 1 && height <= 1);
       if (isTouchTargetCandidate && (width < 44 || height < 44)) {
         touchTargetsBelow44 += 1;
+        if (touchTargetsBelow44Items.length < 20) {
+          touchTargetsBelow44Items.push({
+            ref: refId,
+            selector: compactSelector(el),
+            cssPath: cssPath(el),
+            label: cleanName || cut(textOf(el), 50) || el.tagName.toLowerCase(),
+            width: round(width),
+            height: round(height),
+          });
+        }
       }
       const touchThreshold = config.targetSize === 'hig' ? 44 : 24;
 
@@ -1542,6 +1553,7 @@ export function inPageProbe(config) {
   const headings = collectHeadings();
   const interactive = collectInteractive();
   page.metrics.touchTargetsBelow44 = config.touch !== false ? touchTargetsBelow44 : null;
+  page.metrics.touchTargetsBelow44Items = config.touch !== false ? touchTargetsBelow44Items : [];
   const forms = collectForms();
   const images = collectImages();
   const duplicateIds = collectDuplicateIds();

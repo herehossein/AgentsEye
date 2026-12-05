@@ -151,6 +151,7 @@ export interface MinimalSummary {
     scrollTrap: boolean;          // Reported scroll-lock trap risk
     nodes: number;                // Visited DOM element nodes, including hidden elements
     touchTargetsBelow44?: number | null; // Eligible touch targets < 44x44 CSS px on touch/mobile runs
+    touchTargetsBelow44Sample?: Array<{ ref: string; selector: string | null; label: string; width: number | null; height: number | null }>;
     issueCounts: Record<string, number>;
   };
 
@@ -659,6 +660,14 @@ export interface FullReport {
       overflowElements: Array<{
         cssPath: string;
         rect: { top: number | null; right: number | null; bottom: number | null; left: number | null; width: number | null; height: number | null };
+      }>;
+      touchTargetsBelow44Items?: Array<{
+        ref: string;
+        selector: string | null;
+        cssPath: string;
+        label: string;
+        width: number | null;
+        height: number | null;
       }>;
     };
     scrollLock: {
