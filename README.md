@@ -84,12 +84,12 @@ flowchart LR
 | :--------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Standalone CDP engine**                | One `.mjs` file using native Node.js 22+ APIs and an installed Chrome, Edge, Brave, or Chromium browser.                                                             | No runtime npm packages or additional browser download required.                                                                                    |
 | **Combined runtime evidence**            | Collects DOM/computed CSS, request statuses and timings, JavaScript/console errors, performance observations, and screenshots.                                       | Connects UI symptoms with browser-side evidence that build logs alone cannot provide.                                                               |
-| **Agent-focused output**                 | JSON or plain text, targeted `--focus` slices, compact interactive catalogs, and interactive `--delta` output.                                                       | Keeps inspection focused instead of repeatedly sending full DOM dumps to the agent.                                                                 |
-| **Scoped semantic interactions**         | Click, hover, scroll, and keyboard actions using CSS selectors or catalog refs such as `e1`; `--interactive-scope` narrows discovery.                                | Targets controls by their names and roles. Refs are snapshot-specific and can become stale after DOM changes.                                       |
+| **Agent-focused output**                 | JSON or plain text, targeted `--focus` slices, compact interactive catalogs, truthful `signals`/`navigationDiverged` alerts, interactive `--delta`, and `--assert` verdicts. | Keeps inspection focused instead of repeatedly sending full DOM dumps to the agent.                                                                 |
+| **Scoped semantic interactions**         | Click, hover, scroll, and keyboard actions using CSS selectors or catalog refs such as `e1` (explicit `--click`/`--hover` auto-scrolls offscreen safe targets); `--interactive-scope` narrows discovery. | Targets controls by their names and roles. Refs are snapshot-specific and can become stale after DOM changes.                                       |
 | **Offline regression review**            | `show` queries saved JSON; `diff` uses heuristic DOM matching to compare bounds, styles, and newly observed errors/issues.                                           | Reuses captured evidence without launching a browser; differences still need review.                                                                |
-| **Responsive snapshots**                 | `--matrix` samples mobile and Tailwind breakpoints; `--viewports` selects a custom series. Retained checks capture a screenshot per viewport; private mode does not. | Supports cross-breakpoint review in Chromium, not testing every physical device or browser.                                                         |
-| **Layout, form & accessibility signals** | Bounds, visibility reasons, scroll-lock risks, touch-target/input-font warnings, sampled text contrast, and opt-in Chromium AX data (`--a11y`).                      | Provides CSS paths and usability signals—not a complete accessibility audit.                                                                        |
-| **Shared login & isolated CDP**          | Default checks use an authorized personal browser or a persistent managed profile; explicit `--cdp` still creates a fresh incognito context/tab.                     | Reuses shared cookies where authorized, or supports isolated/header-authenticated checks. `--header` values apply only to the exact initial origin. |
+| **Responsive snapshots**                 | `--matrix` samples mobile and Tailwind breakpoints (resetting scroll per viewport with filterable text lines); `--viewports` selects a custom series. Retained checks capture a screenshot per viewport; private mode does not. | Supports cross-breakpoint review in Chromium, not testing every physical device or browser.                                                         |
+| **Layout, form & accessibility signals** | Bounds, visibility reasons, modal-aware scroll-lock checks, actionable `<44px` touch-target details, input-font warnings, sampled text contrast, and opt-in Chromium AX data (`--a11y`). | Provides CSS paths and usability signals—not a complete accessibility audit.                                                                        |
+| **Shared login & isolated CDP**          | Default checks use an authorized personal browser or a persistent managed profile; explicit `--cdp` still creates a fresh incognito context/tab. Supports origin-scoped `--storage-state` and `--local-storage` seeding. | Reuses shared cookies where authorized, or supports isolated, storage-seeded, and header-authenticated checks. `--header` values apply only to the exact initial origin. |
 | **Best-effort safeguards**               | Recognized credential masking, prompt-injection heuristics, and interaction policy checks.                                                                           | Reduces known risks; page data remains untrusted. See the [security model](skills/agents-eye/references/security-model.md).                                           |
 
 ## 5. How to Use as an AI Agent Skill
@@ -250,7 +250,7 @@ For content loaded by a click, choose a selector that matches only when the resu
 node agentsEye.mjs <url> --click "#load-results" --wait-after "#results[data-ready]" --temp
 ```
 
-`--wait-after` checks main-document selector existence once after the entire action sequence, only if an explicit action and the final action were performed without a safety stop. It does not check visibility, shadow DOM, or iframe content. A pre-existing container can match too soon.
+`--wait-after` checks main-document selector existence once after the entire action sequence, only if an explicit action and the final action were performed without a safety stop. By default it does not check visibility, shadow DOM, or iframe content; add `--wait-visible` to require a rendered, visible match. A pre-existing container can match too soon.
 
 Read-only and exploration-only runs do not wait. `--timeout` limits the wait; a timeout warns and inspection continues without retrying inputs. Document/URL changes stop the wait. See the [interaction guide](skills/agents-eye/references/interactive-refs-guide.md#post-action-readiness) for the full behavior.
 
@@ -263,7 +263,9 @@ node agentsEye.mjs <url> --login
 node agentsEye.mjs --clear-session
 ```
 
-`--login` (alias `--interactive-login`) opens a headed managed browser window for manual sign-in, MFA, or CAPTCHA resolution, persisting credentials in the managed profile. `--clear-session` wipes the managed profile's stored cookies and session tokens.
+`--login` (alias `--interactive-login`) opens a headed managed browser window for manual sign-in, MFA, or CAPTCHA resolution, persisting credentials in the managed profile. `--clear-session` wipes the managed profile's stored cookies and session tokens. For non-interactive test auth, seed origin-scoped cookies or storage with `--storage-state <path>` or repeatable `--local-storage <key=value>`.
+
+For screenshot exports, `--screenshot <path|dir>` accepts explicit image extensions (`.png`, `.jpg`, `.jpeg`, `.webp`) or an existing/trailing-slash directory (auto-created inside allowed path bounds); pass `--overwrite` to opt into overwriting an existing file.
 
 </details>
 
@@ -283,7 +285,9 @@ When a command finishes, it returns a status number called an **exit code**. Thi
 <details>
 <summary><strong>For Scripts and Automated Checks</strong></summary>
 
-`report.ok === true` also means the inspection completed, not that the page is error-free. Review `issues`, `network.failures`, `errors.uncaught`, `console.errors`, and `warnings`.
+`report.ok === true` also means the inspection completed, not that the page is error-free. Review `signals`, `navigationDiverged`, `issues`, `network.failures`, `errors.uncaught`, `console.errors`, and `warnings`.
+
+For single-run CI or script gates, pass repeatable `--assert <rule>` (`no-horizontal-overflow`, `no-uncaught-errors`, `no-network-failures`, `no-navigation-divergence`); any failing rule emits a concise verdict and exits `1`.
 
 For a before/after comparison, check `summary.newErrors === 0` and `summary.newIssues === 0`. Still verify the original defect and review network failures and layout/style differences separately.
 
@@ -463,13 +467,15 @@ npm run typecheck
 npm run lint
 npm run format:check
 
-# Bundle src/ into standalone dist/agentsEye.mjs
+# Bundle src/ into standalone dist/agentsEye.mjs and sync the skill package
 npm run build
+npm run build:skill
 
 # Run from the repository root
 node dist/agentsEye.mjs http://localhost:3000 --temp
 
-# Run complete test suite (builds first)
+# Run documentation checks and complete test suite (builds first)
+npm run test:docs
 npm test
 ```
 
