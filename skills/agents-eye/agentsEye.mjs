@@ -866,6 +866,7 @@ function parseArgs(argv) {
     console: true,
     consoleLevel: null,
     consoleFilter: null,
+    networkFilter: null,
     showStorage: false,
     showCookies: false,
     sessionDiagnostics: false,
@@ -1219,6 +1220,21 @@ function parseArgs(argv) {
           }
         }
         options.consoleFilter = raw;
+        break;
+      }
+      case "network-filter": {
+        const raw = take();
+        if (!raw.trim())
+          throw new UsageError("--network-filter expects a non-empty string or regex");
+        if (/^\/(.+)\/([a-z]*)$/i.test(raw)) {
+          const m = /^\/(.+)\/([a-z]*)$/i.exec(raw);
+          try {
+            new RegExp(m[1], m[2]);
+          } catch (err) {
+            throw new UsageError(`Invalid regex in --network-filter: ${err.message}`);
+          }
+        }
+        options.networkFilter = raw;
         break;
       }
       case "storage":
@@ -2733,6 +2749,18 @@ function formatFocusSliceText(report, options = {}) {
     const net3 = report.network || {};
     const s = net3.summary || {};
     push(`Network: total=${s.total ?? 0} failed=${s.failed ?? 0}`);
+    if (net3.filter) {
+      push(`  Filter: "${net3.filter}" (matched=${net3.matched ?? 0}/${net3.total ?? s.total ?? 0})`);
+    }
+    if (net3.filter && Array.isArray(net3.requests) && net3.requests.length) {
+      push("Requests:");
+      for (const req of net3.requests.slice(0, 30)) {
+        const statusPart = req.status != null ? ` [${req.status}]` : "";
+        push(`  ${req.method || "?"}${statusPart} ${req.url || ""}`);
+      }
+    } else if (net3.filter) {
+      push("  (no matching network requests)");
+    }
     if (net3.failures?.length) {
       push("Failures:");
       for (const f of net3.failures) {
@@ -3402,6 +3430,7 @@ function sanitizeOptionsForReport(options, finalUrl) {
     exclude: options.exclude,
     consoleLevel: options.consoleLevel,
     consoleFilter: options.consoleFilter,
+    networkFilter: options.networkFilter,
     extraBrowserArgs: options.extraBrowserArgs?.length ? options.extraBrowserArgs : void 0
   };
 }
@@ -4136,6 +4165,20 @@ function minimalSummary(report, options = {}) {
   }
   return summary;
 }
+function compileTextFilter(filter) {
+  if (filter instanceof RegExp) {
+    return new RegExp(filter.source, filter.flags.replace(/[gy]/g, ""));
+  }
+  const filterStr = String(filter);
+  const slashMatch = /^\/(.+)\/([a-z]*)$/i.exec(filterStr);
+  if (slashMatch) {
+    try {
+      return new RegExp(slashMatch[1], slashMatch[2].replace(/[gy]/g, ""));
+    } catch {
+    }
+  }
+  return new RegExp(filterStr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+}
 function focusReport(report, slice, options = {}) {
   const header = {
     ok: report.ok,
@@ -4200,11 +4243,44 @@ function focusReport(report, slice, options = {}) {
         dialogs: report.dialogs
       };
     case "network": {
-      if (options.compact) {
-        const { requests: _requests, ...pruned } = report.network ?? {};
-        return { ...header, network: pruned, errors: boundedErrors, dialogs: report.dialogs };
+      const networkFilter = options.networkFilter ?? report.meta?.options?.networkFilter ?? null;
+      if (!networkFilter || !report.network) {
+        if (options.compact) {
+          const { requests: _requests, ...pruned } = report.network ?? {};
+          return { ...header, network: pruned, errors: boundedErrors, dialogs: report.dialogs };
+        }
+        return {
+          ...header,
+          network: report.network,
+          errors: boundedErrors,
+          dialogs: report.dialogs
+        };
       }
-      return { ...header, network: report.network, errors: boundedErrors, dialogs: report.dialogs };
+      const matcher = compileTextFilter(networkFilter);
+      const rawRequests = Array.isArray(report.network.requests) ? report.network.requests : [];
+      const rawFailures = Array.isArray(report.network.failures) ? report.network.failures : [];
+      const rawSlowest = Array.isArray(report.network.slowest) ? report.network.slowest : [];
+      const filteredRequests = rawRequests.filter((r) => matcher.test(String(r?.url ?? "")));
+      const filteredFailures = rawFailures.filter((r) => matcher.test(String(r?.url ?? "")));
+      const filteredSlowest = rawSlowest.filter((r) => matcher.test(String(r?.url ?? "")));
+      return {
+        ...header,
+        network: {
+          filter: networkFilter,
+          total: report.network.summary?.total ?? rawRequests.length,
+          matched: filteredRequests.length,
+          ...options.compact ? {} : { requests: filteredRequests },
+          summary: {
+            ...report.network.summary ?? {},
+            matched: filteredRequests.length,
+            failed: filteredFailures.length
+          },
+          failures: filteredFailures,
+          slowest: filteredSlowest
+        },
+        errors: boundedErrors,
+        dialogs: report.dialogs
+      };
     }
     case "perf":
       return {
@@ -4260,23 +4336,7 @@ function focusReport(report, slice, options = {}) {
         entries = entries.filter((entry) => levels.has((entry.type || "log").toLowerCase()));
       }
       if (textFilter) {
-        let matcher;
-        if (textFilter instanceof RegExp) {
-          matcher = new RegExp(textFilter.source, textFilter.flags.replace(/[gy]/g, ""));
-        } else {
-          const filterStr = String(textFilter);
-          const slashMatch = /^\/(.+)\/([a-z]*)$/i.exec(filterStr);
-          if (slashMatch) {
-            try {
-              const safeFlags = slashMatch[2].replace(/[gy]/g, "");
-              matcher = new RegExp(slashMatch[1], safeFlags);
-            } catch {
-            }
-          }
-          if (!matcher) {
-            matcher = new RegExp(filterStr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-          }
-        }
+        const matcher = compileTextFilter(textFilter);
         entries = entries.filter((e) => {
           const serialized = (e.args || []).map((a) => typeof a === "string" ? a : safeJsonStringify(a)).join(" ");
           return matcher.test(serialized) || e.text && matcher.test(e.text);
@@ -11482,6 +11542,7 @@ Data:
   --no-console                  Disable console/exception capture
   --console-level <levels>      Filter console entries: error,warn,info,log,debug,all (comma-separated)
   --console-filter <pattern>    Filter console entries by case-insensitive text or /regex/
+  --network-filter <pattern>    Filter network requests by case-insensitive URL substring or /regex/
   --storage                     Include localStorage/sessionStorage values (redacted)
   --cookies                     Include cookie values (redacted)
   --session-diagnostics         Include compact session/profile diagnostics in summary output

@@ -108,6 +108,7 @@ Data:
   --no-console                  Disable console/exception capture
   --console-level <levels>      Filter console entries: error,warn,info,log,debug,all (comma-separated)
   --console-filter <pattern>    Filter console entries by case-insensitive text or /regex/
+  --network-filter <pattern>    Filter network requests by case-insensitive URL substring or /regex/
   --storage                     Include localStorage/sessionStorage values (redacted)
   --cookies                     Include cookie values (redacted)
   --session-diagnostics         Include compact session/profile diagnostics in summary output

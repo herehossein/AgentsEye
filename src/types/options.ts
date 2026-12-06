@@ -93,6 +93,7 @@ export interface InspectorOptions {
   retainConsole?: boolean;
   consoleLevel?: string[];
   consoleFilter?: string | RegExp;
+  networkFilter?: string | RegExp | null;
   showStorage?: boolean;
   showCookies?: boolean;
   sessionDiagnostics?: boolean;

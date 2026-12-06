@@ -223,6 +223,7 @@ export interface ParsedArgs {
   console: boolean;
   consoleLevel: string[] | null;
   consoleFilter: string | null;
+  networkFilter: string | null;
   showStorage: boolean;
   showCookies: boolean;
   sessionDiagnostics: boolean;
@@ -327,6 +328,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     console: true,
     consoleLevel: null,
     consoleFilter: null,
+    networkFilter: null,
     showStorage: false,
     showCookies: false,
     sessionDiagnostics: false,
@@ -685,6 +687,21 @@ export function parseArgs(argv: string[]): ParsedArgs {
           }
         }
         options.consoleFilter = raw;
+        break;
+      }
+      case 'network-filter': {
+        const raw = take();
+        if (!raw.trim())
+          throw new UsageError('--network-filter expects a non-empty string or regex');
+        if (/^\/(.+)\/([a-z]*)$/i.test(raw)) {
+          const m = /^\/(.+)\/([a-z]*)$/i.exec(raw)!;
+          try {
+            new RegExp(m[1], m[2]);
+          } catch (err: any) {
+            throw new UsageError(`Invalid regex in --network-filter: ${err.message}`);
+          }
+        }
+        options.networkFilter = raw;
         break;
       }
       case 'storage':

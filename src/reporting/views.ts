@@ -68,6 +68,7 @@ export function sanitizeOptionsForReport(options: any, finalUrl: string): any {
     exclude: options.exclude,
     consoleLevel: options.consoleLevel,
     consoleFilter: options.consoleFilter,
+    networkFilter: options.networkFilter,
     extraBrowserArgs: options.extraBrowserArgs?.length ? options.extraBrowserArgs : undefined,
   };
 }
@@ -924,6 +925,20 @@ export function minimalSummary(report: any, options: any = {}): any {
   return summary;
 }
 
+function compileTextFilter(filter: string | RegExp): RegExp {
+  if (filter instanceof RegExp) {
+    return new RegExp(filter.source, filter.flags.replace(/[gy]/g, ''));
+  }
+  const filterStr = String(filter);
+  const slashMatch = /^\/(.+)\/([a-z]*)$/i.exec(filterStr);
+  if (slashMatch) {
+    try {
+      return new RegExp(slashMatch[1], slashMatch[2].replace(/[gy]/g, ''));
+    } catch {}
+  }
+  return new RegExp(filterStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+}
+
 export function focusReport(report: any, slice: string, options: any = {}): any {
   const header = {
     ok: report.ok,
@@ -997,11 +1012,44 @@ export function focusReport(report: any, slice: string, options: any = {}): any 
         dialogs: report.dialogs,
       };
     case 'network': {
-      if (options.compact) {
-        const { requests: _requests, ...pruned } = report.network ?? {};
-        return { ...header, network: pruned, errors: boundedErrors, dialogs: report.dialogs };
+      const networkFilter = options.networkFilter ?? report.meta?.options?.networkFilter ?? null;
+      if (!networkFilter || !report.network) {
+        if (options.compact) {
+          const { requests: _requests, ...pruned } = report.network ?? {};
+          return { ...header, network: pruned, errors: boundedErrors, dialogs: report.dialogs };
+        }
+        return {
+          ...header,
+          network: report.network,
+          errors: boundedErrors,
+          dialogs: report.dialogs,
+        };
       }
-      return { ...header, network: report.network, errors: boundedErrors, dialogs: report.dialogs };
+      const matcher = compileTextFilter(networkFilter);
+      const rawRequests = Array.isArray(report.network.requests) ? report.network.requests : [];
+      const rawFailures = Array.isArray(report.network.failures) ? report.network.failures : [];
+      const rawSlowest = Array.isArray(report.network.slowest) ? report.network.slowest : [];
+      const filteredRequests = rawRequests.filter((r: any) => matcher.test(String(r?.url ?? '')));
+      const filteredFailures = rawFailures.filter((r: any) => matcher.test(String(r?.url ?? '')));
+      const filteredSlowest = rawSlowest.filter((r: any) => matcher.test(String(r?.url ?? '')));
+      return {
+        ...header,
+        network: {
+          filter: networkFilter,
+          total: report.network.summary?.total ?? rawRequests.length,
+          matched: filteredRequests.length,
+          ...(options.compact ? {} : { requests: filteredRequests }),
+          summary: {
+            ...(report.network.summary ?? {}),
+            matched: filteredRequests.length,
+            failed: filteredFailures.length,
+          },
+          failures: filteredFailures,
+          slowest: filteredSlowest,
+        },
+        errors: boundedErrors,
+        dialogs: report.dialogs,
+      };
     }
     case 'perf':
       return {
@@ -1061,27 +1109,12 @@ export function focusReport(report: any, slice: string, options: any = {}): any 
         entries = entries.filter((entry: any) => levels.has((entry.type || 'log').toLowerCase()));
       }
       if (textFilter) {
-        let matcher: RegExp | undefined;
-        if (textFilter instanceof RegExp) {
-          matcher = new RegExp(textFilter.source, textFilter.flags.replace(/[gy]/g, ''));
-        } else {
-          const filterStr = String(textFilter);
-          const slashMatch = /^\/(.+)\/([a-z]*)$/i.exec(filterStr);
-          if (slashMatch) {
-            try {
-              const safeFlags = slashMatch[2].replace(/[gy]/g, '');
-              matcher = new RegExp(slashMatch[1], safeFlags);
-            } catch {}
-          }
-          if (!matcher) {
-            matcher = new RegExp(filterStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-          }
-        }
+        const matcher = compileTextFilter(textFilter);
         entries = entries.filter((e: any) => {
           const serialized = (e.args || [])
             .map((a: any) => (typeof a === 'string' ? a : safeJsonStringify(a)))
             .join(' ');
-          return matcher!.test(serialized) || (e.text && matcher!.test(e.text));
+          return matcher.test(serialized) || (e.text && matcher.test(e.text));
         });
       }
       const counts: Record<string, number> = {};

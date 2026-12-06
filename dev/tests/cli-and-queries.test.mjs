@@ -653,3 +653,108 @@ test('focusReport(console): strips stateful g/y flags and preserves explicit reg
   const plainText = focusReport(report, 'console', { consoleFilter: 'API' });
   assert.equal(plainText.console.matched, 4, 'Plain substring filter remains case-insensitive');
 });
+
+
+test('parseArgs and focusReport support --network-filter for live and offline show (F6)', () => {
+  const parsed = parseArgs(['https://example.com', '--network-filter', '/\\/api\\//gi']);
+  assert.equal(parsed.networkFilter, '/\\/api\\//gi');
+
+  assert.throws(
+    () => parseArgs(['https://example.com', '--network-filter', '/[unclosed/']),
+    { name: 'UsageError' },
+  );
+  assert.throws(
+    () => parseArgs(['https://example.com', '--network-filter', '   ']),
+    { name: 'UsageError' },
+  );
+
+  const report = {
+    ok: true,
+    schemaVersion: '1.0',
+    target: { requestedUrl: 'https://example.com/', finalUrl: 'https://example.com/' },
+    run: { id: 'net-filter-run' },
+    network: {
+      summary: { total: 3, failed: 1, statusClasses: { '2xx': 2, '5xx': 1 }, byType: { Fetch: 2, Stylesheet: 1 }, truncated: false },
+      requests: [
+        { method: 'GET', url: 'https://example.com/app.css', status: 200, durationMs: 12 },
+        { method: 'GET', url: 'https://example.com/api/users', status: 200, durationMs: 30 },
+        { method: 'POST', url: 'https://example.com/api/orders', status: 500, durationMs: 45, failed: true },
+      ],
+      failures: [
+        { method: 'POST', url: 'https://example.com/api/orders', status: 500, durationMs: 45, failed: true },
+      ],
+      slowest: [
+        { method: 'POST', url: 'https://example.com/api/orders', status: 500, durationMs: 45, failed: true },
+        { method: 'GET', url: 'https://example.com/api/users', status: 200, durationMs: 30 },
+      ],
+    },
+    errors: { uncaught: [], logErrors: [] },
+    dialogs: [],
+  };
+
+  const regexFiltered = focusReport(report, 'network', { networkFilter: '/\\/api\\//g' });
+  assert.equal(regexFiltered.network.filter, '/\\/api\\//g');
+  assert.equal(regexFiltered.network.total, 3);
+  assert.equal(regexFiltered.network.matched, 2);
+  assert.equal(regexFiltered.network.requests.length, 2);
+  assert.equal(regexFiltered.network.failures.length, 1);
+
+  const subFiltered = focusReport(report, 'network', { networkFilter: 'orders', compact: true });
+  assert.equal(subFiltered.network.matched, 1);
+  assert.equal(subFiltered.network.requests, undefined, 'compact mode must omit requests array');
+
+  const textOut = formatText(regexFiltered);
+  assert.match(textOut, /Filter: "\/\\\/api\\\/\/g" \(matched=2\/3\)/);
+  assert.match(textOut, /POST \[500\] https:\/\/example\.com\/api\/orders/);
+});
+
+test('CLI show and invalid --network-filter exit codes (F6)', () => {
+  const cliPath = path.resolve('dist/agentsEye.mjs');
+  const bad = spawnSync(
+    process.execPath,
+    [cliPath, 'https://example.com', '--network-filter', '/(bad/'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(bad.status, 2);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentseye-f6-show-'));
+  try {
+    const runId = '2026-12-06T00-00-00-000Z-example-com-f6test';
+    const runDir = path.join(tmpDir, 'profiles', 'default', 'sessions', runId);
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(runDir, 'report.json'),
+      JSON.stringify({
+        ok: true,
+        schemaVersion: '1.0',
+        target: { requestedUrl: 'https://example.com', finalUrl: 'https://example.com' },
+        run: { id: runId, directory: runDir, report: path.join(runDir, 'report.json') },
+        network: {
+          summary: { total: 2, failed: 0 },
+          requests: [
+            { method: 'GET', url: 'https://example.com/api/v1/health', status: 200 },
+            { method: 'GET', url: 'https://example.com/main.css', status: 200 },
+          ],
+          failures: [],
+          slowest: [],
+        },
+        errors: { uncaught: [], logErrors: [] },
+        dialogs: [],
+      }),
+    );
+    const res = spawnSync(
+      process.execPath,
+      [cliPath, 'show', runId, 'network', '--network-filter', '/\\.css$/i'],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, AGENTSEYE_DATA_DIR: tmpDir },
+      },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    const parsed = JSON.parse(res.stdout);
+    assert.equal(parsed.network.matched, 1);
+    assert.equal(parsed.network.requests[0].url, 'https://example.com/main.css');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -177,6 +177,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--focus` | `<slice>` | `null` | Emits a focused slice directly to stdout. Allowed: `issues`, `forms`, `dom`, `network`, `perf`, `console`, `storage`, `interactive`, `session`. |
 | `--no-console` | boolean | `false` | Disables console log and runtime exception capture and retention. |
 | `--console-filter` | `<pattern>` | `null` | Filters console entries by case-insensitive substring or `/regex/flags` pattern (e.g. `'[AGENT_DEBUG_TAG]'` or `/\/api\/error/i`). Works live with `--focus console` and offline via `show`. |
+| `--network-filter` | `<pattern>` | `null` | Filters network requests, failures, and slowest entries by case-insensitive URL substring or `/regex/flags` pattern. Works live with `--focus network` and offline via `show`. |
 | `--console-level` | `<levels>` | `all` | Filters console entries by comma-separated levels: `error,warn,info,log,debug,all`. Works live and offline via `show`. |
 | `--full` | boolean | `false` | Emits complete comprehensive JSON report to stdout. *(Not recommended for AI agent contexts).* |
 | `--summary-only` | boolean | `true` (default) | Explicit alias for standard compact `minimalSummary` JSON. |

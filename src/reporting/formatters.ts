@@ -489,6 +489,18 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
     const net = report.network || {};
     const s = net.summary || {};
     push(`Network: total=${s.total ?? 0} failed=${s.failed ?? 0}`);
+    if (net.filter) {
+      push(`  Filter: "${net.filter}" (matched=${net.matched ?? 0}/${net.total ?? s.total ?? 0})`);
+    }
+    if (net.filter && Array.isArray(net.requests) && net.requests.length) {
+      push('Requests:');
+      for (const req of net.requests.slice(0, 30)) {
+        const statusPart = req.status != null ? ` [${req.status}]` : '';
+        push(`  ${req.method || '?'}${statusPart} ${req.url || ''}`);
+      }
+    } else if (net.filter) {
+      push('  (no matching network requests)');
+    }
     if (net.failures?.length) {
       push('Failures:');
       for (const f of net.failures) {
