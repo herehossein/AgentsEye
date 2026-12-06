@@ -1,6 +1,6 @@
 # agentsEye Schema Reference
 
-> **Tool**: `agentsEye` v2.8.2  
+> **Tool**: `agentsEye` v2.8.3  
 > **Schema Version**: `1.0`  
 > **Output Formats**: `minimalSummary` (stdout), `report.json` (disk artifact), `diffReports` (structural diff)  
 
@@ -470,7 +470,7 @@ export interface MinimalSummary {
 
 ### Additive Profile/Session Metadata
 
-Tool `2.8.2`, schema `1.0` and existing public exports remain unchanged. New CLI run metadata keeps `id`, `directory`, `report`, `dom` and `isTemp`, adding `profileId`, `sessionId` (equal to `id`), `createdAt`, `retention` and `browserMode`. Legacy/API reports may lack these additions; do not reject them solely for that reason. `environment.browserMode` and `environment.profileDirectory` describe the browser mode and actual state directory, when available.
+Tool `2.8.3`, schema `1.0` and existing public exports remain unchanged. New CLI run metadata keeps `id`, `directory`, `report`, `dom` and `isTemp`, adding `profileId`, `sessionId` (equal to `id`), `createdAt`, `retention` and `browserMode`. Legacy/API reports may lack these additions; do not reject them solely for that reason. `environment.browserMode` and `environment.profileDirectory` describe the browser mode and actual state directory, when available.
 
 New IDs contain an ISO timestamp with dashes, a host-only label and 12 random hex characters, not page title or URL path/query secrets. The managed browser directory is separate from per-profile report sessions. In private mode, `temporaryDirectory` identifies the owned temporary namespace; `directory`/`report`/`dom` are path metadata, **not evidence that JSON/DOM files exist**. Private reports are not queryable after exit; ephemeral paths can likewise be gone. See [browser profiles and retention](browser-profiles-and-retention.md).
 

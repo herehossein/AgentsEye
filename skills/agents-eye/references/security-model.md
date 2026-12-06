@@ -1,6 +1,6 @@
 # agentsEye Security Model & Threat Boundaries
 
-> **Tool**: `agentsEye` v2.8.2  
+> **Tool**: `agentsEye` v2.8.3  
 > **Security Posture**: Passive Default, Defense-in-Depth, SSRF Guardrails, Origin-Isolated Headers, Multi-tier Redaction
 
 Autonomous AI coding agents frequently invoke terminal commands and inspect arbitrary, third-party, or developer-submitted web applications without human intervention. `agentsEye` uses defense-in-depth checks to reduce risks from Server-Side Request Forgery (SSRF), credential exposure, unintended interactions, and browser execution. These checks are not a network sandbox.
