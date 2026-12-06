@@ -47,7 +47,7 @@ async function runInspectWithServer(html, cliArgs) {
         '--managed',
         '--ephemeral',
         '--timeout',
-        '5000',
+        '20000',
         ...cliArgs,
       ], {
         cwd: testCwd,

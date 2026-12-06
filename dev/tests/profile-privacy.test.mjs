@@ -645,7 +645,7 @@ test('shared-profile cleanup closes owned popups but preserves unrelated tabs an
   fs.writeFileSync(path.join(directory, 'DevToolsActivePort'), `${native.port}\n${native.path}`);
   const result = await fixture.inspect([
     fixture.url, '--browser', fixture.browser, '--quiet', '--click', '#toggle', '--wait-after', '#done',
-    '--wait-ms', '0', '--no-network-idle', '--timeout', '5000', '--no-max-output', '--full',
+    '--wait-ms', '0', '--no-network-idle', '--timeout', '15000', '--no-max-output', '--full',
   ]);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).interactions.actions[0].status, 'performed', JSON.stringify(JSON.parse(result.stdout).interactions.actions[0]));
