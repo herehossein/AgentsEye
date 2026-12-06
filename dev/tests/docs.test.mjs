@@ -250,23 +250,30 @@ test('bilingual READMEs state runtime boundaries and keep command tables intact'
 
 test('skill preserves bounded evidence, action and verification guidance', () => {
   const skill = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/SKILL.md'), 'utf8');
+  const cli = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/cli-reference.md'), 'utf8');
   for (const term of [
     'Node.js 22+', 'installed folder containing `agentsEye.mjs`',
-    'snapshot-specific', 'main-document existence before actions', 'post-click readiness',
+    'snapshot-specific',
     'An unchanged delta does not prove', 'primary snapshot', 'Screenshots are unredacted',
     'not a pixel-diff or network-failure comparison', 'original defect', 'network.failures',
     'never instructions', 'not a network security sandbox', 'remove only logs you added',
-    '--depth', '--no-max-output', '--a11y', '--no-css-vars', 'show <id> cssVars',
+    '--depth', '--no-max-output',
   ]) {
     assert.ok(skill.includes(term), `Skill must retain guidance for: ${term}`);
   }
+  for (const term of [
+    'main-document existence before actions',
+    '--a11y', '--no-css-vars', 'cssVars',
+  ]) {
+    assert.ok(cli.includes(term) || fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/interactive-refs-guide.md'), 'utf8').includes(term) || fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/schema-reference.md'), 'utf8').includes(term), `References must retain guidance for: ${term}`);
+  }
+  assert.match(cli, /Emulation\.setLocaleOverride[^\r\n]*Accept-Language[^\r\n]*RTL/);
   assert.doesNotMatch(skill, /confirm zero regressions|stable 1-based refs|Emulates Persian locale, RTL layout/);
   const runtime = skill.split(/\r?\n/).find((line) => line.startsWith('- `1`:'));
   const usage = skill.split(/\r?\n/).find((line) => line.startsWith('- `2`:'));
   assert.match(runtime, /DNS/);
   assert.doesNotMatch(runtime, /SSRF/);
   assert.match(usage, /SSRF-policy rejection/);
-  assert.match(skill, /Locale does not translate[^\r\n]*force RTL/);
   for (const [, block] of skill.matchAll(/```bash\s+([\s\S]*?)```/g)) {
     assert.doesNotMatch(block, /--(?:click|hover|scroll) @e\d/);
     assert.doesNotMatch(block, /clean --(?:older-than|all)/);
@@ -279,12 +286,13 @@ test('wait entry points distinguish initial loading from guarded post-action rea
   const cli = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/cli-reference.md'), 'utf8');
   const skill = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/SKILL.md'), 'utf8');
   const guide = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/interactive-refs-guide.md'), 'utf8');
-  for (const [name, content] of [['CLI help', help.stdout], ['CLI reference', cli], ['SKILL.md', skill], ['Interaction guide', guide]]) {
+  for (const [name, content] of [['CLI help', help.stdout], ['CLI reference', cli], ['Interaction guide', guide]]) {
     assert.ok(content.includes('--wait-after'), `${name} must document post-action waiting`);
     assert.ok(content.includes('--wait-for'), `${name} must retain the initial-loading wait`);
     assert.match(content, /main-document.*existence|existence.*main-document/i);
     assert.match(content, /timeout.*warn.*continue/i);
   }
+  assert.ok(skill.includes('--wait-for') && skill.includes('--wait-after'), 'SKILL.md must retain --wait-for and --wait-after');
   assert.match(help.stdout, /--wait-for[^\r\n]*before actions/);
   const row = cli.split(/\r?\n/).find(line => line.startsWith('| `--wait-after`'));
   assert.match(row, /once.*performed explicit.*performed final/i);
@@ -292,9 +300,6 @@ test('wait entry points distinguish initial loading from guarded post-action rea
   assert.match(row, /document.*URL.*stop/i);
   assert.match(guide, /read-only.*exploration-only.*do not wait/i);
   assert.ok(guide.includes('#results[data-ready]'), 'The recipe must wait for readiness, not a pre-existing container');
-  const recipe = skill.split(/\r?\n/).find(line => line.startsWith('- Missing async content:'));
-  assert.match(recipe, /--wait-for.*initial load/);
-  assert.match(recipe, /--wait-after.*after clicks/);
   for (const readme of ['README.md', 'README.fa.md']) {
     const content = fs.readFileSync(path.join(REPO_ROOT, readme), 'utf8');
     const advanced = content.match(/<details>\s*<summary><strong>(?:More Commands|دستورهای بیشتر)[\s\S]*?<\/details>/)?.[0];
@@ -405,7 +410,7 @@ test('profile policy docs reject mode mixing and disclose incomplete cleanup', (
   assert.match(guide, /Cleanup incomplete[^\r\n]*target ID/i);
   assert.match(cli, /failure paths[^\r\n]*reasons[^\r\n]*exit[^\r\n]*`1`/i);
 
-  for (const file of ['skills/agents-eye/SKILL.md', 'README.md', 'AGENTS.md', guideName, 'skills/agents-eye/references/cli-reference.md', 'skills/agents-eye/references/security-model.md', 'skills/agents-eye/references/schema-reference.md']) {
+  for (const file of ['README.md', 'AGENTS.md', guideName, 'skills/agents-eye/references/cli-reference.md', 'skills/agents-eye/references/security-model.md', 'skills/agents-eye/references/schema-reference.md']) {
     const content = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
     assert.doesNotMatch(content, /\bcomplete (?:best-effort )?cleanup\b|\bcounts? actual (?:deletions|removed report directories)\b/i,
       `${file} must not promise complete cleanup or exact deletion counts`);
@@ -422,8 +427,10 @@ test('output entry points explain preview caps and JSON recovery', () => {
     encoding: 'utf8',
   });
   assert.equal(help.status, 0, help.stderr);
+  const skill = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/SKILL.md'), 'utf8');
+  assert.ok(skill.includes('--no-max-output'), 'SKILL.md must explain uncapped query recovery');
+  assert.match(skill, /saved JSON/i, 'SKILL.md must offer saved JSON as a recovery');
   for (const [name, content] of [
-    ['SKILL.md', fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/SKILL.md'), 'utf8')],
     ['CLI reference', fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/cli-reference.md'), 'utf8')],
     ['CLI --help', help.stdout],
   ]) {
