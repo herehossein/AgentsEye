@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 
 // src/config/constants.ts
 var TOOL_NAME = "agentsEye";
-var TOOL_VERSION = "2.8.3";
+var TOOL_VERSION = "2.9.0";
 var SCHEMA_VERSION = "1.0";
 var REF_PREFIX = "@e";
 var REF_REGEX = /^@e\d+$/i;

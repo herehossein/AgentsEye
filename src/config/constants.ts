@@ -1,5 +1,5 @@
 export const TOOL_NAME = 'agentsEye';
-export const TOOL_VERSION = '2.8.3';
+export const TOOL_VERSION = '2.9.0';
 export const SCHEMA_VERSION = '1.0';
 
 export const REF_PREFIX = '@e';
