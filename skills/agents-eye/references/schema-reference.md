@@ -118,6 +118,7 @@ export interface MinimalSummary {
     directory: string;      // Full filesystem path to run folder
     report: string;         // Full path to report.json
     dom?: string;           // Full path to dom.json
+    screenshot?: string;    // Full path to primary retained viewport screenshot (omitted for private/ephemeral)
     isTemp?: boolean;
     profileId?: string;     // Browser kind + hashed executable/root/context identity
     sessionId?: string;     // Equals id

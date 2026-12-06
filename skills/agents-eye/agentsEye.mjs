@@ -2572,6 +2572,7 @@ function formatSummaryText(report) {
     );
   }
   if (run.id) push(`Run: ${run.id}${notice ? "" : ` (${run.directory || ""})`}`);
+  if (run.screenshot && !notice) push(`Screenshot: ${run.screenshot}`);
   if (notice) push(notice);
   if (vp.width) push(`Viewport: ${vp.width}x${vp.height} @${vp.dpr}x${vp.mobile ? " mobile" : ""}`);
   if (report.durationMs != null) push(`Duration: ${report.durationMs}ms`);
@@ -3876,6 +3877,16 @@ function minimalSummary(report, options = {}) {
   );
   const skippedSummary = collectSkippedActions(report);
   const signals = buildTruthfulSignals(report);
+  const summaryRun = (() => {
+    if (!report.run || typeof report.run !== "object") return report.run;
+    const cloned = { ...report.run };
+    if (cloned.retention === "private" || cloned.retention === "ephemeral") {
+      delete cloned.screenshot;
+    } else if (!cloned.screenshot && typeof report.screenshots?.[0]?.path === "string") {
+      cloned.screenshot = report.screenshots[0].path;
+    }
+    return cloned;
+  })();
   const summary = {
     ok: report.ok,
     status,
@@ -3915,7 +3926,7 @@ function minimalSummary(report, options = {}) {
         cookies: (report.session.cookies?.entries ?? []).slice(0, 10)
       }
     } : {},
-    run: report.run,
+    run: summaryRun,
     ...notice ? { details: notice } : {},
     viewport: report.environment?.viewport,
     durationMs: report.durationMs,
@@ -12066,6 +12077,9 @@ ${result.failures.map((f) => `  ${f}`).join("\n")}
       report.run = activeRun;
       logInfo(options, `Private run ${activeRun.id}: temporary data will be removed on exit`);
     } else {
+      if (!options.ephemeral && typeof report.screenshots?.[0]?.path === "string") {
+        activeRun.screenshot = report.screenshots[0].path;
+      }
       await persistRun(report, activeRun);
       logInfo(options, `Saved run ${activeRun.id}: ${activeRun.report}`);
     }

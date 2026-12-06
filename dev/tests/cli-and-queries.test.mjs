@@ -818,3 +818,41 @@ test('diffReports compares network failures, normalizes URLs, and formatText emi
   assert.match(text, /- \[network\] GET https:\/\/example\.com\/api\/old \[500\]/);
   assert.match(text, /\+ .*#added-node|added-node/);
 });
+
+
+test('minimalSummary surfaces run.screenshot for retained runs and omits it for private/ephemeral (F7)', () => {
+  const retainedReport = {
+    ok: true,
+    schemaVersion: '1.0',
+    target: { requestedUrl: 'https://example.com/', finalUrl: 'https://example.com/' },
+    run: {
+      id: 'retained-1',
+      directory: '/tmp/retained-1',
+      report: '/tmp/retained-1/report.json',
+      retention: 'retained',
+    },
+    screenshots: [{ path: '/tmp/retained-1/viewport-375x667.png' }],
+    issues: [],
+    errors: { uncaught: [], logErrors: [] },
+    dialogs: [],
+  };
+  const retainedSummary = minimalSummary(retainedReport);
+  assert.equal(retainedSummary.run.screenshot, '/tmp/retained-1/viewport-375x667.png');
+  assert.match(formatText(retainedSummary), /Screenshot: \/tmp\/retained-1\/viewport-375x667\.png/);
+
+  const ephemeralReport = {
+    ...retainedReport,
+    run: { ...retainedReport.run, retention: 'ephemeral', screenshot: '/tmp/retained-1/viewport-375x667.png' },
+  };
+  const ephemeralSummary = minimalSummary(ephemeralReport);
+  assert.equal(ephemeralSummary.run.screenshot, undefined);
+  assert.doesNotMatch(formatText(ephemeralSummary), /^Screenshot:/m);
+
+  const privateReport = {
+    ...retainedReport,
+    run: { ...retainedReport.run, retention: 'private', browserMode: 'private' },
+  };
+  const privateSummary = minimalSummary(privateReport);
+  assert.equal(privateSummary.run.screenshot, undefined);
+  assert.doesNotMatch(formatText(privateSummary), /^Screenshot:/m);
+});

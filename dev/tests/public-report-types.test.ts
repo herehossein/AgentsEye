@@ -293,6 +293,7 @@ export const profileRun: FullReport['run'] = {
   browserMode: 'managed',
   isTemp: true,
   dom: '/fixture/legacy-run/dom.json',
+  screenshot: '/fixture/legacy-run/viewport-375x667.png',
   createdAt: '2026-11-07T00:00:00.000Z',
 };
 export const profileSummaryRun: MinimalSummary['run'] = profileRun;
@@ -314,6 +315,7 @@ export const browserMode: 'personal' | 'managed' | 'isolated-cdp' | 'private' | 
 export const runIsTemp: boolean | undefined = profileRun.isTemp;
 export const temporaryDirectory: string | undefined = privateRun.temporaryDirectory;
 export const runDom: string | undefined = profileRun.dom;
+export const runScreenshot: string | undefined = profileRun.screenshot;
 export const runCreatedAt: string | undefined = profileRun.createdAt;
 
 export const legacyEnvironment: FullReport['environment'] = {

@@ -175,6 +175,7 @@ export function formatSummaryText(report: any): string {
     );
   }
   if (run.id) push(`Run: ${run.id}${notice ? '' : ` (${run.directory || ''})`}`);
+  if (run.screenshot && !notice) push(`Screenshot: ${run.screenshot}`);
   if (notice) push(notice);
   if (vp.width) push(`Viewport: ${vp.width}x${vp.height} @${vp.dpr}x${vp.mobile ? ' mobile' : ''}`);
   if (report.durationMs != null) push(`Duration: ${report.durationMs}ms`);

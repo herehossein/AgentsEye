@@ -408,6 +408,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       report.run = activeRun;
       logInfo(options, `Private run ${activeRun.id}: temporary data will be removed on exit`);
     } else {
+      if (!options.ephemeral && typeof report.screenshots?.[0]?.path === 'string') {
+        activeRun.screenshot = report.screenshots[0].path;
+      }
       await persistRun(report, activeRun);
       logInfo(options, `Saved run ${activeRun.id}: ${activeRun.report}`);
     }

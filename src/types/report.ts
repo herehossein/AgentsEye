@@ -131,6 +131,7 @@ interface ReportRun {
   isTemp?: boolean;
   temporaryDirectory?: string;
   dom?: string;
+  screenshot?: string;
   createdAt?: string;
 }
 

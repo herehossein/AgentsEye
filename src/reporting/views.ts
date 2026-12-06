@@ -525,6 +525,16 @@ export function minimalSummary(report: any, options: any = {}): any {
   );
   const skippedSummary = collectSkippedActions(report);
   const signals = buildTruthfulSignals(report);
+  const summaryRun = (() => {
+    if (!report.run || typeof report.run !== 'object') return report.run;
+    const cloned = { ...report.run };
+    if (cloned.retention === 'private' || cloned.retention === 'ephemeral') {
+      delete cloned.screenshot;
+    } else if (!cloned.screenshot && typeof report.screenshots?.[0]?.path === 'string') {
+      cloned.screenshot = report.screenshots[0].path;
+    }
+    return cloned;
+  })();
   const summary: any = {
     ok: report.ok,
     status,
@@ -572,7 +582,7 @@ export function minimalSummary(report: any, options: any = {}): any {
           },
         }
       : {}),
-    run: report.run,
+    run: summaryRun,
     ...(notice ? { details: notice } : {}),
     viewport: report.environment?.viewport,
     durationMs: report.durationMs,

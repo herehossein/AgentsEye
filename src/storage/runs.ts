@@ -164,6 +164,7 @@ export interface RunLocation {
   directory: string;
   report: string;
   dom: string;
+  screenshot?: string;
   isTemp: boolean;
   profileId: string;
   sessionId: string;
