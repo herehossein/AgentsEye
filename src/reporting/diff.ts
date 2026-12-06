@@ -1,5 +1,54 @@
 import { SCHEMA_VERSION } from '../config/constants.js';
-import { InteractiveDelta, DeltaOperation } from '../types/report.js';
+import { InteractiveDelta, DeltaOperation, NetworkFailureDiffItem } from '../types/report.js';
+
+function normalizeNetworkFailure(entry: any): {
+  key: string;
+  method: string;
+  url: string;
+  status: number | null;
+  errorText: string | null;
+} {
+  const method = String(entry?.method ?? 'GET').toUpperCase();
+  const rawUrl = String(entry?.url ?? '');
+  let normalizedUrl = rawUrl;
+  try {
+    const parsed = new URL(rawUrl);
+    normalizedUrl = `${parsed.origin}${parsed.pathname}`;
+  } catch {}
+  const status = typeof entry?.status === 'number' ? entry.status : null;
+  const errorText =
+    typeof entry?.errorText === 'string' && entry.errorText ? entry.errorText : null;
+  const detail = status != null ? String(status) : (errorText ?? 'failed');
+  return {
+    key: `${method} ${normalizedUrl} [${detail}]`,
+    method,
+    url: normalizedUrl,
+    status,
+    errorText,
+  };
+}
+
+function groupNetworkFailures(failures: any[]): Map<string, NetworkFailureDiffItem> {
+  const map = new Map<string, NetworkFailureDiffItem>();
+  for (const entry of failures ?? []) {
+    if (!entry) continue;
+    const norm = normalizeNetworkFailure(entry);
+    const existing = map.get(norm.key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      map.set(norm.key, {
+        key: norm.key,
+        method: norm.method,
+        url: norm.url,
+        status: norm.status,
+        ...(norm.errorText ? { errorText: norm.errorText } : {}),
+        count: 1,
+      });
+    }
+  }
+  return map;
+}
 
 export function diffReports(before: any, after: any): any {
   const flatten = (report: any) => {
@@ -91,6 +140,7 @@ export function diffReports(before: any, after: any): any {
   let removedCount = 0;
   let layoutCount = 0;
   let styleCount = 0;
+  let unchangedCount = 0;
   for (const [key, node] of right) {
     if (!left.has(key)) {
       addedCount += 1;
@@ -100,12 +150,14 @@ export function diffReports(before: any, after: any): any {
     const previous = left.get(key);
     const a = previous.rect?.viewport;
     const b = node.rect?.viewport;
+    let nodeChanged = false;
     if (
       a &&
       b &&
       ['left', 'top', 'width', 'height'].some((prop) => Math.abs(a[prop] - b[prop]) > 1)
     ) {
       layoutCount += 1;
+      nodeChanged = true;
       if (layout.length < 50) layout.push({ key, selector: node.selector, before: a, after: b });
     }
     const changed: Record<string, any> = {};
@@ -122,6 +174,7 @@ export function diffReports(before: any, after: any): any {
     }
     if (Object.keys(changed).length || previous.rendered !== node.rendered) {
       styleCount += 1;
+      nodeChanged = true;
       if (styles.length < 50) {
         styles.push({
           key,
@@ -130,6 +183,9 @@ export function diffReports(before: any, after: any): any {
           rendered: { before: previous.rendered, after: node.rendered },
         });
       }
+    }
+    if (!nodeChanged) {
+      unchangedCount += 1;
     }
   }
   for (const [key, node] of left) {
@@ -154,6 +210,16 @@ export function diffReports(before: any, after: any): any {
   const newIssues = (after.issues ?? []).filter(
     (issue: any) => !previousIssues.has(issueKey(issue)),
   );
+  const beforeNetFailures = groupNetworkFailures(before.network?.failures ?? []);
+  const afterNetFailures = groupNetworkFailures(after.network?.failures ?? []);
+  const newNetworkFailures: NetworkFailureDiffItem[] = [];
+  const resolvedNetworkFailures: NetworkFailureDiffItem[] = [];
+  for (const [key, item] of afterNetFailures) {
+    if (!beforeNetFailures.has(key)) newNetworkFailures.push(item);
+  }
+  for (const [key, item] of beforeNetFailures) {
+    if (!afterNetFailures.has(key)) resolvedNetworkFailures.push(item);
+  }
   return {
     ok: true,
     schemaVersion: SCHEMA_VERSION,
@@ -162,10 +228,13 @@ export function diffReports(before: any, after: any): any {
     summary: {
       added: addedCount,
       removed: removedCount,
+      unchanged: unchangedCount,
       layoutChanged: layoutCount,
       styleChanged: styleCount,
       newErrors: newErrors.length,
       newIssues: newIssues.length,
+      newNetworkFailures: newNetworkFailures.length,
+      resolvedNetworkFailures: resolvedNetworkFailures.length,
     },
     added,
     removed,
@@ -173,6 +242,8 @@ export function diffReports(before: any, after: any): any {
     styles,
     newErrors: newErrors.slice(0, 50),
     newIssues: newIssues.slice(0, 50),
+    newNetworkFailures: newNetworkFailures.slice(0, 50),
+    resolvedNetworkFailures: resolvedNetworkFailures.slice(0, 50),
     truncated: [
       addedCount,
       removedCount,
@@ -180,6 +251,8 @@ export function diffReports(before: any, after: any): any {
       styleCount,
       newErrors.length,
       newIssues.length,
+      newNetworkFailures.length,
+      resolvedNetworkFailures.length,
     ].some((count) => count > 50),
     note: 'Heuristic structural matching; bounding-box/style differences require review, not every change is a regression.',
   };

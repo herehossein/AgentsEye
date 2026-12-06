@@ -1837,6 +1837,47 @@ function redactReport(value, mode, parentKey = null) {
 }
 
 // src/reporting/diff.ts
+function normalizeNetworkFailure(entry) {
+  const method = String(entry?.method ?? "GET").toUpperCase();
+  const rawUrl = String(entry?.url ?? "");
+  let normalizedUrl = rawUrl;
+  try {
+    const parsed = new URL(rawUrl);
+    normalizedUrl = `${parsed.origin}${parsed.pathname}`;
+  } catch {
+  }
+  const status = typeof entry?.status === "number" ? entry.status : null;
+  const errorText = typeof entry?.errorText === "string" && entry.errorText ? entry.errorText : null;
+  const detail = status != null ? String(status) : errorText ?? "failed";
+  return {
+    key: `${method} ${normalizedUrl} [${detail}]`,
+    method,
+    url: normalizedUrl,
+    status,
+    errorText
+  };
+}
+function groupNetworkFailures(failures) {
+  const map = /* @__PURE__ */ new Map();
+  for (const entry of failures ?? []) {
+    if (!entry) continue;
+    const norm = normalizeNetworkFailure(entry);
+    const existing = map.get(norm.key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      map.set(norm.key, {
+        key: norm.key,
+        method: norm.method,
+        url: norm.url,
+        status: norm.status,
+        ...norm.errorText ? { errorText: norm.errorText } : {},
+        count: 1
+      });
+    }
+  }
+  return map;
+}
 function diffReports(before, after) {
   const flatten = (report) => {
     const nodes = /* @__PURE__ */ new Map();
@@ -1914,6 +1955,7 @@ function diffReports(before, after) {
   let removedCount = 0;
   let layoutCount = 0;
   let styleCount = 0;
+  let unchangedCount = 0;
   for (const [key, node] of right) {
     if (!left.has(key)) {
       addedCount += 1;
@@ -1923,8 +1965,10 @@ function diffReports(before, after) {
     const previous = left.get(key);
     const a = previous.rect?.viewport;
     const b = node.rect?.viewport;
+    let nodeChanged = false;
     if (a && b && ["left", "top", "width", "height"].some((prop) => Math.abs(a[prop] - b[prop]) > 1)) {
       layoutCount += 1;
+      nodeChanged = true;
       if (layout.length < 50) layout.push({ key, selector: node.selector, before: a, after: b });
     }
     const changed = {};
@@ -1941,6 +1985,7 @@ function diffReports(before, after) {
     }
     if (Object.keys(changed).length || previous.rendered !== node.rendered) {
       styleCount += 1;
+      nodeChanged = true;
       if (styles.length < 50) {
         styles.push({
           key,
@@ -1949,6 +1994,9 @@ function diffReports(before, after) {
           rendered: { before: previous.rendered, after: node.rendered }
         });
       }
+    }
+    if (!nodeChanged) {
+      unchangedCount += 1;
     }
   }
   for (const [key, node] of left) {
@@ -1972,6 +2020,16 @@ function diffReports(before, after) {
   const newIssues = (after.issues ?? []).filter(
     (issue) => !previousIssues.has(issueKey(issue))
   );
+  const beforeNetFailures = groupNetworkFailures(before.network?.failures ?? []);
+  const afterNetFailures = groupNetworkFailures(after.network?.failures ?? []);
+  const newNetworkFailures = [];
+  const resolvedNetworkFailures = [];
+  for (const [key, item] of afterNetFailures) {
+    if (!beforeNetFailures.has(key)) newNetworkFailures.push(item);
+  }
+  for (const [key, item] of beforeNetFailures) {
+    if (!afterNetFailures.has(key)) resolvedNetworkFailures.push(item);
+  }
   return {
     ok: true,
     schemaVersion: SCHEMA_VERSION,
@@ -1980,10 +2038,13 @@ function diffReports(before, after) {
     summary: {
       added: addedCount,
       removed: removedCount,
+      unchanged: unchangedCount,
       layoutChanged: layoutCount,
       styleChanged: styleCount,
       newErrors: newErrors.length,
-      newIssues: newIssues.length
+      newIssues: newIssues.length,
+      newNetworkFailures: newNetworkFailures.length,
+      resolvedNetworkFailures: resolvedNetworkFailures.length
     },
     added,
     removed,
@@ -1991,13 +2052,17 @@ function diffReports(before, after) {
     styles,
     newErrors: newErrors.slice(0, 50),
     newIssues: newIssues.slice(0, 50),
+    newNetworkFailures: newNetworkFailures.slice(0, 50),
+    resolvedNetworkFailures: resolvedNetworkFailures.slice(0, 50),
     truncated: [
       addedCount,
       removedCount,
       layoutCount,
       styleCount,
       newErrors.length,
-      newIssues.length
+      newIssues.length,
+      newNetworkFailures.length,
+      resolvedNetworkFailures.length
     ].some((count) => count > 50),
     note: "Heuristic structural matching; bounding-box/style differences require review, not every change is a regression."
   };
@@ -2366,38 +2431,53 @@ function formatDiffText(report) {
   const push = (line = "") => lines.push(line);
   push(`${TOOL_NAME} diff: ${report.before || "before"} -> ${report.after || "after"}`);
   const s = report.summary || {};
+  const additions = (s.added ?? 0) + (s.newErrors ?? 0) + (s.newIssues ?? 0) + (s.newNetworkFailures ?? 0);
+  const removals = (s.removed ?? 0) + (s.resolvedNetworkFailures ?? 0);
+  const unchanged = s.unchanged ?? 0;
   push(
-    `Summary: +${s.added ?? 0} added, -${s.removed ?? 0} removed, ${s.layoutChanged ?? 0} layout changed, ${s.styleChanged ?? 0} styles changed, ${s.newErrors ?? 0} new errors, ${s.newIssues ?? 0} new issues`
+    `Summary: ${additions} additions, ${removals} removals, ${unchanged} unchanged (+${s.added ?? 0}/-${s.removed ?? 0} dom, ${s.layoutChanged ?? 0} layout, ${s.styleChanged ?? 0} styles, ${s.newErrors ?? 0} new errors, ${s.newIssues ?? 0} new issues, +${s.newNetworkFailures ?? 0}/-${s.resolvedNetworkFailures ?? 0} network failures)`
   );
+  const formatNetDiffLine = (prefix, item) => {
+    const detail = item.status != null ? `[${item.status}]` : `[${item.errorText || "failed"}]`;
+    const countSuffix = item.count > 1 ? ` (x${item.count})` : "";
+    return `${prefix} [network] ${item.method || "GET"} ${item.url} ${detail}${countSuffix}`;
+  };
+  if (report.newNetworkFailures?.length) {
+    for (const item of report.newNetworkFailures.slice(0, 20)) push(formatNetDiffLine("+", item));
+    if (report.newNetworkFailures.length > 20)
+      push(`  \u2026 ${report.newNetworkFailures.length - 20} more new network failures`);
+  }
+  if (report.resolvedNetworkFailures?.length) {
+    for (const item of report.resolvedNetworkFailures.slice(0, 20))
+      push(formatNetDiffLine("-", item));
+    if (report.resolvedNetworkFailures.length > 20)
+      push(`  \u2026 ${report.resolvedNetworkFailures.length - 20} more resolved network failures`);
+  }
   if (report.newIssues?.length) {
-    push("New Issues:");
-    for (const issue of report.newIssues)
-      push(`  [${issue.severity || "issue"}] ${issue.code}: ${issue.message}`);
+    for (const issue of report.newIssues.slice(0, 20))
+      push(`+ [${issue.severity || "issue"}] ${issue.code}: ${issue.message}`);
+    if (report.newIssues.length > 20) push(`  \u2026 ${report.newIssues.length - 20} more new issues`);
   }
   if (report.newErrors?.length) {
-    push("New Errors:");
-    for (const err of report.newErrors)
-      push(`  ${err.text || err.message || safeJsonStringify(err)}`);
+    for (const err of report.newErrors.slice(0, 20))
+      push(`+ [error] ${err.text || err.message || safeJsonStringify(err)}`);
+    if (report.newErrors.length > 20) push(`  \u2026 ${report.newErrors.length - 20} more new errors`);
   }
   if (report.added?.length) {
-    push("Added elements:");
-    for (const el of report.added.slice(0, 20)) push(`  + ${el.selector || el.key || "node"}`);
-    if (report.added.length > 20) push(`  \u2026 ${report.added.length - 20} more`);
+    for (const el of report.added.slice(0, 20)) push(`+ ${el.selector || el.key || "node"}`);
+    if (report.added.length > 20) push(`  \u2026 ${report.added.length - 20} more added`);
   }
   if (report.removed?.length) {
-    push("Removed elements:");
-    for (const el of report.removed.slice(0, 20)) push(`  - ${el.selector || el.key || "node"}`);
-    if (report.removed.length > 20) push(`  \u2026 ${report.removed.length - 20} more`);
+    for (const el of report.removed.slice(0, 20)) push(`- ${el.selector || el.key || "node"}`);
+    if (report.removed.length > 20) push(`  \u2026 ${report.removed.length - 20} more removed`);
   }
   if (report.layout?.length) {
-    push("Layout changes:");
-    for (const l of report.layout.slice(0, 20)) push(`  ~ ${l.selector || l.key || "node"}`);
-    if (report.layout.length > 20) push(`  \u2026 ${report.layout.length - 20} more`);
+    for (const l of report.layout.slice(0, 20)) push(`~ ${l.selector || l.key || "node"}`);
+    if (report.layout.length > 20) push(`  \u2026 ${report.layout.length - 20} more layout changes`);
   }
   if (report.styles?.length) {
-    push("Style changes:");
-    for (const st of report.styles.slice(0, 20)) push(`  ~ ${st.selector || st.key || "node"}`);
-    if (report.styles.length > 20) push(`  \u2026 ${report.styles.length - 20} more`);
+    for (const st of report.styles.slice(0, 20)) push(`~ ${st.selector || st.key || "node"}`);
+    if (report.styles.length > 20) push(`  \u2026 ${report.styles.length - 20} more style changes`);
   }
   if (report.note) push(`Note: ${report.note}`);
   return `${lines.join("\n")}

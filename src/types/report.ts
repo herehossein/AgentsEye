@@ -282,6 +282,15 @@ export interface MinimalSummary {
   };
 }
 
+export interface NetworkFailureDiffItem {
+  key: string;
+  method: string;
+  url: string;
+  status: number | null;
+  errorText?: string;
+  count: number;
+}
+
 export interface DiffReport {
   ok: boolean;
   schemaVersion: '1.0';
@@ -290,10 +299,13 @@ export interface DiffReport {
   summary: {
     added: number;
     removed: number;
+    unchanged?: number;
     layoutChanged: number;
     styleChanged: number;
     newErrors: number;
     newIssues: number;
+    newNetworkFailures?: number;
+    resolvedNetworkFailures?: number;
   };
   added: Array<{ key: string; selector?: string }>;
   removed: Array<{ key: string; selector?: string }>;
@@ -311,6 +323,8 @@ export interface DiffReport {
   }>;
   newErrors: unknown[];
   newIssues: unknown[];
+  newNetworkFailures?: NetworkFailureDiffItem[];
+  resolvedNetworkFailures?: NetworkFailureDiffItem[];
   truncated: boolean;
   note: string;
 }

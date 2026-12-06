@@ -82,7 +82,7 @@ Check `ok`, `signals`, `navigationDiverged`, `warnings`, the run ID, and finding
 - **Matched Before/After Verification**:
   1. Baseline: `node agentsEye.mjs <url> --temp` (save `<before-id>`; match viewport, emulation, waits, actions).
   2. Fix source code, then repeat the exact conditions/actions (save `<after-id>`; verify actions executed).
-  3. Compare: `node agentsEye.mjs diff <before-id> <after-id>` — require `summary.newErrors === 0` and `summary.newIssues === 0`. `diff` is not a pixel-diff or network-failure comparison; recheck the original defect, `network.failures`, layout/style diffs, and warnings.
+  3. Compare: `node agentsEye.mjs diff <before-id> <after-id>` — require `summary.newErrors === 0` and `summary.newIssues === 0`. `diff` is not a pixel-diff; recheck the original defect, `network.failures`, layout/style diffs, and warnings.
   4. Clean up: `node agentsEye.mjs clean <before-id> <after-id>`.
 
 ## 7. Exit Codes

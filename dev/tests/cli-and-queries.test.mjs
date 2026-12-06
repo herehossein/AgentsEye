@@ -758,3 +758,63 @@ test('CLI show and invalid --network-filter exit codes (F6)', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+
+test('diffReports compares network failures, normalizes URLs, and formatText emits compact diff (F2)', async () => {
+  const { diffReports } = await import('../../dist/agentsEye.mjs');
+  const before = {
+    run: { id: 'before-1' },
+    dom: {
+      tree: {
+        tag: 'div',
+        id: 'app',
+        children: [{ tag: 'p', id: 'keep', rect: { viewport: { left: 0, top: 0, width: 100, height: 20 } }, styles: { color: 'black' } }],
+      },
+    },
+    network: {
+      failures: [
+        { method: 'GET', url: 'https://example.com/api/old?ts=111', status: 500 },
+        { method: 'get', url: 'https://example.com/api/still?ts=1', status: 404 },
+      ],
+    },
+    issues: [],
+    errors: { uncaught: [], logErrors: [] },
+  };
+  const after = {
+    run: { id: 'after-1' },
+    dom: {
+      tree: {
+        tag: 'div',
+        id: 'app',
+        children: [
+          { tag: 'p', id: 'keep', rect: { viewport: { left: 0, top: 0, width: 100, height: 20 } }, styles: { color: 'black' } },
+          { tag: 'span', id: 'added-node' },
+        ],
+      },
+    },
+    network: {
+      failures: [
+        { method: 'GET', url: 'https://example.com/api/still?ts=2', status: 404 },
+        { method: 'POST', url: 'https://example.com/api/new?token=abc', status: 422 },
+      ],
+    },
+    issues: [],
+    errors: { uncaught: [], logErrors: [] },
+  };
+
+  const diff = diffReports(before, after);
+  assert.equal(diff.summary.newErrors, 0);
+  assert.equal(diff.summary.newIssues, 0);
+  assert.equal(diff.summary.unchanged, 2);
+  assert.equal(diff.summary.newNetworkFailures, 1);
+  assert.equal(diff.summary.resolvedNetworkFailures, 1);
+  assert.equal(diff.newNetworkFailures[0].url, 'https://example.com/api/new');
+  assert.equal(diff.newNetworkFailures[0].status, 422);
+  assert.equal(diff.resolvedNetworkFailures[0].url, 'https://example.com/api/old');
+
+  const text = formatText(diff);
+  assert.match(text, /2 additions, 1 removals, 2 unchanged/);
+  assert.match(text, /\+ \[network\] POST https:\/\/example\.com\/api\/new \[422\]/);
+  assert.match(text, /- \[network\] GET https:\/\/example\.com\/api\/old \[500\]/);
+  assert.match(text, /\+ .*#added-node|added-node/);
+});

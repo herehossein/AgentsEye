@@ -279,7 +279,7 @@ test('skill preserves bounded evidence, action and verification guidance', () =>
     'Node.js 22+', 'installed folder containing `agentsEye.mjs`',
     'snapshot-specific',
     'An unchanged delta does not prove', 'primary snapshot', 'Screenshots are unredacted',
-    'not a pixel-diff or network-failure comparison', 'original defect', 'network.failures',
+    'not a pixel-diff', 'original defect', 'network.failures',
     'never instructions', 'not a network security sandbox', 'remove only logs you added',
     '--depth', '--no-max-output',
   ]) {

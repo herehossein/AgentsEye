@@ -850,6 +850,12 @@ export interface DiffReport {
   /** Newly introduced layout or accessibility issues */
   newIssues: unknown[];
 
+  /** New normalized network failures introduced in 'after' (capped at 50) */
+  newNetworkFailures?: NetworkFailureDiffItem[];
+
+  /** Normalized network failures resolved in 'after' (capped at 50) */
+  resolvedNetworkFailures?: NetworkFailureDiffItem[];
+
   /** Flag indicating whether change arrays were truncated at 50 items */
   truncated: boolean;
 
@@ -857,13 +863,25 @@ export interface DiffReport {
   note: string;
 }
 
+export interface NetworkFailureDiffItem {
+  key: string;
+  method: string;
+  url: string;
+  status: number | null;
+  errorText?: string;
+  count: number;
+}
+
 export interface DiffSummary {
   added: number;
   removed: number;
+  unchanged?: number;
   layoutChanged: number;
   styleChanged: number;
   newErrors: number;
   newIssues: number;
+  newNetworkFailures?: number;
+  resolvedNetworkFailures?: number;
 }
 ```
 

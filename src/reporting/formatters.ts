@@ -22,38 +22,54 @@ export function formatDiffText(report: any): string {
   const push = (line = '') => lines.push(line);
   push(`${TOOL_NAME} diff: ${report.before || 'before'} -> ${report.after || 'after'}`);
   const s = report.summary || {};
+  const additions =
+    (s.added ?? 0) + (s.newErrors ?? 0) + (s.newIssues ?? 0) + (s.newNetworkFailures ?? 0);
+  const removals = (s.removed ?? 0) + (s.resolvedNetworkFailures ?? 0);
+  const unchanged = s.unchanged ?? 0;
   push(
-    `Summary: +${s.added ?? 0} added, -${s.removed ?? 0} removed, ${s.layoutChanged ?? 0} layout changed, ${s.styleChanged ?? 0} styles changed, ${s.newErrors ?? 0} new errors, ${s.newIssues ?? 0} new issues`,
+    `Summary: ${additions} additions, ${removals} removals, ${unchanged} unchanged (+${s.added ?? 0}/-${s.removed ?? 0} dom, ${s.layoutChanged ?? 0} layout, ${s.styleChanged ?? 0} styles, ${s.newErrors ?? 0} new errors, ${s.newIssues ?? 0} new issues, +${s.newNetworkFailures ?? 0}/-${s.resolvedNetworkFailures ?? 0} network failures)`,
   );
+  const formatNetDiffLine = (prefix: '+' | '-', item: any) => {
+    const detail = item.status != null ? `[${item.status}]` : `[${item.errorText || 'failed'}]`;
+    const countSuffix = item.count > 1 ? ` (x${item.count})` : '';
+    return `${prefix} [network] ${item.method || 'GET'} ${item.url} ${detail}${countSuffix}`;
+  };
+  if (report.newNetworkFailures?.length) {
+    for (const item of report.newNetworkFailures.slice(0, 20)) push(formatNetDiffLine('+', item));
+    if (report.newNetworkFailures.length > 20)
+      push(`  … ${report.newNetworkFailures.length - 20} more new network failures`);
+  }
+  if (report.resolvedNetworkFailures?.length) {
+    for (const item of report.resolvedNetworkFailures.slice(0, 20))
+      push(formatNetDiffLine('-', item));
+    if (report.resolvedNetworkFailures.length > 20)
+      push(`  … ${report.resolvedNetworkFailures.length - 20} more resolved network failures`);
+  }
   if (report.newIssues?.length) {
-    push('New Issues:');
-    for (const issue of report.newIssues)
-      push(`  [${issue.severity || 'issue'}] ${issue.code}: ${issue.message}`);
+    for (const issue of report.newIssues.slice(0, 20))
+      push(`+ [${issue.severity || 'issue'}] ${issue.code}: ${issue.message}`);
+    if (report.newIssues.length > 20) push(`  … ${report.newIssues.length - 20} more new issues`);
   }
   if (report.newErrors?.length) {
-    push('New Errors:');
-    for (const err of report.newErrors)
-      push(`  ${err.text || err.message || safeJsonStringify(err)}`);
+    for (const err of report.newErrors.slice(0, 20))
+      push(`+ [error] ${err.text || err.message || safeJsonStringify(err)}`);
+    if (report.newErrors.length > 20) push(`  … ${report.newErrors.length - 20} more new errors`);
   }
   if (report.added?.length) {
-    push('Added elements:');
-    for (const el of report.added.slice(0, 20)) push(`  + ${el.selector || el.key || 'node'}`);
-    if (report.added.length > 20) push(`  … ${report.added.length - 20} more`);
+    for (const el of report.added.slice(0, 20)) push(`+ ${el.selector || el.key || 'node'}`);
+    if (report.added.length > 20) push(`  … ${report.added.length - 20} more added`);
   }
   if (report.removed?.length) {
-    push('Removed elements:');
-    for (const el of report.removed.slice(0, 20)) push(`  - ${el.selector || el.key || 'node'}`);
-    if (report.removed.length > 20) push(`  … ${report.removed.length - 20} more`);
+    for (const el of report.removed.slice(0, 20)) push(`- ${el.selector || el.key || 'node'}`);
+    if (report.removed.length > 20) push(`  … ${report.removed.length - 20} more removed`);
   }
   if (report.layout?.length) {
-    push('Layout changes:');
-    for (const l of report.layout.slice(0, 20)) push(`  ~ ${l.selector || l.key || 'node'}`);
-    if (report.layout.length > 20) push(`  … ${report.layout.length - 20} more`);
+    for (const l of report.layout.slice(0, 20)) push(`~ ${l.selector || l.key || 'node'}`);
+    if (report.layout.length > 20) push(`  … ${report.layout.length - 20} more layout changes`);
   }
   if (report.styles?.length) {
-    push('Style changes:');
-    for (const st of report.styles.slice(0, 20)) push(`  ~ ${st.selector || st.key || 'node'}`);
-    if (report.styles.length > 20) push(`  … ${report.styles.length - 20} more`);
+    for (const st of report.styles.slice(0, 20)) push(`~ ${st.selector || st.key || 'node'}`);
+    if (report.styles.length > 20) push(`  … ${report.styles.length - 20} more style changes`);
   }
   if (report.note) push(`Note: ${report.note}`);
   return `${lines.join('\n')}\n`;
