@@ -2,6 +2,11 @@
 
 `agentsEye` assigns snapshot-specific, 1-based refs (`@e1`, `@e2`, ...) to discovered interactive elements, associated with their names and roles. This reduces selector guesswork, but refs are not persistent identifiers or proof that a control can be clicked.
 
+## Contents
+
+- [1. Why Semantic Ref Locators?](#1-why-semantic-ref-locators) · [2. Bounded Snapshot Indexing](#2-bounded-snapshot-indexing) · [3. Subtree Scoping (`--interactive-scope`)](#3-subtree-scoping---interactive-scope)
+- [4. CLI Interaction Commands](#4-cli-interaction-commands) · [5. Progressive Querying & Viewing](#5-progressive-querying--viewing) · [6. Interaction Safety Gates](#6-interaction-safety-gates) · [7. Lifecycle Ephemerality & DOM Hygiene](#7-lifecycle-ephemerality--dom-hygiene)
+
 ---
 
 ## 1. Why Semantic Ref Locators?

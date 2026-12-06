@@ -8,6 +8,12 @@ This reference describes the developer-facing contracts for payloads generated b
 
 In this repository, `dev/tests/public-report-types.test.ts` is a compile-only consumer fixture for the declared developer interfaces in `src/types/report.ts`. It does not automatically verify runtime emitters or publish root/package typings.
 
+## Contents
+
+- [1. Compact stdout Schema (`minimalSummary`)](#1-compact-stdout-schema-minimalsummary) · [2. Complete Telemetry Schema (`report.json`)](#2-complete-telemetry-schema-reportjson)
+  - [Interactive Element Contract](#interactive-element-contract) · [Network Entry Contract](#network-entry-contract) · [Storage Contract](#storage-contract) · [DOM Tree Node Contract (`dom.tree`)](#dom-tree-node-contract-domtree) · [Top-Level Structure](#top-level-structure)
+- [3. Diff Output Schema (`diffReports`)](#3-diff-output-schema-diffreports) · [4. Standard Issue Codes](#4-standard-issue-codes-reference) · [5. Offline Run Catalog (`runs`)](#5-offline-run-catalog-runs)
+
 ---
 
 ## 1. Compact stdout Schema (`minimalSummary`)
@@ -570,7 +576,7 @@ export type DomNode =
       rendered: boolean;
       hasBox: boolean;
       inViewport: boolean;
-      hiddenReason?: string;          // e.g. "display:none", "visibility:hidden", "opacity:0", "zero-size"
+      hiddenReason?: string;          // e.g. "display:none", "visibility:hidden", "opacity:0", "content-visibility:hidden", "ancestor:<reason>", "zero-size"
       ownText?: string;               // Direct child text of this element (capped by --text-limit)
       accessibleName?: string;        // Present only for interactive elements when non-empty
       id?: string;

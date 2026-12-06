@@ -5,6 +5,11 @@
 
 Autonomous AI coding agents frequently invoke terminal commands and inspect arbitrary, third-party, or developer-submitted web applications without human intervention. `agentsEye` uses defense-in-depth checks to reduce risks from Server-Side Request Forgery (SSRF), credential exposure, unintended interactions, and browser execution. These checks are not a network sandbox.
 
+## Contents
+
+- [1. Threat Model & Implemented Defenses](#1-threat-model--implemented-defenses) · [2. SSRF Defenses](#2-server-side-request-forgery-ssrf-defenses) · [3. Credential Redaction](#3-credential-redaction-architecture) · [4. Header Origin-Scoping](#4-header-origin-scoping-via-opt-in-fetch-interception)
+- [5. Passive Defaults & Destructive Screening](#5-passive-defaults--destructive-action-screening) · [6. Indirect Prompt Injection (IPI)](#6-indirect-prompt-injection-ipi-defense-architecture) · [7. Browser Guardrails](#7-browser-guardrails-download-denial--process-lifecycle) · [8. Report Retention & Cleanup Limits](#8-report-retention--private-cleanup-limits)
+
 ---
 
 ## 1. Threat Model & Implemented Defenses

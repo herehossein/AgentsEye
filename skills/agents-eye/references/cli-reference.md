@@ -6,6 +6,12 @@
 
 This reference documentation details all command-line interface commands, arguments, option flags, output slices, redaction modes, and exit codes for `agentsEye`.
 
+## Contents
+
+- [1. Invocation Syntax](#1-invocation-syntax) · [2. Core Commands](#2-core-commands) · [3. CLI Flags by Category](#3-cli-flags-by-category)
+  - [A. Target & Browser](#a-target--browser-configuration) · [B. Viewports](#b-viewports--responsive-emulation) · [C. Network & Auth](#c-network--authentication) · [D. Loading & Waits](#d-loading--synchronization) · [E. DOM & A11y](#e-dom--accessibility-extraction) · [F. Interactions](#f-interactions--state-exploration) · [G. Responsive](#g-responsive-analysis) · [H. Output Slices & Formats](#h-output-slices--formats) · [I. Privacy & Redaction](#i-data-privacy--redaction-modes)
+- [4. Output Slices (`--focus`)](#4-output-slices---focus-slice) · [5. Offline `show` Queries](#5-offline-inspection--dotted-path-queries-show) · [6. Exit Codes](#6-exit-codes--agent-decision-table)
+
 ---
 
 ## 1. Invocation Syntax
