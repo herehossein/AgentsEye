@@ -16,6 +16,30 @@ import {
 
 const REPO_ROOT = path.resolve('.');
 
+function extractHeadingSlugs(markdown) {
+  const counts = new Map();
+  const slugs = new Set();
+  let inFence = false;
+  for (const line of markdown.split(/\r?\n/)) {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const match = /^#{1,6}\s+(.+)$/.exec(line);
+    if (!match) continue;
+    const raw = match[1]
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s-]/gu, '')
+      .replace(/\s/g, '-');
+    const seen = counts.get(raw) || 0;
+    counts.set(raw, seen + 1);
+    slugs.add(seen === 0 ? raw : `${raw}-${seen}`);
+  }
+  return slugs;
+}
+
 function checkLinks(filePath) {
   const content = fs.readFileSync(filePath, 'utf8');
   const dir = path.dirname(filePath);
@@ -54,11 +78,11 @@ test('every relative link in README.fa.md resolves to an existing file', () => {
   assert.deepEqual(broken, [], `Broken links in README.fa.md: ${JSON.stringify(broken)}`);
 });
 
-test('SKILL.md is <= 16 KB (16384 bytes) with LF and CRLF', () => {
+test('SKILL.md is <= 10 KB (10240 bytes) with LF and CRLF', () => {
   const lf = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
   for (const [ending, content] of [['LF', lf], ['CRLF', lf.replace(/\n/g, '\r\n')]]) {
     const size = Buffer.byteLength(content, 'utf8');
-    assert.ok(size <= 16384, `SKILL.md ${ending} size ${size} exceeds 16384 bytes`);
+    assert.ok(size <= 10240, `SKILL.md ${ending} size ${size} exceeds 10240 bytes`);
   }
 });
 
@@ -740,4 +764,68 @@ test('CLI header reference distinguishes same-origin assets from cross-origin re
   assert.ok(header, 'CLI reference must document custom headers');
   assert.match(header, /same-origin assets/i);
   assert.match(header, /matching header names are stripped on cross-origin requests/i);
+});
+
+
+test('SKILL.md reference links stay one level deep and resolve to real heading anchors', () => {
+  const skillPath = path.join(REPO_ROOT, 'skills/agents-eye/SKILL.md');
+  const skill = fs.readFileSync(skillPath, 'utf8');
+  const slugCache = new Map();
+  for (const [, rawTarget] of skill.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
+    const target = rawTarget.trim();
+    if (target.startsWith('http://') || target.startsWith('https://')) continue;
+    assert.match(
+      target,
+      /^references\/[a-z0-9-]+\.md(?:#[a-z0-9-]+)?$/,
+      `SKILL.md link must stay one level deep under references/: ${target}`,
+    );
+    const [relFile, anchor] = target.split('#');
+    const absFile = path.join(REPO_ROOT, 'skills/agents-eye', relFile);
+    assert.ok(fs.existsSync(absFile), `Missing target file for SKILL.md link: ${target}`);
+    if (anchor) {
+      if (!slugCache.has(absFile)) {
+        slugCache.set(absFile, extractHeadingSlugs(fs.readFileSync(absFile, 'utf8')));
+      }
+      assert.ok(slugCache.get(absFile).has(anchor), `Broken #anchor in SKILL.md: ${target}`);
+    }
+  }
+});
+
+test('reference files exceeding 100 lines include a top-of-file TOC with valid anchors', () => {
+  const refsDir = path.join(REPO_ROOT, 'skills/agents-eye/references');
+  for (const entry of fs.readdirSync(refsDir).filter((f) => f.endsWith('.md'))) {
+    const filePath = path.join(refsDir, entry);
+    const content = fs.readFileSync(filePath, 'utf8');
+    const lines = content.split(/\r?\n/);
+    if (lines.length <= 100) continue;
+    const head = lines.slice(0, 30).join('\n');
+    assert.match(head, /^## Contents$/m, `${entry} (>100 lines) must have a ## Contents TOC in the first 30 lines`);
+    const tocSection = content.split(/^## Contents$/m)[1]?.split(/^---$/m)[0] || '';
+    const anchors = [...tocSection.matchAll(/\]\(#([^)]+)\)/g)].map(([, a]) => a);
+    assert.ok(anchors.length > 0, `${entry} ## Contents TOC must include section #anchor links`);
+    const slugs = extractHeadingSlugs(content);
+    for (const anchor of anchors) {
+      assert.ok(slugs.has(anchor), `Broken TOC #anchor in ${entry}: #${anchor}`);
+    }
+  }
+});
+
+test('CLI --help flags match cli-reference.md and skill bundle reports TOOL_VERSION', () => {
+  const help = spawnSync(process.execPath, [path.join(REPO_ROOT, 'dist/agentsEye.mjs'), '--help'], { encoding: 'utf8' });
+  assert.equal(help.status, 0, help.stderr);
+  const cliRef = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/references/cli-reference.md'), 'utf8');
+  const helpFlags = [...new Set(help.stdout.match(/--[a-z][a-z0-9-]*/g) || [])].sort();
+  const missing = helpFlags.filter((flag) => !cliRef.includes(flag));
+  assert.deepEqual(missing, [], `Flags in --help missing from cli-reference.md: ${missing.join(', ')}`);
+
+  const skillBin = path.join(REPO_ROOT, 'skills/agents-eye/agentsEye.mjs');
+  const ver = spawnSync(process.execPath, [skillBin, '--version'], { encoding: 'utf8' });
+  assert.equal(ver.status, 0, ver.stderr);
+  assert.equal(ver.stdout.trim(), `${TOOL_NAME} ${TOOL_VERSION}`);
+});
+
+test('SKILL.md preserves Snyk W007 and W012 compliance', () => {
+  const skill = fs.readFileSync(path.join(REPO_ROOT, 'skills/agents-eye/SKILL.md'), 'utf8');
+  assert.doesNotMatch(skill, /--header\s+["'][^"']+["']/, 'SKILL.md must not include raw --header credential examples (Snyk W007)');
+  assert.doesNotMatch(skill, /github\.com\/[^\s)]+\/releases/i, 'SKILL.md must not include GitHub release download URLs (Snyk W012)');
 });

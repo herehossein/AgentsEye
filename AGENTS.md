@@ -33,7 +33,7 @@
 ## Documentation
 
 - Build checks `package.json.version` against `TOOL_VERSION` in `src/config/constants.ts`; docs tests require this Project header and both README version badges to match, and check the focus/flag/SSRF guidance below.
-- `skills/agents-eye/SKILL.md` must stay <=16,384 bytes. Keep relative links valid, including when `skills/agents-eye/` (`SKILL.md`, `agentsEye.mjs`, and `references/`) is copied alone. `docs/` is ignored/not packaged.
+- `skills/agents-eye/SKILL.md` must stay <=10,240 bytes. Keep relative links valid, including when `skills/agents-eye/` (`SKILL.md`, `agentsEye.mjs`, and `references/`) is copied alone. `docs/` is ignored/not packaged.
 - Installed-skill CLI examples use `node agentsEye.mjs`; from repo root use `node dist/agentsEye.mjs` after building, not package runners. `npm run build:skill` rebuilds `dist/agentsEye.mjs` and syncs `skills/agents-eye/agentsEye.mjs` cleanly without modifying `skills/agents-eye/SKILL.md` or `skills/agents-eye/references/` (verified by `npm run test:docs`); `dist/` holds only `dist/agentsEye.mjs`. Release ZIPs contain `agentsEye.mjs` from `dist/`, `SKILL.md` and `references/` together in `agents-eye/`; install the extracted folder. No numeric token estimates or absolute security guarantees.
 
 ## Inspector pitfalls
