@@ -529,6 +529,8 @@ export interface NetworkEntry {
   errorText?: string;
   blockedReason?: string | null;
   failed?: boolean;
+  responseBody?: string;
+  responseBodyTruncated?: boolean;
 }
 ```
 

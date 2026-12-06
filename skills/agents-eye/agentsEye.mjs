@@ -17,6 +17,8 @@ var DEFAULT_SUMMARY_INTERACTIVE_LIMIT = 12;
 var DEFAULT_MAX_OUTPUT = 12e3;
 var DEFAULT_MAX_RETAINED_SESSIONS = 32;
 var DEFAULT_LOGIN_TIMEOUT_MS = 12e4;
+var MAX_FAILED_RESPONSE_BODY_CHARS = 1024;
+var MAX_FAILED_RESPONSE_BODIES = 10;
 var CONTENT_BOUNDARY_PREFIX = "--- AGENTSEYE_PAGE_CONTENT";
 var CONTENT_BOUNDARY_SUFFIX = "--- END_AGENTSEYE_PAGE_CONTENT";
 var FOCUS_SLICES = [
@@ -175,7 +177,8 @@ var TEXT_KEYS = /* @__PURE__ */ new Set([
   "id",
   "selector",
   "name",
-  "interactiveTreeText"
+  "interactiveTreeText",
+  "responseBody"
 ]);
 var URL_KEYS = /* @__PURE__ */ new Set([
   "url",
@@ -2668,6 +2671,9 @@ function formatFocusSliceText(report, options = {}) {
         push(
           `  failed: ${f.method || "?"} ${f.url}${f.status != null ? ` [${f.status}]` : ""} ${f.errorText || ""}`
         );
+        if (f.responseBody) {
+          push(`    body: ${shortText(f.responseBody, 200)}`);
+        }
       }
     }
     if (Array.isArray(report.skippedActions) && report.skippedActions.length) {
@@ -2729,8 +2735,12 @@ function formatFocusSliceText(report, options = {}) {
     push(`Network: total=${s.total ?? 0} failed=${s.failed ?? 0}`);
     if (net3.failures?.length) {
       push("Failures:");
-      for (const f of net3.failures)
+      for (const f of net3.failures) {
         push(`  failed: ${f.method || "?"} ${f.url} ${f.errorText || ""}`);
+        if (f.responseBody) {
+          push(`    body: ${shortText(f.responseBody, 200)}`);
+        }
+      }
     }
   }
   if (report.performance !== void 0) {
@@ -4172,7 +4182,8 @@ function focusReport(report, slice, options = {}) {
             method: f.method ?? null,
             url: shortText(f.url, 200),
             status: f.status ?? null,
-            errorText: f.errorText ?? null
+            errorText: f.errorText ?? null,
+            ...f.responseBody ? { responseBody: shortText(f.responseBody, 240) } : {}
           }))
         },
         ...skipped.items.length > 0 ? { skippedActions: skipped.items } : {},
@@ -6183,7 +6194,9 @@ function attachCaptureHandlers(cdp, options) {
       activeRequests: /* @__PURE__ */ new Map(),
       entries: [],
       dropped: 0,
-      truncated: false
+      truncated: false,
+      bodyFetchCount: 0,
+      pendingBodies: /* @__PURE__ */ new Set()
     },
     console: { enabled: options.console, entries: [], counts: {}, truncated: false },
     errors: { uncaught: [], logErrors: [] },
@@ -6198,6 +6211,7 @@ function attachCaptureHandlers(cdp, options) {
     dispose: () => {
       for (const off of disposers.splice(0)) off();
       state.network.activeRequests.clear();
+      state.network.pendingBodies.clear();
       state.inflight = 0;
     }
   };
@@ -6215,6 +6229,12 @@ function attachCaptureHandlers(cdp, options) {
     return previous;
   };
   const isStreaming = (type, mimeType = "") => type === "WebSocket" || type === "EventSource" || /^text\/event-stream(?:;|$)/i.test(mimeType);
+  const isTextLikeMimeType = (mimeType) => {
+    if (!mimeType) return true;
+    return /^(?:text\/|application\/(?:json|problem\+json|vnd\.[^;\s]+\+json|xml|xhtml\+xml|javascript|x-www-form-urlencoded|graphql))/i.test(
+      mimeType
+    ) || /\+(?:json|xml)(?:;|$)/i.test(mimeType);
+  };
   const finishEntry = (entry, params, requestState) => {
     if (!entry || entry.finishedAt != null) return;
     entry.state = requestState;
@@ -6292,6 +6312,29 @@ function attachCaptureHandlers(cdp, options) {
     const entry = state.network.requests.get(params.requestId);
     finishEntry(entry, params, "completed");
     if (entry) entry.encodedDataLength = params.encodedDataLength ?? entry.encodedDataLength;
+    if (options.network && entry && (entry.resourceType === "Fetch" || entry.resourceType === "XHR") && typeof entry.status === "number" && entry.status >= 400 && isTextLikeMimeType(entry.mimeType) && state.network.bodyFetchCount < MAX_FAILED_RESPONSE_BODIES) {
+      state.network.bodyFetchCount += 1;
+      const requestId = params.requestId;
+      const bodyTask = (async () => {
+        try {
+          const res = await cdp.send(
+            "Network.getResponseBody",
+            { requestId },
+            { timeoutMs: 1500, signal: options.signal }
+          );
+          if (res && typeof res.body === "string" && !res.base64Encoded && res.body.length > 0) {
+            entry.responseBody = shortText(res.body, MAX_FAILED_RESPONSE_BODY_CHARS);
+            if (res.body.length > MAX_FAILED_RESPONSE_BODY_CHARS) {
+              entry.responseBodyTruncated = true;
+            }
+          }
+        } catch {
+        }
+      })();
+      state.network.pendingBodies.add(bodyTask);
+      bodyTask.finally(() => state.network.pendingBodies.delete(bodyTask)).catch(() => {
+      });
+    }
     state.network.requests.delete(params.requestId);
   });
   listen("Network.loadingFailed", (params) => {
@@ -10489,6 +10532,8 @@ async function waitForInteractiveLogin(cdp, targetUrl, state, options, warnings)
     state.network.activeRequests.clear();
     state.network.dropped = 0;
     state.network.truncated = false;
+    state.network.bodyFetchCount = 0;
+    state.network.pendingBodies.clear();
     state.inflight = 0;
     state.lastNetworkActivity = Date.now();
     state.console.entries.length = 0;
@@ -11114,6 +11159,13 @@ async function inspectPage(cdp, options, browserInfo) {
     options.signal?.throwIfAborted();
     const screenshots = await takeScreenshot(cdp, options, warnings);
     options.signal?.throwIfAborted();
+    if (state.network.pendingBodies.size > 0) {
+      await Promise.race([
+        Promise.allSettled([...state.network.pendingBodies]),
+        sleep(2e3, options.signal).catch(() => {
+        })
+      ]);
+    }
     const networkEntries = state.network.entries.map((entry) => ({
       requestId: entry.requestId,
       url: entry.url,
@@ -11135,7 +11187,9 @@ async function inspectPage(cdp, options, browserInfo) {
       canceled: entry.canceled,
       blockedReason: entry.blockedReason,
       durationMs: entry.durationMs ?? null,
-      encodedDataLength: entry.encodedDataLength ?? null
+      encodedDataLength: entry.encodedDataLength ?? null,
+      ...entry.responseBody !== void 0 ? { responseBody: entry.responseBody } : {},
+      ...entry.responseBodyTruncated ? { responseBodyTruncated: true } : {}
     }));
     const statusClasses = {
       sent: networkEntries.length,

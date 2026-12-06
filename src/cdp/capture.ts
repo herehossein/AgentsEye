@@ -1,4 +1,5 @@
 import { InspectorError } from '../errors/errors.js';
+import { MAX_FAILED_RESPONSE_BODIES, MAX_FAILED_RESPONSE_BODY_CHARS } from '../config/constants.js';
 import { shortText, safeJsonStringify, sleep } from '../utils/helpers.js';
 import {
   validateTargetUrl,
@@ -18,6 +19,8 @@ export interface CaptureState {
     entries: any[];
     dropped: number;
     truncated: boolean;
+    bodyFetchCount: number;
+    pendingBodies: Set<Promise<void>>;
   };
   console: {
     enabled: boolean;
@@ -52,6 +55,8 @@ export function attachCaptureHandlers(cdp: CdpClient, options: any): CaptureStat
       entries: [],
       dropped: 0,
       truncated: false,
+      bodyFetchCount: 0,
+      pendingBodies: new Set(),
     },
     console: { enabled: options.console, entries: [], counts: {}, truncated: false },
     errors: { uncaught: [], logErrors: [] },
@@ -66,6 +71,7 @@ export function attachCaptureHandlers(cdp: CdpClient, options: any): CaptureStat
     dispose: () => {
       for (const off of disposers.splice(0)) off();
       state.network.activeRequests.clear();
+      state.network.pendingBodies.clear();
       state.inflight = 0;
     },
   };
@@ -84,6 +90,14 @@ export function attachCaptureHandlers(cdp: CdpClient, options: any): CaptureStat
   };
   const isStreaming = (type: string, mimeType = '') =>
     type === 'WebSocket' || type === 'EventSource' || /^text\/event-stream(?:;|$)/i.test(mimeType);
+  const isTextLikeMimeType = (mimeType: string | null | undefined): boolean => {
+    if (!mimeType) return true;
+    return (
+      /^(?:text\/|application\/(?:json|problem\+json|vnd\.[^;\s]+\+json|xml|xhtml\+xml|javascript|x-www-form-urlencoded|graphql))/i.test(
+        mimeType,
+      ) || /\+(?:json|xml)(?:;|$)/i.test(mimeType)
+    );
+  };
   const finishEntry = (entry: any, params: any, requestState: string) => {
     if (!entry || entry.finishedAt != null) return;
     entry.state = requestState;
@@ -169,6 +183,37 @@ export function attachCaptureHandlers(cdp: CdpClient, options: any): CaptureStat
     const entry = state.network.requests.get(params.requestId);
     finishEntry(entry, params, 'completed');
     if (entry) entry.encodedDataLength = params.encodedDataLength ?? entry.encodedDataLength;
+    if (
+      options.network &&
+      entry &&
+      (entry.resourceType === 'Fetch' || entry.resourceType === 'XHR') &&
+      typeof entry.status === 'number' &&
+      entry.status >= 400 &&
+      isTextLikeMimeType(entry.mimeType) &&
+      state.network.bodyFetchCount < MAX_FAILED_RESPONSE_BODIES
+    ) {
+      state.network.bodyFetchCount += 1;
+      const requestId = params.requestId;
+      const bodyTask = (async () => {
+        try {
+          const res = await cdp.send(
+            'Network.getResponseBody',
+            { requestId },
+            { timeoutMs: 1_500, signal: options.signal },
+          );
+          if (res && typeof res.body === 'string' && !res.base64Encoded && res.body.length > 0) {
+            entry.responseBody = shortText(res.body, MAX_FAILED_RESPONSE_BODY_CHARS);
+            if (res.body.length > MAX_FAILED_RESPONSE_BODY_CHARS) {
+              entry.responseBodyTruncated = true;
+            }
+          }
+        } catch {
+          // Ignore evicted/unavailable bodies so response capture never fails an inspection.
+        }
+      })();
+      state.network.pendingBodies.add(bodyTask);
+      bodyTask.finally(() => state.network.pendingBodies.delete(bodyTask)).catch(() => {});
+    }
     state.network.requests.delete(params.requestId);
   });
   listen('Network.loadingFailed', (params: any) => {

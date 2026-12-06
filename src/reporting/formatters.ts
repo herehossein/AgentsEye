@@ -1,5 +1,5 @@
 import { TOOL_NAME, TOOL_VERSION } from '../config/constants.js';
-import { safeJsonStringify } from '../utils/helpers.js';
+import { safeJsonStringify, shortText } from '../utils/helpers.js';
 import { normalizeControlTokens, wrapContentBoundaries } from '../security/prompt-injection.js';
 
 export function retentionNotice(report: any): string | undefined {
@@ -421,6 +421,9 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
         push(
           `  failed: ${f.method || '?'} ${f.url}${f.status != null ? ` [${f.status}]` : ''} ${f.errorText || ''}`,
         );
+        if (f.responseBody) {
+          push(`    body: ${shortText(f.responseBody, 200)}`);
+        }
       }
     }
     if (Array.isArray(report.skippedActions) && report.skippedActions.length) {
@@ -488,8 +491,12 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
     push(`Network: total=${s.total ?? 0} failed=${s.failed ?? 0}`);
     if (net.failures?.length) {
       push('Failures:');
-      for (const f of net.failures)
+      for (const f of net.failures) {
         push(`  failed: ${f.method || '?'} ${f.url} ${f.errorText || ''}`);
+        if (f.responseBody) {
+          push(`    body: ${shortText(f.responseBody, 200)}`);
+        }
+      }
     }
   }
   if (report.performance !== undefined) {

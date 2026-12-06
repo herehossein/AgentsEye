@@ -11,6 +11,8 @@ export const DEFAULT_SUMMARY_INTERACTIVE_LIMIT = 12;
 export const DEFAULT_MAX_OUTPUT = 12_000;
 export const DEFAULT_MAX_RETAINED_SESSIONS = 32;
 export const DEFAULT_LOGIN_TIMEOUT_MS = 120_000;
+export const MAX_FAILED_RESPONSE_BODY_CHARS = 1_024;
+export const MAX_FAILED_RESPONSE_BODIES = 10;
 export const CONTENT_BOUNDARY_PREFIX = '--- AGENTSEYE_PAGE_CONTENT';
 export const CONTENT_BOUNDARY_SUFFIX = '--- END_AGENTSEYE_PAGE_CONTENT';
 
@@ -178,6 +180,7 @@ export const TEXT_KEYS = new Set([
   'selector',
   'name',
   'interactiveTreeText',
+  'responseBody',
 ]);
 
 export const URL_KEYS = new Set([

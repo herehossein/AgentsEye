@@ -255,6 +255,8 @@ async function waitForInteractiveLogin(
     state.network.activeRequests.clear();
     state.network.dropped = 0;
     state.network.truncated = false;
+    state.network.bodyFetchCount = 0;
+    state.network.pendingBodies.clear();
     state.inflight = 0;
     state.lastNetworkActivity = Date.now();
     state.console.entries.length = 0;
@@ -1034,6 +1036,13 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
     const screenshots = await takeScreenshot(cdp, options, warnings);
     options.signal?.throwIfAborted();
 
+    if (state.network.pendingBodies.size > 0) {
+      await Promise.race([
+        Promise.allSettled([...state.network.pendingBodies]),
+        sleep(2_000, options.signal).catch(() => {}),
+      ]);
+    }
+
     const networkEntries = state.network.entries.map((entry: any) => ({
       requestId: entry.requestId,
       url: entry.url,
@@ -1056,6 +1065,8 @@ export async function inspectPage(cdp: CdpClient, options: any, browserInfo?: an
       blockedReason: entry.blockedReason,
       durationMs: entry.durationMs ?? null,
       encodedDataLength: entry.encodedDataLength ?? null,
+      ...(entry.responseBody !== undefined ? { responseBody: entry.responseBody } : {}),
+      ...(entry.responseBodyTruncated ? { responseBodyTruncated: true } : {}),
     }));
     const statusClasses: Record<string, number> = {
       sent: networkEntries.length,

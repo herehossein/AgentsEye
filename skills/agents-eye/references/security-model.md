@@ -117,6 +117,7 @@ The redaction engine identifies and sanitizes:
 4. **Credit Cards**: Validated via Luhn algorithm check before redaction -> `[REDACTED:CARD]`
 5. **Sensitive Keys in Query Strings & Headers**: Strips parameters matching `password`, `secret`, `token`, `apiKey`, `sessionId`, `csrf`, `bearer`, etc.
 6. **Storage Values**: `localStorage` and `sessionStorage` values are masked unless opted-in via `--storage`, and even then pass through the redaction engine.
+7. **Failed API Response Excerpts**: For `4xx`/`5xx` `Fetch` and `XHR` responses with text/JSON MIME types, up to 10 response bodies are captured via CDP `Network.getResponseBody`, truncated to 1,024 characters (`responseBody` / `responseBodyTruncated`), and passed through both `redactReport` and `auditAndSanitizeReport` before persistence or output.
 
 > [!WARNING]
 > Viewport screenshots (`viewport-375x667.png` or `viewport-<WxH>.png`) capture raw rendered browser pixels and are **not** text-redacted.

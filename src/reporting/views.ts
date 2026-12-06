@@ -976,6 +976,7 @@ export function focusReport(report: any, slice: string, options: any = {}): any 
             url: shortText(f.url, 200),
             status: f.status ?? null,
             errorText: f.errorText ?? null,
+            ...(f.responseBody ? { responseBody: shortText(f.responseBody, 240) } : {}),
           })),
         },
         ...(skipped.items.length > 0 ? { skippedActions: skipped.items } : {}),
