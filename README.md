@@ -86,7 +86,7 @@ flowchart LR
 | **Combined runtime evidence**            | Collects DOM/computed CSS, request statuses and timings, JavaScript/console errors, performance observations, and screenshots.                                       | Connects UI symptoms with browser-side evidence that build logs alone cannot provide.                                                               |
 | **Agent-focused output**                 | JSON or plain text, targeted `--focus` slices, compact interactive catalogs, truthful `signals`/`navigationDiverged` alerts, interactive `--delta`, and `--assert` verdicts. | Keeps inspection focused instead of repeatedly sending full DOM dumps to the agent.                                                                 |
 | **Scoped semantic interactions**         | Click, hover, scroll, and keyboard actions using CSS selectors or catalog refs such as `e1` (explicit `--click`/`--hover` auto-scrolls offscreen safe targets); `--interactive-scope` narrows discovery. | Targets controls by their names and roles. Refs are snapshot-specific and can become stale after DOM changes.                                       |
-| **Offline regression review**            | `show` queries saved JSON; `diff` uses heuristic DOM matching to compare bounds, styles, and newly observed errors/issues.                                           | Reuses captured evidence without launching a browser; differences still need review.                                                                |
+| **Offline regression review**            | `show` queries saved JSON; `diff` uses heuristic DOM matching to compare bounds, styles, newly observed errors/issues, and failed network requests. | Reuses captured evidence without launching a browser; differences still need review.                                                                |
 | **Responsive snapshots**                 | `--matrix` samples mobile and Tailwind breakpoints (resetting scroll per viewport with filterable text lines); `--viewports` selects a custom series. Retained checks capture a screenshot per viewport; private mode does not. | Supports cross-breakpoint review in Chromium, not testing every physical device or browser.                                                         |
 | **Layout, form & accessibility signals** | Bounds, visibility reasons, modal-aware scroll-lock checks, actionable `<44px` touch-target details, input-font warnings, sampled text contrast, and opt-in Chromium AX data (`--a11y`). | Provides CSS paths and usability signals—not a complete accessibility audit.                                                                        |
 | **Shared login & isolated CDP**          | Default checks use an authorized personal browser or a persistent managed profile; explicit `--cdp` still creates a fresh incognito context/tab. Supports origin-scoped `--storage-state` and `--local-storage` seeding. | Reuses shared cookies where authorized, or supports isolated, storage-seeded, and header-authenticated checks. `--header` values apply only to the exact initial origin. |
@@ -224,7 +224,7 @@ IDs such as `e1` come from the latest list of controls. Use the same scope when 
 | **Quick Inspection**             | `node agentsEye.mjs http://localhost:3000 --temp`                                                              | Displays a short summary of the page's layout, errors, headings, and loading performance.                                                                                                    |
 | **Plain Text Output**            | `node agentsEye.mjs http://localhost:3000 --format text --temp`                                                | Displays readable text instead of JSON in the terminal.                                                                                                                                      |
 | **App Crash / JS Errors**        | `node agentsEye.mjs <url> --focus console --temp`                                                              | Shows recorded browser errors and console messages that may explain a crash.                                                                                                                 |
-| **Network & API Failures**       | `node agentsEye.mjs <url> --focus network --compact --temp`                                                    | Shows failed requests, error responses, and the slowest captured requests.                                                                                                                   |
+| **Network & API Failures**       | `node agentsEye.mjs <url> --focus network --compact --temp`                                                    | Shows failed requests, bounded failed Fetch/XHR response bodies, and the slowest captured requests.                                                                                          |
 | **Inspect One Part of the Page** | `node agentsEye.mjs <url> --selector "#login-modal" --temp`                                                    | Checks the appearance, size, and visibility of the selected part of the page.                                                                                                                |
 | **Read Specific CSS Values**     | `node agentsEye.mjs <url> --selector "#modal" --style-props "display,position,z-index,backdrop-filter" --temp` | Shows the named CSS properties, including default values that would otherwise be omitted.                                                                                                    |
 | **Try a Click**                  | `node agentsEye.mjs <url> --click "#menu-button" --temp`                                                       | Attempts a click and records the result, or explains why the action was skipped.                                                                                                             |
@@ -240,9 +240,11 @@ IDs such as `e1` come from the latest list of controls. Use the same scope when 
 | **Search Saved Console Logs**    | `node agentsEye.mjs show <run-id> console --console-filter "/\[AUTH\].*error/i"`                               | Finds captured authentication errors without opening the browser again.                                                                                                                      |
 | **Mobile Overflow Check**        | `node agentsEye.mjs <url> --focus issues --temp`                                                               | Reports examples of elements extending past the edge of the default 375x667 mobile-sized page.                                                                                               |
 | **Check Several Screen Sizes**   | `node agentsEye.mjs <url> --matrix --temp`                                                                     | Checks mobile and standard Tailwind screen sizes (`sm` through `2xl`).                                                                                                                       |
-| **Compare Before and After**     | `node agentsEye.mjs diff <before-id> <after-id>`                                                               | Shows changes in page structure and styles, plus new errors and issues. Recheck the original bug and network requests separately.                                                            |
+| **Compare Before and After**     | `node agentsEye.mjs diff <before-id> <after-id>`                                                               | Shows changes in structure, styles, new errors/issues, and failed network requests (with compact text diffs). Recheck the original bug too.                                                  |
 | **Inspect Browser Storage**      | `node agentsEye.mjs <url> --focus storage --temp`                                                              | Includes browser-stored values. Recognized secrets are masked, but review the report before sharing it.                                                                                      |
 | **One-Time Check**               | `node agentsEye.mjs <url> --ephemeral --summary-only`                                                          | Attempts to delete the saved inspection after output. Use only when you do not need later `show` or `diff`.                                                                                  |
+
+To filter captured network requests, failures, and slowest entries by URL substring or `/regex/` (live or via `show <run-id> network`), pass `--network-filter "/api/orders"`.
 
 For content loaded by a click, choose a selector that matches only when the result is ready:
 
@@ -265,7 +267,7 @@ node agentsEye.mjs --clear-session
 
 `--login` (alias `--interactive-login`) opens a headed managed browser window for manual sign-in, MFA, or CAPTCHA resolution, persisting credentials in the managed profile. `--clear-session` wipes the managed profile's stored cookies and session tokens. For non-interactive test auth, seed origin-scoped cookies or storage with `--storage-state <path>` or repeatable `--local-storage <key=value>`.
 
-For screenshot exports, `--screenshot <path|dir>` accepts explicit image extensions (`.png`, `.jpg`, `.jpeg`, `.webp`) or an existing/trailing-slash directory (auto-created inside allowed path bounds); pass `--overwrite` to opt into overwriting an existing file.
+For screenshot exports, `--screenshot <path|dir>` accepts explicit image extensions (`.png`, `.jpg`, `.jpeg`, `.webp`) or an existing/trailing-slash directory (auto-created inside allowed path bounds); pass `--overwrite` to opt into overwriting an existing file. Retained runs also surface the primary saved screenshot path in `run.screenshot` (omitted in `--private` and `--ephemeral`).
 
 </details>
 
@@ -289,7 +291,7 @@ When a command finishes, it returns a status number called an **exit code**. Thi
 
 For single-run CI or script gates, pass repeatable `--assert <rule>` (`no-horizontal-overflow`, `no-uncaught-errors`, `no-network-failures`, `no-navigation-divergence`); any failing rule emits a concise verdict and exits `1`.
 
-For a before/after comparison, check `summary.newErrors === 0` and `summary.newIssues === 0`. Still verify the original defect and review network failures and layout/style differences separately.
+For a before/after comparison, check `summary.newErrors === 0`, `summary.newIssues === 0`, and `summary.newNetworkFailures === 0`. Still verify the original defect and review layout/style differences separately.
 
 See the [CLI reference](skills/agents-eye/references/cli-reference.md) for all exit codes and the [report reference](skills/agents-eye/references/schema-reference.md) for JSON fields.
 
@@ -424,7 +426,7 @@ Use agentsEye on applications you own or trust, preferably a development or test
 
 ### What It Does Not Guarantee
 
-- **A comparison is not proof that a fix works.** `diff` shows changes in page structure and styles, plus new errors and issues. It does not compare screenshots pixel by pixel or compare failed network requests. Recheck the original problem too.
+- **A comparison is not proof that a fix works.** `diff` compares page structure, styles, new errors/issues, and failed network requests, but does not compare screenshots pixel by pixel. Recheck the original problem too.
 
 - **A report may not capture everything.** Each check has time and data limits. It may miss errors that happen later or parts of the page it cannot access. Read warnings about incomplete results.
 

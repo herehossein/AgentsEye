@@ -2845,7 +2845,9 @@ function formatFocusSliceText(report, options = {}) {
     if (net3.failures?.length) {
       push("Failures:");
       for (const f of net3.failures) {
-        push(`  failed: ${f.method || "?"} ${f.url} ${f.errorText || ""}`);
+        push(
+          `  failed: ${f.method || "?"} ${f.url}${f.status != null ? ` [${f.status}]` : ""} ${f.errorText || ""}`
+        );
         if (f.responseBody) {
           push(`    body: ${shortText(f.responseBody, 200)}`);
         }

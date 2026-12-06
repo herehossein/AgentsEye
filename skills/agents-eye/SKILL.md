@@ -30,7 +30,7 @@ Check `ok`, `signals`, `navigationDiverged`, `warnings`, the run ID, and finding
 
 - `interactive`: Bounded refs/names/state/bounds (`--focus interactive --compact --format text`).
 - `issues`: Mobile overflow, body scroll-locks, small touch targets, contrast.
-- `network`: Failed requests (4xx/5xx, browser failures), status counts, slowest requests (`--compact` omits full list; `--block <pattern>` blocks URLs).
+- `network`: Failed requests (4xx/5xx + bounded Fetch/XHR bodies), status counts, slowest (`--compact`, `--network-filter <pat>`, `--block <pat>`).
 - `console`: Logged errors/warnings and filtered logs (`show <id> errors.uncaught` for uncaught errors).
 - `storage`: Opts into `localStorage`/`sessionStorage` values with best-effort redaction; pass `--cookies` for redacted cookies (`show <id> cookies`; `--include cookies` in `--private`). Default reports retain keys, counts and lengths with values masked.
 - `forms`: Controls, validation states, input font sizes (<16px iOS auto-zoom).
@@ -82,7 +82,7 @@ Check `ok`, `signals`, `navigationDiverged`, `warnings`, the run ID, and finding
 - **Matched Before/After Verification**:
   1. Baseline: `node agentsEye.mjs <url> --temp` (save `<before-id>`; match viewport, emulation, waits, actions).
   2. Fix source code, then repeat the exact conditions/actions (save `<after-id>`; verify actions executed).
-  3. Compare: `node agentsEye.mjs diff <before-id> <after-id>` — require `summary.newErrors === 0` and `summary.newIssues === 0`. `diff` is not a pixel-diff; recheck the original defect, `network.failures`, layout/style diffs, and warnings.
+  3. Compare: `node agentsEye.mjs diff <before-id> <after-id>` — require `summary.newErrors === 0`, `summary.newIssues === 0`, and `summary.newNetworkFailures === 0`. `diff` is not a pixel-diff; recheck the original defect, layout/style diffs, and warnings.
   4. Clean up: `node agentsEye.mjs clean <before-id> <after-id>`.
 
 ## 7. Exit Codes

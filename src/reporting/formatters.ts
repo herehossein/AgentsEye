@@ -521,7 +521,9 @@ export function formatFocusSliceText(report: any, options: any = {}): string {
     if (net.failures?.length) {
       push('Failures:');
       for (const f of net.failures) {
-        push(`  failed: ${f.method || '?'} ${f.url} ${f.errorText || ''}`);
+        push(
+          `  failed: ${f.method || '?'} ${f.url}${f.status != null ? ` [${f.status}]` : ''} ${f.errorText || ''}`,
+        );
         if (f.responseBody) {
           push(`    body: ${shortText(f.responseBody, 200)}`);
         }
