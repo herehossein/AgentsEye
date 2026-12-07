@@ -571,6 +571,7 @@ export interface InteractiveDeltaActionSummary {
 }
 
 export interface InteractiveDelta {
+  runId?: string;
   kind: 'unchanged' | 'delta' | 'full';
   changed: boolean;
   additions: number;
@@ -582,4 +583,9 @@ export interface InteractiveDelta {
   tree?: string;
   actions?: InteractiveDeltaActionSummary[];
   scrollChanged?: boolean;
+  assertions?: {
+    ok: boolean;
+    passed: string[];
+    failures: Array<{ rule: string; detail: string }>;
+  };
 }

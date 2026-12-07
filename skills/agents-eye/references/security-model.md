@@ -1,6 +1,6 @@
 # agentsEye Security Model & Threat Boundaries
 
-> **Tool**: `agentsEye` v2.9.0  
+> **Tool**: `agentsEye` v2.9.1  
 > **Security Posture**: Passive Default, Defense-in-Depth, SSRF Guardrails, Origin-Isolated Headers, Multi-tier Redaction
 
 Autonomous AI coding agents frequently invoke terminal commands and inspect arbitrary, third-party, or developer-submitted web applications without human intervention. `agentsEye` uses defense-in-depth checks to reduce risks from Server-Side Request Forgery (SSRF), credential exposure, unintended interactions, and browser execution. These checks are not a network sandbox.
@@ -116,7 +116,7 @@ The redaction engine identifies and sanitizes:
    - Generic Tokens: `/\b(?:tok|key|secret|pat)_[A-Za-z0-9_-]{8,}\b/gi` -> `[REDACTED:KEY]`
 4. **Credit Cards**: Validated via Luhn algorithm check before redaction -> `[REDACTED:CARD]`
 5. **Sensitive Keys in Query Strings & Headers**: Strips parameters matching `password`, `secret`, `token`, `apiKey`, `sessionId`, `csrf`, `bearer`, etc.
-6. **Storage Values**: `localStorage` and `sessionStorage` values are masked unless opted-in via `--storage`, and even then pass through the redaction engine.
+6. **Storage Values**: `localStorage` and `sessionStorage` values are masked unless opted-in via `--storage` (or `--focus storage`). Under `--redact sensitive`, opted-in storage values are redacted only when the key name or value matches sensitive patterns above; custom non-sensitive keys (such as UI flags or test keys) remain unmasked.
 7. **Failed API Response Excerpts**: For `4xx`/`5xx` `Fetch` and `XHR` responses with text/JSON MIME types, up to 10 response bodies are captured via CDP `Network.getResponseBody`, truncated to 1,024 characters (`responseBody` / `responseBodyTruncated`), and passed through both `redactReport` and `auditAndSanitizeReport` before persistence or output.
 
 > [!WARNING]

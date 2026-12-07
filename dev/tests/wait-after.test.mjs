@@ -151,6 +151,7 @@ document.querySelector('#load').onclick = async () => {
     assert.equal(delta.kind, 'delta');
     assert.equal(delta.additions, 1);
     assert.ok(delta.changes.some(change => change.op === 'add' && change.name === 'Status ready'));
+    if (args[0] === 'show') assert.equal(delta.runId, waited.run.id);
   }
 });
 
@@ -418,4 +419,53 @@ test('F-R5(b): performInteractions propagates AbortSignal errors during baseline
     /Aborted during baseline snapshot/,
   );
   assert.equal(probeCalls, 1);
+});
+
+test('live --delta emits runId in stdout JSON and honors --assert failures', async t => {
+  const fixture = await pageFixture(t, `<!doctype html><html><head>
+<title>Delta runId</title><link rel="icon" href="data:,"></head><body>
+<div style="width: 1200px; height: 20px;">wide</div>
+<button id="toggle" type="button">Reveal</button><script>
+document.querySelector('#toggle').onclick = () => {
+  const next = document.createElement('button');
+  next.type = 'button'; next.textContent = 'Revealed';
+  document.body.append(next);
+};
+</script></body></html>`);
+  if (!fixture) return;
+
+  const base = await fixture.inspect([], '/delta-runid');
+  const port = new URL(base.target.requestedUrl).port;
+  const targetUrl = `http://127.0.0.1:${port}/delta-runid`;
+
+  const deltaRes = await fixture.cli([
+    targetUrl,
+    '--managed',
+    '--temp', '--no-proxy', '--no-network-idle', '--wait-ms', '0',
+    '--timeout', '10000', '--quiet',
+    '--click', '#toggle', '--delta',
+  ]);
+  assert.equal(deltaRes.status, 0, deltaRes.stderr);
+  const delta = JSON.parse(deltaRes.stdout);
+  assert.equal(delta.kind, 'delta');
+  assert.equal(typeof delta.runId, 'string');
+  assert.ok(delta.runId.length > 0);
+  const queried = await fixture.show(delta.runId, 'interactions.actions');
+  assert.equal(queried.data[0].status, 'performed');
+  const cleanRes = await fixture.cli(['clean', delta.runId]);
+  assert.equal(cleanRes.status, 0, cleanRes.stderr);
+
+  const assertFailRes = await fixture.cli([
+    targetUrl,
+    '--managed',
+    '--temp', '--no-proxy', '--no-network-idle', '--wait-ms', '0',
+    '--timeout', '10000', '--quiet',
+    '--click', '#toggle', '--delta', '--assert', 'no-horizontal-overflow',
+  ]);
+  assert.equal(assertFailRes.status, 1, assertFailRes.stderr);
+  const failedDelta = JSON.parse(assertFailRes.stdout);
+  assert.equal(typeof failedDelta.runId, 'string');
+  assert.equal(failedDelta.assertions?.ok, false);
+  const cleanFailRes = await fixture.cli(['clean', failedDelta.runId]);
+  assert.equal(cleanFailRes.status, 0, cleanFailRes.stderr);
 });

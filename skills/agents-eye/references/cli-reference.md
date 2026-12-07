@@ -1,6 +1,6 @@
 # agentsEye CLI Reference
 
-> **Tool**: `agentsEye` v2.9.0  
+> **Tool**: `agentsEye` v2.9.1  
 > **Node.js**: `>= 22.0.0` (native WebSocket, `node:fs/promises`, `node:crypto`)  
 > **Protocol**: Chromium DevTools Protocol (CDP) over native loopback WebSocket  
 
@@ -170,7 +170,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--ephemeral` | boolean | `false` | Writes owned report artifacts, then attempts deletion on exit (including errors/catchable signals). Explicit export copies remain; does not purge persistent browser profiles. Cleanup is best-effort, not secure erasure. |
 | `--compact`, `-c` | boolean | `false` | Prunes empty non-interactive structural wrappers from interactive element tree representation (deriving indentation from interactive ancestry rather than deep wrapper chains) and omits raw `network.requests` in `--focus network`. |
 | `--depth` | `<n>` | `null` (unset) | Integer from `0` to `100` inclusive. Limits compact interactive tree display (`--focus interactive --compact`), not DOM traversal (`--max-depth`) or collected JSON `interactive.items`. |
-| `--delta` | boolean | `false` | Computes and emits an ultra-compact interactive delta between consecutive snapshots (or offline via `diff` / `show`), returning `{ kind: "unchanged" }` when DOM state is unchanged. |
+| `--delta` | boolean | `false` | Computes and emits an ultra-compact interactive delta between consecutive snapshots (or offline via `diff` / `show`), returning `{ kind: "unchanged" }` when DOM state is unchanged. JSON output includes `runId` when a run is saved (ready for `show`/`clean`). |
 | `--max-output` | `<n>` | `12000` | Limits the serialized character prefix; continuation hint and boundary framing are extra. Truncated JSON emits a valid envelope ({ truncated: true, preview }); use narrow queries with `--no-max-output` or saved JSON. |
 | `--no-max-output` | boolean | `false` | Disables stdout serialization truncation (default cap: `12000` characters). Does not remove summary sampling or collection limits and does not enable `--full`. |
 | `--content-boundaries` | boolean | `false` | Adds textual CSPRNG nonce boundaries around untrusted output (not raw JSON). Framing does not make page content trusted. |
@@ -181,7 +181,7 @@ Both shared modes create an owned new background tab, not an existing/active tab
 | `--console-level` | `<levels>` | `all` | Filters console entries by comma-separated levels: `error,warn,info,log,debug,all`. Works live and offline via `show`. |
 | `--full` | boolean | `false` | Emits complete comprehensive JSON report to stdout. *(Not recommended for AI agent contexts).* |
 | `--summary-only` | boolean | `true` (default) | Explicit alias for standard compact `minimalSummary` JSON. |
-| `--assert` | `<rule>` | `[]` | **Repeatable** (inspect-only). Evaluates single-run verdict rules (`no-horizontal-overflow`, `no-uncaught-errors`, `no-network-failures`, `no-navigation-divergence`), including per-viewport checks under `--matrix`, returning concise verdicts and exit `1` on failure. |
+| `--assert` | `<rule>` | `[]` | **Repeatable** (inspect-only). Evaluates single-run verdict rules (`no-horizontal-overflow`, `no-uncaught-errors`, `no-network-failures`, `no-navigation-divergence`), including per-viewport checks under `--matrix`, returning concise verdicts (`assertions.ok`) and exit `1` on failure (`report.ok` remains `true` when inspection itself completed). |
 | `--format` | `json \| text` | `json` | Formats stdout output as JSON or clean plain human-readable text. |
 | `--pretty` | boolean | `false` | Indents stdout JSON with 2 spaces for human legibility. |
 | `--out` | `<path>` | `null` | Writes the full selected JSON report subject to redaction; refuses overwrite unless `--overwrite` is passed. Rejected with `--private`/`--incognito`. |
@@ -273,7 +273,7 @@ flowchart TD
 | Exit Code | Classification | Cause & Handling |
 | :---: | :--- | :--- |
 | **`0`** | **Success** | The inspection ran to completion. **Important**: Detected layout issues (`horizontal-document-overflow`), console errors, or network 404s are recorded as structured data inside the JSON output; they do *not* trigger a non-zero exit code. |
-| **`1`** | **Runtime Failure** | `InspectorError`: DNS lookup failure, timeout, or no valid DNS addresses (`DNS_LOOKUP_FAILED` / `DNS_TIMEOUT`), even during preflight before browser launch; unreachable target, navigation timeout, probe failure, Chromium crash, or a failing `--assert` verdict. In JSON mode, diagnostic JSON is written to stdout; stderr contains a plain error message on runtime errors. |
+| **`1`** | **Runtime Failure** | `InspectorError`: DNS lookup failure, timeout, or no valid DNS addresses (`DNS_LOOKUP_FAILED` / `DNS_TIMEOUT`), even during preflight before browser launch; unreachable target, navigation timeout, probe failure, Chromium crash, or a failing `--assert` verdict (where `assertions.ok` is `false` and exit code is `1` even though `report.ok` stays `true`). In JSON mode, diagnostic JSON is written to stdout; stderr contains a plain error message on runtime errors. |
 | **`2`** | **Usage & Preflight Error** | `UsageError`: Invalid flags, malformed or missing target URL, unsupported focus slice, or preflight policy rejection (SSRF/metadata/DNS, storage-in-git, symlinked paths). Stderr contains a plain error message; post-parse/preflight rejection also emits JSON on stdout (`error.code`: `USAGE_ERROR`, `SSRF_BLOCKED`, `STORAGE_IN_GIT`, `STORAGE_SYMLINK`, or `PATH_GUARD`). |
 | **`130`** | **SIGINT** | Interrupted by user/orchestrator (`Ctrl+C`). Attempts ownership-scoped cleanup and managed lock release; personal/attached browsers and persistent profiles remain. |
 | **`143`** | **SIGTERM** | Catchable termination attempts the same best-effort cleanup, including owned private artifacts/profile. Forced termination cannot guarantee cleanup. |

@@ -32,7 +32,7 @@ Check `ok`, `signals`, `navigationDiverged`, `warnings`, the run ID, and finding
 - `issues`: Mobile overflow, body scroll-locks, small touch targets, contrast.
 - `network`: Failed requests (4xx/5xx + bounded Fetch/XHR bodies), status counts, slowest (`--compact`, `--network-filter <pat>`, `--block <pat>`).
 - `console`: Logged errors/warnings and filtered logs (`show <id> errors.uncaught` for uncaught errors).
-- `storage`: Opts into `localStorage`/`sessionStorage` values with best-effort redaction; pass `--cookies` for redacted cookies (`show <id> cookies`; `--include cookies` in `--private`). Default reports retain keys, counts and lengths with values masked.
+- `storage`: Opts into `localStorage`/`sessionStorage` values with pattern-based redaction; pass `--cookies` for redacted cookies (`show <id> cookies`; `--include cookies` in `--private`). Default reports retain keys, counts and lengths with values masked.
 - `forms`: Controls, validation states, input font sizes (<16px iOS auto-zoom).
 - `perf`: Navigation/paint timings and web vitals (LCP, CLS, FCP, FID, INP).
 - `dom`: Bounded DOM tree (`deepQuery` traverses open Shadow DOM and same-origin `<iframe>`).
@@ -87,7 +87,7 @@ Check `ok`, `signals`, `navigationDiverged`, `warnings`, the run ID, and finding
 
 ## 7. Exit Codes
 
-- `0` / `report.ok === true`: **Inspection completed**, not a clean page. Always check `issues`, `network.failures`, `errors.uncaught`, `console.errors`, and `warnings`.
-- `1`: **Runtime / Assertion Failure**. Operational/DNS, browser, navigation, probe, or `--assert <rule>` failure.
+- `0` / `report.ok === true`: **Inspection completed**, not a clean page. Always check exit code, `assertions.ok`, `issues`, `network.failures`, `errors.uncaught`, `console.errors`, and `warnings`.
+- `1`: **Runtime / Assertion Failure**. Operational/DNS, browser, navigation, probe, or `--assert <rule>` failure (even if `report.ok === true`).
 - `2`: **Usage / Preflight Rejection**. Invalid flags or SSRF-policy rejection (including blocked metadata targets). Do not bypass policy.
 - `130` / `143`: **Interrupted** (SIGINT / SIGTERM).

@@ -641,6 +641,7 @@ export function formatInteractiveDeltaText(delta: any): string {
   if (!delta || typeof delta !== 'object') return '';
   const lines: string[] = [];
   lines.push(`Interactive Delta: ${delta.kind} (${delta.changed ? 'changed' : 'no changes'})`);
+  if (delta.runId) lines.push(`  Run ID: ${delta.runId}`);
   lines.push(`  Additions: ${delta.additions ?? 0}`);
   lines.push(`  Removals: ${delta.removals ?? 0}`);
   if (delta.replacements !== undefined) lines.push(`  Replacements: ${delta.replacements}`);
@@ -675,6 +676,7 @@ export function formatInteractiveDeltaText(delta: any): string {
     lines.push('\nUnified Diff:');
     lines.push(delta.diff);
   }
+  appendAssertionsLines(lines, delta.assertions);
   return `${lines.join('\n')}\n`;
 }
 

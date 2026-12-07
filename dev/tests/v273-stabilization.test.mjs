@@ -197,6 +197,7 @@ test('Task 2: diffInteractiveSnapshots caps very large unified diffs well below 
 
 test('Task 2: formatInteractiveDeltaText renders Actions summary with status and reason', () => {
   const text = formatInteractiveDeltaText({
+    runId: '2026-12-08-example-123456',
     kind: 'unchanged',
     changed: false,
     additions: 0,
@@ -219,9 +220,19 @@ test('Task 2: formatInteractiveDeltaText renders Actions summary with status and
     diff: '',
   });
 
+  assert.ok(text.includes('  Run ID: 2026-12-08-example-123456'), 'Output must include Run ID line');
   assert.ok(text.includes('Actions:'), 'Output must include Actions: section');
   assert.match(text, /click\s+@e1:\s+skipped\s+\(Links and navigation controls are never clicked\)/);
   assert.match(text, /click\s+@e5:\s+performed/);
+
+  const withoutId = formatInteractiveDeltaText({
+    kind: 'unchanged',
+    changed: false,
+    additions: 0,
+    removals: 0,
+    unchanged: 1,
+  });
+  assert.ok(!withoutId.includes('Run ID:'), 'Output must omit Run ID when absent');
 });
 
 // ============================================================================

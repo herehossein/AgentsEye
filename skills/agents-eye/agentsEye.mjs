@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 
 // src/config/constants.ts
 var TOOL_NAME = "agentsEye";
-var TOOL_VERSION = "2.9.0";
+var TOOL_VERSION = "2.9.1";
 var SCHEMA_VERSION = "1.0";
 var REF_PREFIX = "@e";
 var REF_REGEX = /^@e\d+$/i;
@@ -2960,6 +2960,7 @@ function formatInteractiveDeltaText(delta) {
   if (!delta || typeof delta !== "object") return "";
   const lines = [];
   lines.push(`Interactive Delta: ${delta.kind} (${delta.changed ? "changed" : "no changes"})`);
+  if (delta.runId) lines.push(`  Run ID: ${delta.runId}`);
   lines.push(`  Additions: ${delta.additions ?? 0}`);
   lines.push(`  Removals: ${delta.removals ?? 0}`);
   if (delta.replacements !== void 0) lines.push(`  Replacements: ${delta.replacements}`);
@@ -2992,6 +2993,7 @@ function formatInteractiveDeltaText(delta) {
     lines.push("\nUnified Diff:");
     lines.push(delta.diff);
   }
+  appendAssertionsLines(lines, delta.assertions);
   return `${lines.join("\n")}
 `;
 }
@@ -11761,6 +11763,9 @@ function buildInteractionDeltaPayload(report) {
   if (hasNonPerformed || interactions?.diff?.scrollChanged === true) {
     delta.scrollChanged = Boolean(interactions?.diff?.scrollChanged);
   }
+  if (typeof report?.run?.id === "string" && report.run.id) {
+    delta.runId = report.run.id;
+  }
   return delta;
 }
 function resolveScreenshotTarget(rawValue, options) {
@@ -12093,16 +12098,17 @@ ${result.failures.map((f) => `  ${f}`).join("\n")}
         { overwrite: Boolean(options.overwrite) }
       );
     }
+    const assertions = Array.isArray(options.assertRules) && options.assertRules.length > 0 ? evaluateAssertions(report, options.assertRules) : null;
     if (options.delta && (report.interactions?.beforeSnapshot || report.interactions?.afterSnapshot)) {
       const delta = buildInteractionDeltaPayload(report);
-      process.stdout.write(serializeOutput(delta, options));
-      if (!report.ok) process.exitCode = 1;
+      const deltaPayload = assertions ? { ...delta, assertions } : delta;
+      process.stdout.write(serializeOutput(deltaPayload, options));
+      if (!report.ok || assertions && !assertions.ok) process.exitCode = 1;
       return;
     }
     const include = options.include ?? options.only;
     const isInteractionsIncluded = !include || (Array.isArray(include) ? include.includes("interactions") : typeof include === "string" ? include.split(",").map((s) => s.trim()).includes("interactions") : include instanceof Set ? include.has("interactions") : true);
     const hasInteractionActions = options.actions && options.actions.length > 0 && !(options.exclude || []).includes("interactions") && isInteractionsIncluded;
-    const assertions = Array.isArray(options.assertRules) && options.assertRules.length > 0 ? evaluateAssertions(report, options.assertRules) : null;
     const view = outputView(report, options);
     const outPayload = assertions && view && typeof view === "object" && !Array.isArray(view) ? { ...view, assertions } : view;
     process.stdout.write(

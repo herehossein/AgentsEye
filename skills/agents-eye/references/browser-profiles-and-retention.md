@@ -1,6 +1,6 @@
 # Browser Profiles, Consent & Report Retention
 
-> **Tool**: `agentsEye` v2.9.0 · **Schema**: `1.0`
+> **Tool**: `agentsEye` v2.9.1 · **Schema**: `1.0`
 
 Browser state and saved inspection reports have different lifetimes. Choose the browser mode before inspecting an authenticated or sensitive page.
 
@@ -27,7 +27,7 @@ Visiting a site can indirectly mutate shared authentication/storage even without
 
 Cleanup closes only the owned tab and popups proven by their opener chain to belong to it, never unrelated tabs. This is a background-tab workflow, not a hidden-target guarantee. Lost or disconnected target allocations can leave background tabs open; Cleanup incomplete warnings identify the unclosed target ID. Unconfirmed cleanup stops reuse and avoids an unsafe fallback relaunch.
 
-- A newly launched **headless** managed browser (and a newly launched `--login` browser when `--headed` is not explicitly passed) is gracefully closed at the end; its persistent profile is kept and flushed to disk.
+- A newly launched **headless** managed browser (and a newly launched `--login` browser when `--headed` is not explicitly passed) is gracefully closed at the end; its persistent profile is kept and flushed to disk. Note: in saved `report.json` files, `session.persistence.status: "pending-clean-shutdown"` reflects snapshot capture time *before* `Browser.close` runs at process exit, not an indication that the browser remained open after exit `0`.
 - A newly launched `--managed --headed` browser is spawned detached (including on Windows) and left running for independent normal login/manual management.
 - Existing attached managed/personal browsers are left running. Never kill personal/attached processes or delete their profiles as inspection cleanup.
 

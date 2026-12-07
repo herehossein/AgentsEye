@@ -47,6 +47,9 @@ function buildInteractionDeltaPayload(report: any): any {
   if (hasNonPerformed || interactions?.diff?.scrollChanged === true) {
     delta.scrollChanged = Boolean(interactions?.diff?.scrollChanged);
   }
+  if (typeof report?.run?.id === 'string' && report.run.id) {
+    delta.runId = report.run.id;
+  }
   return delta;
 }
 
@@ -423,13 +426,18 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
         { overwrite: Boolean(options.overwrite) },
       );
     }
+    const assertions =
+      Array.isArray(options.assertRules) && options.assertRules.length > 0
+        ? evaluateAssertions(report, options.assertRules)
+        : null;
     if (
       options.delta &&
       (report.interactions?.beforeSnapshot || report.interactions?.afterSnapshot)
     ) {
       const delta = buildInteractionDeltaPayload(report);
-      process.stdout.write(serializeOutput(delta, options));
-      if (!report.ok) process.exitCode = 1;
+      const deltaPayload = assertions ? { ...delta, assertions } : delta;
+      process.stdout.write(serializeOutput(deltaPayload, options));
+      if (!report.ok || (assertions && !assertions.ok)) process.exitCode = 1;
       return;
     }
     const include = options.include ?? options.only;
@@ -450,10 +458,6 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
       options.actions.length > 0 &&
       !(options.exclude || []).includes('interactions') &&
       isInteractionsIncluded;
-    const assertions =
-      Array.isArray(options.assertRules) && options.assertRules.length > 0
-        ? evaluateAssertions(report, options.assertRules)
-        : null;
     const view = outputView(report, options);
     const outPayload =
       assertions && view && typeof view === 'object' && !Array.isArray(view)
