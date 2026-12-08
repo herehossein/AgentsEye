@@ -51,9 +51,9 @@ Check `ok`, `signals`, `navigationDiverged`, `warnings`, the run ID, and finding
   ```bash
   node agentsEye.mjs clean <run-id-1> <run-id-2>
   ```
-- Bare `clean` deletes nothing and exits `2`. Removes report directories, never browser profiles; `--clear-session` wipes managed browser session state.
+- Bare `clean` deletes nothing and exits `2`. Removes report directories, never browser profiles.
 - Browser mode switches (`--managed`, `--private`, `--incognito`, `--login`, `--clear-session`) are inspection-only; `runs`, `show`, `diff`, and `clean` reject them.
-- Before handling `profiles/<profileId>/inspection.lock` or retention edge cases, read [Profiles & Retention](references/browser-profiles-and-retention.md#3-fixed-user-storage--exact-run-ids).
+- Before handling `profiles/<profileId>/inspection.lock`, resetting managed sessions, or retention edge cases, read [Profiles & Retention](references/browser-profiles-and-retention.md#3-fixed-user-storage--exact-run-ids).
 
 ## 4. Refs, Actions, Waits & Safety Gates
 
@@ -70,7 +70,7 @@ Check `ok`, `signals`, `navigationDiverged`, `warnings`, the run ID, and finding
 ## 5. Browser Modes, Auth, Emulation & Screenshots
 
 - **Default discovery**: attaches to authorized personal loopback browser WebSockets, or falls back to a persistent managed profile (closed browsers are not launched). `--managed` skips discovery; `--managed --headed` leaves a login window. Explicit `--cdp` creates an isolated incognito tab (non-loopback needs `--allow-remote-cdp`). Before retrying personal opt-in or `--cdp` errors, read [Profiles & Retention](references/browser-profiles-and-retention.md#1-personal-browser-or-managed-fallback).
-- **Auth**: On `AUTH_REQUIRED` or `auth.status === 'unauthenticated'`, stop retrying and tell the developer to run `node agentsEye.mjs <url> --login`. For SPA test auth, seed origin state via `--storage-state <path>` or `--local-storage <key=value>`. Use `--disable-cache` after edits, `--ignore-certificate-errors` for local HTTPS, `--no-sandbox` in Linux/Docker.
+- **Auth**: On `AUTH_REQUIRED` or `auth.status === 'unauthenticated'`, stop retrying and tell the developer to run `node agentsEye.mjs <url> --login`. For SPA test auth, load state via `--storage-state <path>`. Pass `--local-storage <key=value>` to seed `localStorage` pre-navigation. Use `--disable-cache` after edits, `--ignore-certificate-errors` for local HTTPS, `--no-sandbox` in Linux/Docker.
 - **Emulation & Matrix**: `375x667` default, `--desktop`, `--viewport <preset|WxH>`, `--viewports mobile,desktop`, `--color-scheme dark`, `--reduced-motion reduce`, `--dpr 2`. `--timezone`/`--locale` require `--private` or `--cdp`. Non-private `--matrix` stores reports in `matrix.snapshots`; `diff` compares the primary snapshot only.
 - **Screenshots**: `--screenshot <path|dir>` (`--full-page` for full height) refuses overwrite unless `--overwrite`, or writes `<run-id>.<fmt>` in `<dir>`. Screenshots are unredacted; no pixel-diff.
 
